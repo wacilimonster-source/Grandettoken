@@ -64,7 +64,7 @@
         if (!snap) return;
         for (const [key, el] of controls(box)) {
           const dirty = snap.dirty.get(key);
-          if (dirty) {
+          if (dirty && (el.tagName !== "SELECT" || [...el.options].some((option) => option.value === dirty.value))) {
             if (el.type === "checkbox") el.checked = dirty.value;
             else el.value = dirty.value;
             const canonical = fields.get(key);

@@ -161,6 +161,14 @@ jobs:
         shell: pwsh
         run: node build/verify-quota-plan.js
 
+      # launcher 以 include_str! 编进 exe,不在 app/src 语法门覆盖范围;
+      # DC_ 哨兵与 commander.rs 白名单只靠字符串约定对齐,见 build/verify-commander.js 头注释。
+      - name: Desktop Commander launcher gate
+        shell: pwsh
+        run: |
+          node build/verify-commander.js --self-test
+          node build/verify-commander.js
+
       # 以前 jsdom 冒烟只在某台装了 jsdom 的机器上手工跑,文档却写「182/182 通过」——
       # 换个 clone 目录连脚本都起不来(它曾写死 G:/game/...)。这里把开发期依赖装上再跑,
       # 让前端渲染路径真正进 CI。node_modules 已 gitignore,不会被提交。

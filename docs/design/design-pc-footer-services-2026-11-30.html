@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PC 底栏服务状态 · 单行版 · 2026-11-30</title>
+<style>
+:root { color-scheme: dark; --wb-bg:#0d0f11; --wb-surface:#14171a; --wb-raised:#1b2024; --wb-line:#282e33; --wb-line2:#363e45; --wb-tx:#eef1ec; --wb-tx2:#aeb7ba; --wb-tx3:#7e898e; --wb-ac:#d3e6a3; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--wb-bg); color:var(--wb-tx); font:14px/1.65 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+.wrap { max-width:1080px; margin:0 auto; padding:40px 28px 72px; }
+h1 { margin:0 0 6px; font-size:26px; letter-spacing:-.01em; }
+.sub { margin:0; color:var(--wb-tx2); }
+.meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+.tag { padding:3px 9px; border:1px solid var(--wb-line2); border-radius:999px; color:var(--wb-tx2); font-size:12px; }
+.tag.is-ac { border-color:color-mix(in srgb,var(--wb-ac) 45%,transparent); color:var(--wb-ac); }
+h2 { margin:40px 0 10px; font-size:18px; }
+h3 { margin:0 0 6px; font-size:14px; }
+p { color:var(--wb-tx2); }
+ul { margin:6px 0 0; padding-left:20px; color:var(--wb-tx2); }
+li { margin:5px 0; }
+code { padding:1px 5px; border-radius:4px; background:var(--wb-raised); color:var(--wb-tx); font:12px "Cascadia Code",Consolas,monospace; }
+.toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px 22px; margin:22px 0 8px; padding:12px 14px; border:1px solid var(--wb-line); border-radius:10px; background:var(--wb-surface); }
+.group { display:flex; align-items:center; gap:6px; }
+.group > span { color:var(--wb-tx3); font-size:12px; margin-right:2px; }
+.tool { border:1px solid var(--wb-line2); background:var(--wb-raised); color:var(--wb-tx2); border-radius:6px; padding:4px 10px; font:12px inherit; cursor:pointer; }
+.tool[aria-pressed="true"] { background:var(--wb-ac); color:#25301c; border-color:var(--wb-ac); }
+
+/* App tokens */
+.app { --u:1; --bg:#15181b; --bg2:#1d2125; --bg3:#262b30; --line:#30363b; --line2:#3a4147;
+  --tx:#f0f2ed; --tx2:#afb8bb; --tx3:#849095; --tx4:#6b767b;
+  --ok:#8bc9a2; --warn:#edc185; --bad:#ef9d94; --ac:#d3e6a3; --btn-text:#25301c;
+  width:calc(480px*var(--u)); background:var(--bg); color:var(--tx);
+  border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 18px 48px -24px rgba(0,0,0,.85); }
+.app.light { --bg:#f6f7f3; --bg2:#fff; --bg3:#eef1e9; --line:#dce0d6; --line2:#cbd1c4;
+  --tx:#272e28; --tx2:#606d62; --tx3:#6b756a; --tx4:#8b938a;
+  --ok:#427650; --warn:#946120; --bad:#b7483c; --ac:#4c632f; --btn-text:#fff; }
+.app.full { display:flex; flex-direction:column; height:calc(430px*var(--u)); }
+.app .tbar { display:flex; align-items:center; gap:calc(8px*var(--u)); height:calc(44px*var(--u)); padding:0 calc(12px*var(--u)); flex:none;
+  background:var(--bg2); border-bottom:1px solid var(--line); font-size:calc(12px*var(--u)); color:var(--tx2); }
+.app .mark { width:calc(18px*var(--u)); height:calc(18px*var(--u)); border-radius:calc(5px*var(--u)); background:var(--ac); }
+.app .spacer { flex:1; }
+.app .tbtn { padding:calc(3px*var(--u)) calc(7px*var(--u)); border:1px solid var(--line2); border-radius:calc(6px*var(--u)); font-size:max(11.5px,calc(11.5px*var(--u))); color:var(--tx2); }
+.app .content { flex:1; min-height:0; display:flex; flex-direction:column; gap:calc(8px*var(--u)); padding:calc(12px*var(--u)); overflow:hidden; }
+.fake-sum { display:flex; gap:calc(8px*var(--u)); }
+.fake-cell { flex:1; padding:calc(7px*var(--u)) calc(10px*var(--u)); background:var(--bg2); border:1px solid var(--line); border-radius:calc(8px*var(--u)); }
+.fake-cell b { display:block; font-size:calc(18px*var(--u)); line-height:1.35; color:var(--tx); }
+.fake-cell span { display:block; font-size:max(11px,calc(11px*var(--u))); color:var(--tx3); }
+.fake-row { display:flex; align-items:center; justify-content:space-between; padding:calc(9px*var(--u)) calc(12px*var(--u)); background:var(--bg2); border:1px solid var(--line); border-radius:calc(8px*var(--u)); }
+.fake-row .nm { display:flex; align-items:center; gap:calc(8px*var(--u)); font-size:calc(12px*var(--u)); }
+.fake-row .ico { width:calc(18px*var(--u)); height:calc(18px*var(--u)); border-radius:calc(5px*var(--u)); background:var(--bg3); border:1px solid var(--line2); }
+.fake-row .val { font-size:calc(13px*var(--u)); color:var(--tx2); }
+
+/* 单行底栏 */
+.app .foot { display:flex; align-items:center; gap:calc(8px*var(--u)); height:calc(44px*var(--u)); padding:0 calc(12px*var(--u));
+  flex:none; background:var(--bg2); border-top:1px solid var(--line); font-size:max(12px,calc(12px*var(--u))); color:var(--tx3); }
+.app .lk { border:0; background:none; padding:0; margin:0; color:var(--tx2); font:inherit; font-size:inherit; cursor:pointer; white-space:nowrap; }
+.app .lk:hover { color:var(--ac); }
+.app .upd { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--tx3); }
+.app .svc { display:inline-flex; align-items:center; gap:calc(4px*var(--u)); height:calc(26px*var(--u)); padding:0 calc(5px*var(--u));
+  border:0; border-radius:calc(5px*var(--u)); background:none; color:var(--tx2); font:inherit; font-size:inherit; cursor:pointer; white-space:nowrap; flex:none; }
+.app .svc:hover,.app .svc:focus-visible { background:var(--bg3); color:var(--tx); }
+.app .svc-ico { width:calc(13px*var(--u)); height:calc(13px*var(--u)); flex:none; }
+.app .svc[data-tone="ok"] .svc-ico { color:var(--ok); }
+.app .svc[data-tone="off"] .svc-ico { color:var(--tx4); }
+.app .svc[data-tone="warn"] .svc-ico { color:var(--warn); }
+.app .svc[data-tone="bad"] .svc-ico { color:var(--bad); }
+.app .svc[data-tone="unknown"] .svc-ico { color:var(--tx4); }
+.app .layout-picker { display:flex; gap:2px; padding:2px; border:1px solid var(--line2); border-radius:7px; flex:none; }
+.app .layout-picker button { border:0; background:transparent; color:var(--tx2); font:inherit; font-size:calc(12px*var(--u)); padding:calc(3px*var(--u)) calc(8px*var(--u)); border-radius:4px; white-space:nowrap; }
+.app .layout-picker button[aria-pressed="true"] { background:var(--ac); color:var(--btn-text); }
+.app .foot .btn { border:0; background:transparent; color:var(--tx2); font:inherit; font-size:calc(12px*var(--u)); padding:calc(3px*var(--u)) calc(8px*var(--u)); border-radius:4px; flex:none; }
+
+/* 静态详情浮层示意 */
+.tip-stage { position:relative; padding-top:92px; }
+.svc-tip { width:max-content; max-width:calc(220px*var(--u)); display:flex; flex-direction:column; gap:1px;
+  padding:calc(7px*var(--u)) calc(9px*var(--u)); background:var(--bg3); border:1px solid var(--line2);
+  border-radius:calc(7px*var(--u)); box-shadow:0 6px 18px -8px rgba(0,0,0,.7);
+  color:var(--tx2); font-size:max(11px,calc(11px*var(--u))); line-height:1.45; }
+.svc-tip b { color:var(--tx); font-size:max(11.5px,calc(11.5px*var(--u))); }
+.svc-tip-hint { color:var(--tx3); font-size:max(10.5px,calc(10.5px*var(--u))); }
+
+.stage { display:flex; flex-wrap:wrap; gap:24px; align-items:flex-start; margin-top:14px; }
+.demo-card { max-width:100%; overflow-x:auto; padding:14px; border:1px solid var(--wb-line); border-radius:12px; background:var(--wb-surface); }
+.demo-cap { display:flex; justify-content:space-between; gap:12px; margin:0 0 10px; color:var(--wb-tx2); font-size:12px; }
+.demo-cap b { color:var(--wb-tx); font-size:13px; }
+table { width:100%; margin-top:12px; border-collapse:collapse; font-size:13px; }
+th,td { padding:8px 10px; border:1px solid var(--wb-line); text-align:left; vertical-align:top; }
+th { background:var(--wb-surface); color:var(--wb-tx); white-space:nowrap; }
+td { color:var(--wb-tx2); }
+.note-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-top:10px; }
+.note { padding:14px 16px; border:1px solid var(--wb-line); border-radius:10px; background:var(--wb-surface); }
+.note ul { font-size:13px; }
+.callout { margin-top:14px; padding:10px 12px; border-left:2px solid var(--wb-ac); background:var(--wb-raised); border-radius:0 8px 8px 0; color:var(--wb-tx2); font-size:13px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>PC 底栏服务状态 · 单行版</h1>
+    <p class="sub">「优惠」「代理」「网关」收进原有底栏；图标表示状态，悬停或聚焦看详情，点击进入设置。</p>
+    <div class="meta">
+      <span class="tag is-ac">2026-11-30 用户裁决：单行</span>
+      <span class="tag">仅 PC 面板 / 缩略</span>
+      <span class="tag">不直接启停</span>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="group"><span>主题</span>
+      <button class="tool" data-theme="dark" aria-pressed="true">深色</button>
+      <button class="tool" data-theme="light" aria-pressed="false">浅色</button>
+    </div>
+    <div class="group"><span>状态示例</span>
+      <button class="tool" data-scenario="normal" aria-pressed="true">运行</button>
+      <button class="tool" data-scenario="partial" aria-pressed="false">部分停止</button>
+      <button class="tool" data-scenario="attention" aria-pressed="false">需要处理</button>
+      <button class="tool" data-scenario="unknown" aria-pressed="false">读取失败</button>
+    </div>
+  </div>
+
+  <h2>1. 单列面板</h2>
+  <div class="stage">
+    <div class="demo-card">
+      <div class="demo-cap"><b>480 单列</b><span>底栏仍为 44px，不额外加高</span></div>
+      <div class="app full">
+        <div class="tbar"><span class="mark"></span><span>Grandettoken</span><span class="spacer"></span><span class="tbtn">刷新</span><span class="tbtn">置顶</span><span class="tbtn">胶囊</span><span class="tbtn">隐藏</span></div>
+        <div class="content">
+          <div class="fake-sum"><div class="fake-cell"><span>临期总量</span><b>¥ 128.40</b></div><div class="fake-cell"><span>最先到期</span><b>明天</b></div><div class="fake-cell"><span>今日签到</span><b>3 / 5</b></div></div>
+          <div class="fake-row"><span class="nm"><i class="ico"></i>Codex</span><span class="val">98.0%</span></div>
+          <div class="fake-row"><span class="nm"><i class="ico"></i>Claude</span><span class="val">72.4%</span></div>
+          <div class="fake-row"><span class="nm"><i class="ico"></i>Gemini</span><span class="val">61.2%</span></div>
+        </div>
+        <div class="foot">
+          <button class="lk">优惠</button>
+          <button class="lk upd">新版本</button>
+          <button class="svc" data-svc="commander" data-tone="ok"><svg class="svc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.2 6.2a8 8 0 1 0 11.6 0"/></svg>代理</button>
+          <button class="svc" data-svc="gateway" data-tone="ok"><svg class="svc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.2 6.2a8 8 0 1 0 11.6 0"/></svg>网关</button>
+          <span class="spacer"></span>
+          <div class="layout-picker"><button aria-pressed="true">单列</button><button aria-pressed="false">双列</button><button aria-pressed="false">缩略</button></div>
+          <button class="btn">设置</button><button class="btn">退出</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>2. 悬停详情</h2>
+  <div class="stage">
+    <div class="demo-card">
+      <div class="demo-cap"><b>底栏特写</b><span>图标看状态，移入看详情</span></div>
+      <div class="tip-stage">
+        <div class="svc-tip"><b>Gemini 本机代理</b><span>设备已在线</span><span class="svc-tip-hint">点击打开设置</span></div>
+        <div class="app">
+          <div class="foot">
+            <button class="lk">优惠</button>
+            <button class="lk upd">新版本</button>
+            <button class="svc" data-svc="commander" data-tone="warn"><svg class="svc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.35 5.65"/><path d="M20 4.5V11h-6.5"/></svg>代理</button>
+            <button class="svc" data-svc="gateway" data-tone="ok"><svg class="svc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.2 6.2a8 8 0 1 0 11.6 0"/></svg>网关</button>
+            <span class="spacer"></span>
+            <div class="layout-picker"><button aria-pressed="true">单列</button><button aria-pressed="false">双列</button><button aria-pressed="false">缩略</button></div>
+            <button class="btn">设置</button><button class="btn">退出</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>3. 图标与状态</h2>
+  <table>
+    <thead><tr><th>状态</th><th>图标</th><th>颜色</th><th>触发</th></tr></thead>
+    <tbody>
+      <tr><td>运行中</td><td>电源开启</td><td><code>--ok</code> 绿</td><td>代理在线；网关监听中</td></tr>
+      <tr><td>已停止</td><td>电源关断</td><td><code>--tx4</code> 灰</td><td>用户停止或未启动</td></tr>
+      <tr><td>进行中</td><td>循环刷新</td><td><code>--warn</code> 琥珀</td><td>启动、安装依赖、连接、待验证、重连</td></tr>
+      <tr><td>异常</td><td>警告三角</td><td><code>--bad</code> 红</td><td>缺 Node.js、运行失败、启动失败</td></tr>
+      <tr><td>未知</td><td>信息圆</td><td><code>--tx4</code> 灰</td><td>状态读取失败</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4. 交互</h2>
+  <div class="note-grid">
+    <div class="note"><h3>悬停 / 聚焦</h3><ul><li>浮层显示完整名称、当前状态和端口（网关）。</li><li>移出或失焦收起；不阻塞底栏点击。</li><li>读屏使用 <code>aria-label</code> 与 <code>role="tooltip"</code>。</li></ul></div>
+    <div class="note"><h3>点击</h3><ul><li>代理 → 设置与管理 → Gemini 本机代理。</li><li>网关 → 设置与管理 → 本地模型网关。</li><li>底栏只做入口；启停仍在设置页确认。</li></ul></div>
+    <div class="note"><h3>刷新</h3><ul><li>面板可见时每 3 秒读取轻量状态。</li><li>窗口隐藏、紧凑条、胶囊、贴边时停止轮询。</li><li>连续两次失败降级为「状态读取失败」，不弹 toast。</li></ul></div>
+    <div class="note"><h3>布局</h3><ul><li>不新增状态行，底栏保持 44px（缩略 40px）。</li><li>「优惠」缩短为两字；更新入口显示「新版本」，版本号进悬停提示。</li><li>服务按钮固定宽度，更新提示与优惠可收缩，不产生横向溢出。</li></ul></div>
+  </div>
+
+  <div class="callout">放弃两行方案：底部多一行会压缩首页列表高度，缩略布局还需要额外扣卡高；把「代理 / 网关」收进原底栏，用图标表达状态，悬停补详情，信息密度更合适。</div>
+
+  <h2>5. 实现</h2>
+  <ul>
+    <li><code>index.html</code> 底栏加入两个 <code>.svc</code> 按钮与 <code>#svcTip</code> 浮层，新增电源/关断/警告图标符号。</li>
+    <li><code>styles-panel.css</code> 只增加底栏内按钮与浮层样式，不改底栏高度和详情弹层底边。</li>
+    <li><code>app-services.js</code> 每 3 秒调用轻量 <code>runtime_status</code>；只返回代理阶段与网关 running/port/startupError。</li>
+    <li>图标形状和颜色由 tone 决定；首次读取不播报，状态变化才写 live region；无新增常驻循环动画。</li>
+  </ul>
+</main>
+<script>
+const scenarios = {
+  normal: { commander: ["ok", "power"], gateway: ["ok", "power"], tip: ["Gemini 本机代理", "设备已在线"] },
+  partial: { commander: ["off", "poweroff"], gateway: ["ok", "power"], tip: ["本地模型网关", "运行中 · 127.0.0.1:8787"] },
+  attention: { commander: ["warn", "refresh"], gateway: ["bad", "alert"], tip: ["本地模型网关", "启动失败 · 进入设置查看原因"] },
+  unknown: { commander: ["unknown", "info"], gateway: ["unknown", "info"], tip: ["Gemini 本机代理", "状态读取失败 · 可稍后重试"] },
+};
+const icons = {
+  power: '<path d="M12 3v9"/><path d="M6.2 6.2a8 8 0 1 0 11.6 0"/>',
+  poweroff: '<path d="M12 3v9"/><path d="M6.2 6.2a8 8 0 1 0 11.6 0"/><path d="m4 4 16 16"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.35 5.65"/><path d="M20 4.5V11h-6.5"/>',
+  alert: '<path d="M12 3.5 21 20H3L12 3.5Z"/><path d="M12 9v5M12 17.3v.2"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.2"/>',
+};
+function applyScenario(name) {
+  const data = scenarios[name] || scenarios.normal;
+  document.querySelectorAll(".svc[data-svc]").forEach((button) => {
+    const [tone, icon] = data[button.dataset.svc];
+    button.dataset.tone = tone;
+    button.querySelector("svg").innerHTML = icons[icon];
+  });
+  const tip = document.querySelector(".svc-tip");
+  tip.querySelector("b").textContent = data.tip[0];
+  tip.querySelector("span").textContent = data.tip[1];
+  document.querySelectorAll("[data-scenario]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.scenario === name));
+  });
+}
+document.querySelectorAll("[data-theme]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".app").forEach((app) => app.classList.toggle("light", button.dataset.theme === "light"));
+    document.querySelectorAll("[data-theme]").forEach((x) => x.setAttribute("aria-pressed", String(x === button)));
+  });
+});
+document.querySelectorAll("[data-scenario]").forEach((button) => {
+  button.addEventListener("click", () => applyScenario(button.dataset.scenario));
+});
+applyScenario("normal");
+</script>
+</body>
+</html>

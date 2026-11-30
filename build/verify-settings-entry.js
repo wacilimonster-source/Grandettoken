@@ -178,10 +178,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('管理页内入口常驻显示', re.d !== 'none', re.d);
     check('页内再点设置返回首页', re.closed === true, JSON.stringify(re));
 
-    // ⑥ 设置页内部结构未被波及(2026-11-08 起多一个「本地模型网关」分区)
+    // ⑥ 设置页内部结构未被波及(2026-11-30 起多一个「Gemini 本机代理」分区)
     const tabs = JSON.parse(await evalJs(`JSON.stringify([...document.querySelectorAll('#mTabs button')].map(b => b.dataset.p))`));
-    check('设置页 9 个页签原样(含网关/签到/同步)',
-      tabs.length === 9 && tabs.join('/') === 'ch/ck/mdl/disp/run/vault/gateway/about/sync', tabs.join('/'));
+    check('设置页 10 个页签原样(含网关/签到/同步)',
+      tabs.length === 10 && tabs.join('/') === 'ch/ck/mdl/commander/disp/run/vault/gateway/about/sync', tabs.join('/'));
 
     console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
   } catch (e) {

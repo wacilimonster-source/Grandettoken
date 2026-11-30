@@ -162,10 +162,10 @@ mod tests {
         let ledger = Ledger::default();
         let row = GatewayUsageRow {
             ts: now_unix(), channel_id: "c".into(), channel_alias: "fixture".into(),
-            route_group: None, model: "fixture".into(), protocol: "openai_chat".into(),
+            model: "fixture".into(), protocol: "openai_chat".into(),
             stream: false, status: 200, latency_ms: 1, first_byte_ms: None,
             prompt_tokens: None, cached_prompt_tokens: None, cache_creation_tokens: None,
-            completion_tokens: None, reasoning_tokens: None, failover_count: 0, masked_count: 0,
+            completion_tokens: None, reasoning_tokens: None, masked_count: 0,
             estimated_cost_cny: None, error_code: None, agent: None,
         };
         // Current-thread runtime sees no yield until CAPACITY + 1 records are offered.

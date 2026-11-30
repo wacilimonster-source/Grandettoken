@@ -71,7 +71,6 @@
       cancelTestChat: (args) => invoke("gateway_cancel_test_chat", args),
       clearDiagnostics: (args) => invoke("gateway_clear_diagnostics", args),
       clearUsage: (args) => invoke("gateway_clear_usage", args),
-      deleteGroup: (args) => invoke("gateway_delete_group", args),
       diagnostics: (args) => invoke("gateway_diagnostics", args),
       injectApply: (args) => invoke("gateway_inject_apply", args),
       injectClients: (args) => invoke("gateway_inject_clients", args),
@@ -81,7 +80,6 @@
       publish: (args) => invoke("gateway_publish", args),
       refreshChannel: (args) => invoke("gateway_refresh_channel", args),
       restart: (args) => invoke("gateway_restart", args),
-      saveGroup: (args) => invoke("gateway_save_group", args),
       secret: (args) => invoke("gateway_secret", args),
       setMasking: (args) => invoke("gateway_set_masking", args),
       start: (args) => invoke("gateway_start", args),
@@ -113,6 +111,9 @@
     promos: {
       fetchPromoPage: (args) => invoke("fetch_promo_page", args),
       openPromoUrl: (args) => invoke("open_promo_url", args),
+    },
+    services: {
+      status: () => invoke("runtime_status"),
     },
     sync: {
       create: (args) => invoke("sync_create", args),

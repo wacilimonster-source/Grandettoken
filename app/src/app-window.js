@@ -122,13 +122,14 @@ async function applyFormInner(form, remember = true, forceSize = false) {
   document.body.classList.remove("form-panel", "form-compact", "form-pill");
   document.body.classList.add("form-" + form);
   document.body.classList.toggle("view-manage", manageOpen());
-  // 动效 D1:形态真的换了才给新内容一次淡入上浮(轮询重钳宽度的 applyForm 不重播)
-  // 动效 I:切到面板时,行自上而下错峰入场
+  // 形态切换才播放入场动效，轮询重钳尺寸只改几何。
   if (changed) {
     document.body.classList.remove("xf-in");
     void document.body.offsetWidth;
     document.body.classList.add("xf-in");
     setTimeout(() => document.body.classList.remove("xf-in"), 260);
+    // 先画渠道列表，尺寸落地后再量紧凑条，避免改宽请求覆盖后续切换。
+    if (form !== "pill" && window.PanelLayoutUI.usesFoldGroup()) render({ deferCompactFit: form === "compact" });
     if (form === "panel") playEntrance();
   }
   // 面板里行要能点开,所以禁用拖拽;紧凑条整条可拖(里面没有需要点击的东西)

@@ -817,6 +817,8 @@ $("manage").addEventListener("click", async (e) => {
     CFG.channelOrder = ids; // 未列入的渠道先落到数组里,顺序不会因为新增渠道而乱
     await saveCfg();
     render(); // 排序是前端算的,不用重新取数
+  } else if (a === "foldpick") {
+    window.PanelLayoutUI.pickFoldedChannel(id);
   } else if (a === "pillpick") {
     if (window.AntigravityUI) CFG.pillChannels = window.AntigravityUI.expandSelection(CFG.pillChannels || []);
     const sel = CFG.pillChannels || (CFG.pillChannels = []);

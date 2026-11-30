@@ -133,13 +133,14 @@ Agent Platform 官方项目默认使用 **Vertex 原生**，已有官方渠道�
 停止网关可关闭监听，启用局域网时必须使用网关密钥。联调面板显示首字耗时、帧数、工具调用与 token 用量，
 上游返回空流或零输出时给出诊断说明；请求进行中可随时取消。
 
-进阶能力（对标 Magpie 本地网关最佳实践）：
-- **虚拟路由组与预首字切备（`group/<id>`）**：支持 `order`（顺序优先）、`rotate`（轮询）、`expiring`（优先消耗 7 天内临期积分与 DeepSeek 北京时间谷时渠道）与 `pace`（优先剩余额度比例最高渠道），同一会话按 SHA-256 摘要（仅驻留内存，不留明文）保持 Sticky 上游命中与 Prompt Cache 前缀稳定；上游在首字节前返回 429/5xx/超时时按 `Retry-After`（上限 600s、无头默认按组冷却）自动冷却并无缝切换到下一候选。
-  路由组可设「响应头等待上限」，有候补时，到期仍未收到上游 HTTP 响应头就取消等待并切换。填 `0` 关闭该限时。已发出的请求仍可能产生上游用量。
-- **Anthropic Messages 双协议入口**：同步暴露 `/v1/messages` 与 `/v1/messages/count_tokens`，可将 Claude Code 等客户端请求双向转译至 OpenAI Chat / Responses 渠道或虚拟路由组。
-  当前 Codex 的自定义 provider 使用入站 Responses API，现有通用模型目录和 Chat、Messages 入口分别供支持这些协议的客户端使用。
-- **本地 SQLite 用量与缓存账本（`gateway_usage_log`）**：统计 1/7/30 天请求数、缓存命中率、P50/P95 首字耗时、切备次数与按 4SAPI 公开价目表估算费用（保留 90 天，仅记元数据、绝不落库 Prompt/响应/密钥正文，可一键清空）。
-- **客户端「通过本地网关接入」与可选 Prompt 脱敏**：模型页与网关「接入与安全」支持向 `Trae` / `WorkBuddy` / `WorkBuddy AI` / `ZCode` / `DeepSeek Harness` / `Claude Code` / `Codex` / `OpenCode` 仅写入 `127.0.0.1` 回环地址与本地网关令牌，真实上游 API Key 始终留在 Windows 凭据管理器中；请求前 Sticky Prompt 脱敏**默认关闭**。
+每个模型 ID 对应一个上游。旧 `group/<id>` 已停用，使用过这类 ID 的客户端需改填「模型与联调」中复制的具体模型 ID。升级后已有渠道配置和历史用量可继续使用。
+
+- **渠道**用于添加、编辑、刷新和下架上游。
+- **接入设置**集中提供地址、网关访问密钥、网络设置和接入示例。Anthropic 客户端可使用本机根地址调用 `/v1/messages` 与 `/v1/messages/count_tokens`。
+- **本机客户端接入**支持 Trae、WorkBuddy、WorkBuddy AI、ZCode、DeepSeek Harness、Claude Code、Codex 和 OpenCode 的配置预览、确认写入与回滚。写入前保存 DPAPI 加密备份，客户端使用回环地址与网关访问密钥。上游密钥保存在 Windows 凭据管理器。请求脱敏可在「接入设置」开启，默认关闭。
+- **用量账本**统计近 1、7 或 30 天的请求、缓存命中率、P50/P95 首字耗时和按 4SAPI 价目表估算的费用。SQLite 保存最近 90 天的请求元数据，可手动清空。
+
+Codex 的自定义 provider 使用入站 Responses API。现有通用模型目录和 Chat、Messages 入口供支持这些协议的客户端使用。
 
 ## 安全与隐私
 
@@ -245,5 +246,12 @@ CI 在每次 push 上跑门禁、core 的 `cargo test` 与 `cargo check --all-ta
 > (`com.wacil.tokenscope`)与部分文档标题仍沿用旧名 —— 那是为了不破坏已装用户的
 > 更新链路与凭据条目,不是笔误。
 
-### Desktop Commander（Windows）
-在设置的「刷新与启动」页手动启动代理，让已授权的 Gemini 连接器访问当前 Windows 用户的文件和终端。需要 Node.js 22.12+ 和 npm。启动逻辑内置在程序中，首次运行可从 npm 获取固定版本 0.3.4；设备配对和工具调用使用 Desktop Commander 的远程服务。用普通用户运行，首次验证前核对界面中的配对码。使用此入口前请先关闭自行打开的旧代理窗口。隐藏面板或进入托盘时连接继续，点「停止」或退出程序即可结束本次启动的代理。运行详情仅在内存显示。
+### Gemini 本机代理（Windows）
+
+从「设置与管理 → Gemini 本机代理」查看状态。代理默认随 Grandettoken 启动，需要 Node.js 22.12+ 和 npm。首次启动会从 npm 安装固定版本 Desktop Commander 0.3.4，设备配对和工具调用经过 Desktop Commander 的远程服务。授权后，连接器可访问当前 Windows 用户的文件和终端。
+
+1. 在代理页启动代理。浏览器打开验证页后，核对网页中的配对码与代理页一致，再确认验证。
+2. 设备在线后点「打开 Gemini」并展开「首次连接 Gemini」。复制服务器地址，在 Gemini 网页版添加自定义连接器，使用配对时的 Desktop Commander 账号授权并保存。 [连接步骤](https://desktopcommander.app/help/getting-started/connect-to-gemini) · [Gemini 使用条件](https://support.google.com/gemini/answer/17209137?hl=en)
+3. 在 Gemini 新对话输入 `@`，选择 Desktop Commander Remote MCP，再请它列出已连接的设备。
+
+隐藏面板或回到托盘后代理继续运行。要结束本次运行，点「停止代理」或退出程序。关闭「随 Grandettoken 启动」从下次打开软件生效。Grandettoken 的「运行详情」只显示内存中的状态摘要。

@@ -13,12 +13,16 @@
 <link rel="stylesheet" href="antigravity.css">
 <link rel="stylesheet" href="panel-layout.css">
 <link rel="stylesheet" href="gateway-view.css">
+<link rel="stylesheet" href="commander.css">
 </head>
 <body class="form-panel">
 
   <!-- 图标精灵:标题栏 / 设置索引共用,全部 currentColor,不依赖 emoji -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.35 5.65"/><path d="M20 4.5V11h-6.5"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.2 6.2a8 8 0 1 0 11.6 0"/></symbol>
+    <symbol id="i-power-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.2 6.2a8 8 0 1 0 11.6 0"/><path d="m4 4 16 16"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 21 20H3L12 3.5Z"/><path d="M12 9v5M12 17.3v.2"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 16.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
@@ -124,6 +128,7 @@
       <button data-p="ch" class="on">渠道</button>
       <button data-p="ck" hidden>签到</button>
       <button data-p="mdl">模型</button>
+      <button data-p="commander">Gemini 本机代理</button>
       <button data-p="disp">显示</button>
       <button data-p="run">刷新与启动</button>
       <button data-p="vault">密钥箱</button>
@@ -203,6 +208,11 @@
           <button type="button" data-layout="double" aria-pressed="false">双列</button>
           <button type="button" data-layout="thumbnail" aria-pressed="false">缩略</button>
         </div></div>
+      <section class="fold-channel-settings" aria-labelledby="foldChannelsTitle">
+        <h4 id="foldChannelsTitle">单列默认收起的渠道</h4>
+        <div class="khint">可多选，回到首页后可以整组展开。</div>
+        <div class="picks" id="cfgFoldChannels"></div>
+      </section>
       <div class="field"><span>启用紧凑条<button class="why" data-why="compact" aria-expanded="false" aria-label="紧凑条的说明"></button><span class="desc">关闭后顶栏仍可用「胶囊」收起</span></span>
         <button class="sw" id="cfgCompact" role="switch" aria-checked="false" aria-label="启用紧凑条"></button></div>
       <div class="field"><span>托盘图标显示余额数字<button class="why" data-why="trayNum" aria-expanded="false" aria-label="托盘数字的说明"></button><span class="desc">底色即状态色</span></span>
@@ -287,18 +297,49 @@
       <div class="field"><span>令牌过期自动续期<span class="desc">刷新后回写 MiniMax Code 客户端的凭据文件;关掉即只读,过期后要打开客户端续期</span></span>
         <button class="sw" id="cfgMinimaxWriteback" role="switch" aria-checked="true" aria-label="MiniMax 令牌自动续期"></button></div>
 
-      <section id="commanderBox">
-        <h4>Desktop Commander</h4>
-        <div class="field"><span>Gemini 本机代理<span class="desc" id="commanderState" role="status">未启动</span></span>
-          <button class="btn" id="commanderToggle" disabled>启动</button></div>
-        <div id="commanderPair" hidden><span id="commanderCode"></span>
-          <button class="btn" id="commanderVerify">打开验证页面</button></div>
-        <details><summary>运行详情</summary><pre id="commanderLog" style="white-space:pre-wrap"></pre></details>
-      </section>
       <h4>快捷键</h4>
       <div class="field"><span>显示 / 隐藏面板<button class="why" data-why="hotkey" aria-expanded="false" aria-label="快捷键的说明"></button><span class="desc">点框内直接按组合键</span></span>
         <input class="sel hk-rec" id="cfgHotkey" readonly placeholder="未设置"></div>
     </div>
+
+    <section class="mbody panel commander-page" id="commanderBox" data-p="commander" aria-label="Gemini 本机代理" tabindex="-1">
+      <p class="commander-intro">授权后，Gemini 可通过 Desktop Commander 访问当前 Windows 用户的文件和终端。</p>
+      <section class="commander-card" id="commanderConnection" aria-label="代理状态">
+        <div class="commander-state-row">
+          <span class="commander-dot" aria-hidden="true"></span>
+          <h2 id="commanderState" role="status" tabindex="-1">正在读取代理状态</h2>
+          <span id="commanderElapsed" aria-hidden="true" hidden></span>
+        </div>
+        <p id="commanderHint"></p>
+        <div class="commander-pair" id="commanderPair" hidden>本次配对码 <code id="commanderCode"></code></div>
+        <div class="commander-actions">
+          <button type="button" class="btn p" id="commanderVerify" aria-describedby="commanderCode commanderHint" hidden disabled>打开验证页</button>
+          <button type="button" class="btn p" id="commanderGemini" data-commander-url="https://gemini.google.com/app" hidden>打开 Gemini</button>
+          <button type="button" class="btn p" id="commanderNode" data-commander-url="https://nodejs.org/en/download/" hidden>下载 Node.js</button>
+          <button type="button" class="btn p" id="commanderToggle" disabled>启动代理</button>
+        </div>
+      </section>
+      <div class="commander-guide" id="commanderGuide" hidden>
+        <details>
+          <summary>首次连接 Gemini</summary>
+          <ol>
+            <li>在 Gemini 网页版打开「自定义（Customize）→ 连接器（Connectors）→ + Custom」。</li>
+            <li>填入下方 MCP 服务器地址，高级设置留空。
+              <div class="commander-address">
+                <code id="commanderAddress">https://mcp.desktopcommander.app/mcp</code>
+                <button type="button" class="btn" id="commanderCopy">复制服务器地址</button>
+              </div>
+            </li>
+            <li>用配对时的 Desktop Commander 账号登录，确认授权并在 Gemini 保存。</li>
+          </ol>
+          <button type="button" class="btn" data-commander-url="https://support.google.com/gemini/answer/17209137?hl=en">查看 Gemini 使用条件</button>
+        </details>
+        <p>在新对话输入 <b>@</b>，选择 <b>Desktop Commander Remote MCP</b>，试着发送「列出已连接的设备，告诉我哪些在线」。</p>
+      </div>
+      <div class="field commander-autostart"><span>随 Grandettoken 启动<span class="desc" id="commanderAutoHelp">修改从下次打开 Grandettoken 生效</span></span>
+        <button type="button" class="sw" id="cfgCommanderAutostart" role="switch" aria-checked="true" aria-label="随 Grandettoken 启动 Gemini 本机代理" aria-describedby="commanderAutoHelp"></button></div>
+      <details class="commander-diagnostics"><summary>运行详情</summary><pre id="commanderLog">暂无运行记录</pre></details>
+    </section>
 
     <!-- 页签 5:密钥箱 —— 本地存各类平台的密钥:密文在 Windows 凭据管理器,这里只列索引 -->
     <div class="mbody panel" data-p="vault">
@@ -527,10 +568,20 @@
     </div>
   </div>
 
+  <!-- 底栏本地服务状态:只读展示 + 设置入口;启停仍在设置页确认 -->
   <div class="foot">
     <span class="dot" id="fdot" hidden></span>
-    <button type="button" class="lk promo-entry" id="promoEntry">AI 优惠</button>
+    <button type="button" class="lk promo-entry" id="promoEntry">优惠</button>
     <button type="button" class="lk" id="lkUpd" style="display:none"></button>
+    <button type="button" class="svc" id="svcCommander" data-svc="commander" data-tone="unknown"
+      aria-label="Gemini 本机代理：正在读取状态，点击打开设置">
+      <svg class="svc-ico" aria-hidden="true"><use href="#i-info"/></svg><span class="svc-name">代理</span>
+    </button>
+    <button type="button" class="svc" id="svcGateway" data-svc="gateway" data-tone="unknown"
+      aria-label="本地模型网关：正在读取状态，点击打开设置">
+      <svg class="svc-ico" aria-hidden="true"><use href="#i-info"/></svg><span class="svc-name">网关</span>
+    </button>
+    <span class="svc-live" id="svcLive" role="status" aria-live="polite"></span>
     <div class="spacer"></div>
     <div class="layout-picker" id="lkLayout" role="group" aria-label="窗口布局">
       <button type="button" data-layout="single" aria-pressed="true">单列</button>
@@ -539,6 +590,12 @@
     </div>
     <button type="button" class="btn" id="lkKeys" aria-label="设置与管理">设置</button>
     <button type="button" class="btn" id="lkQuit">退出</button>
+  </div>
+
+  <div class="svc-tip" id="svcTip" role="tooltip" hidden>
+    <b id="svcTipTitle"></b>
+    <span class="svc-tip-meta" id="svcTipMeta"></span>
+    <span class="svc-tip-hint">点击打开设置</span>
   </div>
 
   <div class="promo-overlay" id="promoOverlay" hidden>
@@ -597,6 +654,7 @@
   <script src="app-checkin.js"></script>
   <script src="app-models.js"></script>
   <script src="promo-page.js"></script>
+  <script src="app-services.js"></script>
   <script src="app-boot.js"></script>
   <script src="gateway-ui-state.js"></script>
   <script src="gateway-view.js"></script>

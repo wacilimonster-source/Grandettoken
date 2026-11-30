@@ -6,8 +6,10 @@
 //!   防止破坏 Prompt Cache 前缀与多轮上下文一致性；
 //! - 映射表仅驻留内存（带 TTL 与容量上限），绝不写入数据库或排查日志。
 
+use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const MASK_TTL_SECS: i64 = 3600;
@@ -96,6 +98,57 @@ impl StickyMaskStore {
         let entry = self.sessions.entry(session_key.to_string()).or_default();
         entry.last_used_at = now_ts;
         entry
+    }
+}
+
+/// 显式会话头优先。回退到 system 与首条 user 文本的摘要，避免在会话键里保留原文。
+pub(crate) fn derive_session_hash(headers: &HeaderMap, body: &Value) -> Option<String> {
+    let mut hasher = Sha256::new();
+    for name in ["x-session-id", "x-conversation-id", "anthropic-session-id"] {
+        if let Some(value) = headers.get(name).and_then(|v| v.to_str().ok())
+            .map(str::trim).filter(|s| !s.is_empty())
+        {
+            hasher.update(b"hdr:");
+            hasher.update(value.as_bytes());
+            return Some(hex_prefix(&hasher.finalize()));
+        }
+    }
+    let mut system = String::new();
+    let mut user = String::new();
+    for message in body.get("messages")?.as_array()? {
+        match message.get("role").and_then(Value::as_str) {
+            Some("system") if system.is_empty() => system = session_text(message),
+            Some("user") => {
+                user = session_text(message);
+                if !user.is_empty() {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    if system.is_empty() && user.is_empty() {
+        return None;
+    }
+    hasher.update(system.as_bytes());
+    hasher.update(b"\x1e");
+    hasher.update(user.as_bytes());
+    Some(hex_prefix(&hasher.finalize()))
+}
+
+fn hex_prefix(digest: &[u8]) -> String {
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+fn session_text(message: &Value) -> String {
+    match message.get("content") {
+        Some(Value::String(text)) => text.trim().chars().take(512).collect(),
+        Some(Value::Array(parts)) => parts.iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim().chars().take(512).collect(),
+        _ => String::new(),
     }
 }
 

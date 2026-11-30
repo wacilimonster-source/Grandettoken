@@ -1,4 +1,4 @@
-//! HTTP clients for per-group gateway proxy routing.
+//! HTTP clients for local gateway upstream requests.
 //!
 //! reqwest snapshots system proxy settings when the client is built. Reuse its
 //! connection pool until those settings change, then build a fresh client.

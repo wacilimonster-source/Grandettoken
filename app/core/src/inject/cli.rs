@@ -996,7 +996,7 @@ pub(super) fn cli_read_state(client: Client, mine: &[&Site], st: &mut ClientStat
                     }
                 }
             }
-            st.note = Some("支持通过本地网关 /v1/messages 入口接入（支持路由组与容灾）".into());
+            st.note = Some("通过本地网关 /v1/messages 接入".into());
         }
         Client::Codex => {
             for s in mine {

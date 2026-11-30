@@ -20,8 +20,6 @@ mod vertex_tests;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-#[cfg(test)]
-use std::collections::VecDeque;
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
@@ -58,10 +56,6 @@ pub struct GatewayDiagEntry {
     pub model: String,
     #[serde(default)]
     pub upstream_model: Option<String>,
-    #[serde(default)]
-    pub route_group: Option<String>,
-    #[serde(default)]
-    pub failover_count: u8,
     #[serde(default)]
     pub masked_count: usize,
     #[serde(default)]
@@ -281,7 +275,6 @@ async fn send_upstream_with_repair(
     channel: &Published,
     upstream_model: &str,
     mut data: Value,
-    header_timeout: Option<Duration>,
 ) -> UpstreamReady {
     let kind = channel.kind();
     let api_key = match load_upstream_key(g, channel).await {
@@ -352,23 +345,7 @@ async fn send_upstream_with_repair(
                 };
             }
         };
-        let send = req.send();
-        // RequestBuilder::timeout 会继续限制响应体读取，切备限时只等响应头。
-        let result = if let Some(wait) = header_timeout {
-            match tokio::time::timeout(wait, send).await {
-                Ok(result) => result,
-                Err(_) => return UpstreamReady::Err {
-                    status: StatusCode::GATEWAY_TIMEOUT,
-                    message: format!("等待上游响应头超过 {} 秒", wait.as_secs()),
-                    code: Some("route_header_timeout".into()),
-                    retry_after: None,
-                    transforms,
-                },
-            }
-        } else {
-            send.await
-        };
-        let upstream = match result {
+        let upstream = match req.send().await {
             Ok(r) => r,
             Err(e) => {
                 let (status, code, msg) = classify_upstream_send_error(e.is_timeout(), &e.to_string());
@@ -453,13 +430,11 @@ fn infer_zero_output_note(
     None
 }
 
-pub(super) fn record_error_diag_ctx(
+fn record_error_diag(
     g: &Gateway,
     channel: &Published,
     requested_model: &str,
     upstream_model: Option<String>,
-    route_group: Option<String>,
-    failover_count: u8,
     masked_count: usize,
     protocol: &str,
     stream: bool,
@@ -477,8 +452,6 @@ pub(super) fn record_error_diag_ctx(
         source: channel.kind().as_str().to_string(),
         model: requested_model.to_string(),
         upstream_model,
-        route_group,
-        failover_count,
         masked_count,
         protocol: protocol.to_string(),
         stream,
@@ -504,195 +477,12 @@ pub(super) fn record_error_diag_ctx(
     });
 }
 
-fn record_error_diag(
-    g: &Gateway,
-    channel: &Published,
-    requested_model: &str,
-    stream: bool,
-    status: u16,
-    started: Instant,
-    transforms: Vec<String>,
-    message: &str,
-) {
-    record_error_diag_ctx(
-        g,
-        channel,
-        requested_model,
-        None,
-        None,
-        0,
-        0,
-        "openai_chat",
-        stream,
-        status,
-        started,
-        transforms,
-        message,
-    );
-}
-
-#[cfg(test)]
-async fn execute_inference_http(
-    g: &Gateway,
-    channel: Published,
-    requested_model: &str,
-    upstream_model: &str,
-    data: Value,
-) -> Response {
-    let started = Instant::now();
-    let stream = data.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    let mut guard = responses::DiagnosticGuard::new(g, &channel, requested_model, stream, started);
-    match send_upstream_with_repair(g, &channel, upstream_model, data, None).await {
-        UpstreamReady::Err {
-            status,
-            message,
-            code,
-            retry_after,
-            transforms,
-        } => {
-            record_error_diag(
-                g,
-                &channel,
-                requested_model,
-                stream,
-                status.as_u16(),
-                started,
-                transforms,
-                &message,
-            );
-            guard.disarm();
-            let error_type = if code.as_deref() == Some("responses_conversion") {
-                "invalid_request_error"
-            } else {
-                "upstream_error"
-            };
-            let mut resp = json_error(status, &message, error_type, code.as_deref(), None);
-            if let Some(ra) = retry_after {
-                resp.headers_mut().insert(header::RETRY_AFTER, ra);
-            }
-            resp
-        }
-        UpstreamReady::Ok {
-            resp,
-            transforms,
-            requested_stream,
-            include_usage,
-            expected_choices,
-            sensitive,
-        } => {
-            let ct = resp
-                .headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let is_sse = requested_stream || ct.contains("text/event-stream");
-            guard.update(&transforms, is_sse);
-            if is_sse {
-                build_sse_response(
-                    channel,
-                    requested_model.to_string(),
-                    resp,
-                    include_usage,
-                    expected_choices,
-                    sensitive,
-                    guard,
-                )
-            } else {
-                let response = build_json_response(
-                    g, &channel, requested_model, transforms, started, resp, &sensitive,
-                ).await;
-                guard.disarm();
-                response
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-fn build_sse_response(
-    channel: Published,
-    requested_model: String,
-    upstream: reqwest::Response,
-    include_usage: bool,
-    expected_choices: Option<u64>,
-    sensitive: Vec<String>,
-    guard: responses::DiagnosticGuard,
-) -> Response {
-    struct StreamState<S> {
-        stream: S,
-        normalizer: responses::ChatSse,
-        pending: VecDeque<String>,
-        finished: bool,
-        sensitive: Vec<String>,
-        guard: responses::DiagnosticGuard,
-    }
-
-    let state = StreamState {
-        stream: Box::pin(upstream.bytes_stream()),
-        normalizer: responses::ChatSse::new(&requested_model, channel.thinking_mode, channel.wire, include_usage)
-            .with_expected_choices(expected_choices).with_sensitive_values(sensitive.clone()),
-        pending: VecDeque::new(),
-        finished: false,
-        sensitive,
-        guard,
-    };
-
-    let body_stream = futures::stream::unfold(state, |mut st| async move {
-        loop {
-            if let Some(next_frame) = st.pending.pop_front() {
-                return Some((Ok::<Bytes, std::io::Error>(Bytes::from(next_frame)), st));
-            }
-            if st.finished {
-                return None;
-            }
-            let transport_error = match st.stream.next().await {
-                Some(Ok(chunk)) => {
-                    st.pending.extend(st.normalizer.push_bytes(&chunk));
-                    st.guard.observe(st.normalizer.stats(), !chunk.is_empty());
-                    if !st.normalizer.is_terminal() {
-                        continue;
-                    }
-                    None
-                }
-                Some(Err(e)) => Some(redact_known(&format!("流式传输中断：{e}"), &st.sensitive)),
-                None => None,
-            };
-            st.finished = true;
-            st.pending.extend(st.normalizer.finish());
-            let stats = st.normalizer.stats();
-            let error = transport_error.or_else(|| {
-                stats.saw_error.then(|| {
-                    stats
-                        .diagnostic_note
-                        .clone()
-                        .unwrap_or_else(|| "上游流式未正常完成".into())
-                })
-            });
-            st.guard.finish_stream(stats, error);
-        }
-    });
-
-    let mut response = Response::new(Body::from_stream(body_stream));
-    *response.status_mut() = StatusCode::OK;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream; charset=utf-8"),
-    );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    response
-}
-
 pub(super) fn record_stream_diag_with_ctx(
     g: &Gateway,
     agent: Option<String>,
     channel: &Published,
     requested_model: &str,
     upstream_model: Option<String>,
-    route_group: Option<String>,
-    failover_count: u8,
     masked_count: usize,
     protocol: &str,
     transforms: &[String],
@@ -723,8 +513,6 @@ pub(super) fn record_stream_diag_with_ctx(
         source: channel.kind().as_str().to_string(),
         model: requested_model.to_string(),
         upstream_model,
-        route_group,
-        failover_count,
         masked_count,
         protocol: protocol.to_string(),
         stream: true,
@@ -748,88 +536,6 @@ pub(super) fn record_stream_diag_with_ctx(
         diag_note,
         error,
     });
-}
-
-#[cfg(test)]
-async fn build_json_response(
-    g: &Gateway,
-    channel: &Published,
-    requested_model: &str,
-    transforms: Vec<String>,
-    started: Instant,
-    upstream: reqwest::Response,
-    sensitive: &[String],
-) -> Response {
-    let status = upstream.status();
-    let mut val = match responses::read_chat_json(upstream, channel.wire, requested_model, sensitive).await {
-        Ok(value) => value,
-        Err(msg) => {
-            record_error_diag(g, channel, requested_model, false, 502, started, transforms, &msg);
-            return json_error(StatusCode::BAD_GATEWAY, &msg, "gateway_protocol", Some("gateway_protocol"), None);
-        }
-    };
-
-    let (thinking_chars, content_chars) =
-        normalize_non_stream_response(&mut val, requested_model, channel.thinking_mode);
-    let (tool_call_count, tool_call_chars) = summarize_non_stream_tools(&val);
-    let refusal_chars = responses::refusal_chars(&val);
-    let finish_reason = val
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(|c| c.get("finish_reason"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let usage = extract_usage_details(&val["usage"]);
-    let frame_count = val
-        .get("choices")
-        .and_then(Value::as_array)
-        .map(|a| usize::from(!a.is_empty()))
-        .unwrap_or(0);
-    let diag_note = infer_zero_output_note(
-        status.as_u16(),
-        thinking_chars,
-        content_chars,
-        refusal_chars,
-        tool_call_count,
-        frame_count,
-        finish_reason.as_deref(),
-        None,
-        None,
-    );
-
-    g.record_diag(GatewayDiagEntry {
-        id: 0,
-        agent: None,
-        timestamp: now_unix(),
-        channel_id: channel.channel_id.clone(),
-        channel_alias: channel.alias.clone(),
-        source: channel.kind().as_str().to_string(),
-        model: requested_model.to_string(),
-        protocol: "openai_chat".into(),
-        stream: false,
-        status: status.as_u16(),
-        latency_ms: started.elapsed().as_millis() as u64,
-        first_byte_ms: None,
-        frame_count,
-        transforms,
-        thinking_chars,
-        content_chars,
-        refusal_chars,
-        tool_call_count,
-        tool_call_chars,
-        finish_reason,
-        prompt_tokens: usage.prompt_tokens,
-        cached_prompt_tokens: usage.cached_prompt_tokens,
-        cache_creation_tokens: usage.cache_creation_tokens,
-        completion_tokens: usage.completion_tokens,
-        reasoning_tokens: usage.reasoning_tokens,
-        diag_note,
-        error: None,
-        ..Default::default()
-    });
-
-    (status, Json(val)).into_response()
 }
 
 pub async fn run_test_chat(
@@ -857,24 +563,14 @@ pub async fn run_test_chat(
         body["stream_options"] = json!({"include_usage":true});
     }
 
-    match send_upstream_with_repair(g, &channel, &upstream_model, body, None).await {
+    match send_upstream_with_repair(g, &channel, &upstream_model, body).await {
         UpstreamReady::Err {
             status,
             message,
             transforms,
             ..
         } => {
-            record_error_diag(
-                g,
-                &channel,
-                &requested_model,
-                stream,
-                status.as_u16(),
-                started,
-                transforms.clone(),
-                &message,
-            );
-            guard.disarm();
+            guard.finish_error(status.as_u16(), transforms.clone(), &message);
             ChatTestResult {
                 ok: false,
                 status: status.as_u16(),
@@ -1012,17 +708,7 @@ pub async fn run_test_chat(
                 let mut val = match responses::read_chat_json(resp, channel.wire, &requested_model, &sensitive).await {
                     Ok(v) => v,
                     Err(msg) => {
-                        record_error_diag(
-                            g,
-                            &channel,
-                            &requested_model,
-                            false,
-                            502,
-                            started,
-                            transforms.clone(),
-                            &msg,
-                        );
-                        guard.disarm();
+                        guard.finish_error(502, transforms.clone(), &msg);
                         return ChatTestResult {
                             ok: false,
                             status: 502,

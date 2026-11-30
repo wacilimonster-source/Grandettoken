@@ -29,7 +29,8 @@ $defaultScripts = @(
   'verify-ui-0923.js',
   'verify-focus-ring.js',
   'verify-form.js',
-  'verify-gateway-layout.js'
+  'verify-gateway-layout.js',
+  'verify-services.js'
 )
 
 function Write-Utf8NoBom {

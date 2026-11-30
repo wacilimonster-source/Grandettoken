@@ -179,9 +179,21 @@ pub fn validate_header_value(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+const RETIRED_GROUP_ALIAS: &str = "group";
+
+pub fn retired_model_hint(model_id: &str) -> Option<&'static str> {
+    let (alias, _) = model_id.split_once('/')?;
+    alias.eq_ignore_ascii_case(RETIRED_GROUP_ALIAS)
+        .then_some("旧路由组模型已停用，请从模型目录选择「渠道别名/模型」")
+}
+
 /// 校验并规范化调用别名：小写英文字母、数字、连字符、下划线，1..=32 字符。
 pub fn normalize_alias(raw: &str) -> Result<String, String> {
     let alias = raw.trim().to_ascii_lowercase();
+    // 避免旧客户端的 group/<id> 请求误发到新渠道。
+    if alias == RETIRED_GROUP_ALIAS {
+        return Err("别名 group 保留给已停用的模型 ID，请换一个别名".into());
+    }
     if alias.is_empty()
         || alias.len() > 32
         || !alias

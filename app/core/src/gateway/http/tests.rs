@@ -221,7 +221,7 @@ async fn http_cancelled_test_records_one_diagnostic_before_and_after_headers() {
 #[tokio::test]
 async fn http_dropped_sse_response_records_one_cancel_without_polling() {
     let f = HttpFixture::new().await;
-    let response = execute_inference_http(&f.g, f.channel.clone(), "fixture/waiting-sse", "waiting-sse", json!({"stream":true})).await;
+    let response = dispatch::handle_openai_chat(&f.g, &HeaderMap::new(), json!({"stream":true}), "fixture/waiting-sse").await;
     assert!(lock(&f.g.inner).diagnostics.is_empty());
     drop(response);
     let inner = lock(&f.g.inner);
@@ -232,7 +232,7 @@ async fn http_dropped_sse_response_records_one_cancel_without_polling() {
 #[tokio::test]
 async fn http_dropped_partial_sse_retains_counts_and_first_byte_in_one_cancel() {
     let f = HttpFixture::new().await;
-    let response = execute_inference_http(&f.g, f.channel.clone(), "fixture/waiting-sse", "waiting-sse", json!({"stream":true})).await;
+    let response = dispatch::handle_openai_chat(&f.g, &HeaderMap::new(), json!({"stream":true}), "fixture/waiting-sse").await;
     let mut body = response.into_body().into_data_stream();
     let first = tokio::time::timeout(Duration::from_secs(3), body.next()).await.unwrap().unwrap().unwrap();
     assert!(String::from_utf8_lossy(&first).contains("partial"));

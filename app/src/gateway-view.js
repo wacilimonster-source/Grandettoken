@@ -16,6 +16,9 @@
   let GW_UI_WIRED = false;
   const UI = createGatewayUiState();
   let GW_SYNC_LISTENER = null;
+  const TABS = [
+    ["channels", "渠道"], ["connect", "接入设置"], ["tools", "模型与联调"], ["usage", "用量账本"],
+  ];
 
   const byId = (id) => document.getElementById(id);
   const escHtml = (v) =>
@@ -98,9 +101,6 @@
       const pct = Math.round((d.cachedPromptTokens / Math.max(d.promptTokens, d.cachedPromptTokens)) * 100);
       parts.push(`缓存命中 ${pct}%`);
     }
-    if ((d.failoverCount || 0) > 0) {
-      parts.push(`切备 ${d.failoverCount}`);
-    }
     if ((d.maskedCount || 0) > 0) {
       parts.push(`脱敏 ${d.maskedCount}`);
     }
@@ -122,9 +122,20 @@
       <option value="${alternate}" ${wire === alternate || (vertex && wire !== "chat_completions") ? "selected" : ""}>${label}</option></select></label>`;
   }
 
+  function publishedModelIds() {
+    return (GW.channels || []).filter((c) => !c.stale).flatMap((c) => c.models || []);
+  }
+
   function exampleModel() {
-    const channel = (GW.channels || []).find((c) => !c.stale && c.models?.length);
-    return channel?.models[0] || "alias/model";
+    return publishedModelIds()[0] || "alias/model";
+  }
+
+  function localUrls() {
+    const origin = `http://127.0.0.1:${GW.port}`;
+    return {
+      openai: GW.endpoints?.openaiBaseUrl || `${origin}/v1`,
+      anthropic: GW.endpoints?.anthropicBaseUrl || origin,
+    };
   }
 
   function headersToText(map) {
@@ -573,7 +584,7 @@
                 <button type="button" class="btn" data-gw="cancel-test-chat" ${GW_TEST_BUSY ? "" : "hidden"}>取消</button>
               </div>
               <input class="inp gw-play-prompt" id="gwTestPrompt" value="${escHtml(prevPrompt)}" placeholder="输入测试提示词...">`
-            : `<div class="gw-empty-note">请先到「渠道与接入」上架至少一个可用渠道</div>`
+            : `<div class="gw-empty-note">请先在「渠道」上架模型</div>`
         }
         ${
           GW_TEST_RESULT
@@ -615,20 +626,90 @@
     if (list) list.innerHTML = diagnosticsHtml();
   }
 
+  function renderConnection(models, target) {
+    const { openai, anthropic } = localUrls();
+    const sample = models[0] || "alias/model";
+    const lanIps = GW.lanIps || [];
+    return `<section class="gw-endpoints">
+        <div class="gw-section-head"><b>接入地址</b></div>
+        <div class="gw-endpoint-row">
+          <span class="gw-endpoint-label">OpenAI</span><code>${escHtml(openai)}</code>
+          <button type="button" class="btn" data-gw="copy-local">复制地址</button>
+        </div>
+        <div class="gw-endpoint-row">
+          <span class="gw-endpoint-label">Anthropic</span><code>${escHtml(anthropic)}</code>
+          <button type="button" class="btn" data-gw="copy-anthropic">复制地址</button>
+        </div>
+        ${GW.lan ? `<div class="gw-lan">
+          ${lanIps.length ? `<div class="gw-lan-pick">
+            <label for="gwLanIp">局域网网卡</label>
+            <select class="sel" id="gwLanIp">${lanIps.map((i) => `<option value="${escHtml(i.address)}" data-iface="${escHtml(i.name)}">${escHtml(i.name)} · ${escHtml(i.address)}</option>`).join("")}</select>
+          </div>
+          <div class="gw-endpoint-row">
+            <span class="gw-endpoint-label">局域网</span><code id="gwLanEndpoint"></code>
+            <button type="button" class="btn" data-gw="copy-lan">复制地址</button>
+          </div>` : `<p class="gw-no-ip">未检测到私有局域网 IPv4</p>`}
+        </div>` : ""}
+        <div class="gw-overview-actions">
+          <span>网关访问密钥</span>
+          <div>
+            <button type="button" class="btn" data-gw="copy-secret">复制密钥</button>
+            <button type="button" class="btn" data-gw="rotate-secret">重新生成</button>
+          </div>
+        </div>
+      </section>
+      <details class="gw-snippets" data-gw-detail="network">
+        <summary>网络设置</summary>
+        <div class="gw-settings-grid">
+          <label class="gw-setting"><span><b>监听端口</b></span><input class="sel" id="gwPort" type="number" min="1" max="65535" value="${GW.port}"></label>
+          <label class="gw-setting"><span><b>允许局域网访问</b><small>允许私有局域网地址连接，并强制使用网关密钥</small></span><input id="gwLan" type="checkbox" ${GW.lan ? "checked" : ""}></label>
+          <label class="gw-setting"><span><b>需要网关密钥</b><small>仅监听本机时可关闭</small></span><input id="gwAuth" type="checkbox" ${GW.auth ? "checked" : ""} ${GW.lan ? "disabled" : ""}></label>
+        </div>
+        <div class="gw-adv-actions">
+          <button type="button" class="btn p" data-gw="apply-restart" data-gw-exclusive>${GW.running ? "保存并重启" : "保存并启动"}</button>
+        </div>
+      </details>
+      <details class="gw-snippets" data-gw-detail="examples">
+        <summary>手动接入示例</summary>
+        <div class="gw-snippets-body">
+          <div class="gw-snippet-card">
+            <div class="gw-snippet-head"><b>OpenAI 兼容（SillyTavern、PocketTavern 等）</b><button type="button" class="btn" data-gw="copy-env-snippet">复制环境变量</button></div>
+            <pre>OPENAI_BASE_URL=${escHtml(openai)}
+OPENAI_API_KEY=&lt;网关访问密钥&gt;
+# 模型 ID ${escHtml(sample)}</pre>
+          </div>
+          <div class="gw-snippet-card">
+            <div class="gw-snippet-head"><b>Claude Code</b><button type="button" class="btn" data-gw="copy-claude-env">复制环境变量</button></div>
+            <pre>ANTHROPIC_BASE_URL=${escHtml(anthropic)}
+ANTHROPIC_AUTH_TOKEN=&lt;网关访问密钥&gt;
+ANTHROPIC_MODEL=${escHtml(sample)}</pre>
+          </div>
+        </div>
+      </details>
+      <section class="gw-card-box">
+        <div class="gw-section-head"><b>接入本机客户端</b><button type="button" class="btn" data-gw-adv="refresh-clients">重新检测</button></div>
+        <label class="gw-inject-target" for="gwInjectTarget">
+          <span>模型</span>
+          <select class="sel" id="gwInjectTarget" ${models.length ? "" : "disabled"}>
+            ${models.length ? models.map((id) => `<option value="${escHtml(id)}" ${target === id ? "selected" : ""}>${escHtml(id)}</option>`).join("")
+              : `<option value="">请先上架模型</option>`}
+          </select>
+        </label>
+        <div data-gw-client-results></div>
+      </section>
+      <details class="gw-snippets" data-gw-detail="masking" data-gw-masking></details>`;
+  }
+
   function renderGateway(snap, draft, uiSnap) {
     const box = byId("gatewayBox");
     if (!box || !GW) return;
     uiSnap = uiSnap || UI.snapshot(box);
     const channels = GW.channels || [];
     const vault = GW.vault || [];
-    const baseLocalUrl = `http://127.0.0.1:${GW.port}/v1`;
-    const allLiveModels = [
-      ...channels.filter((c) => !c.stale).flatMap((c) => c.models || []),
-      ...(GW.groupModels || []),
-    ];
+    const allLiveModels = publishedModelIds();
     const catFilter = GW_CATALOG_FILTER.trim().toLowerCase();
     const visibleCatalog = allLiveModels.filter((id) => !catFilter || id.toLowerCase().includes(catFilter));
-    const sampleModel = exampleModel();
+    const target = byId("gwInjectTarget")?.value;
 
     const rows = channels.map((c) => renderChannelCard(c, vault)).join("");
 
@@ -643,50 +724,11 @@
       ${GW.startupError ? `<p class="gw-error">启动失败：${escHtml(GW.startupError)}</p>` : ""}
       <p data-gw-sync-status hidden></p>
 
-      <div class="gw-nav-tabs" role="tablist">
-        <button type="button" class="gw-nav-tab ${GW_TAB === "channels" ? "is-active" : ""}" data-gw-tab="channels">渠道与接入 <small>${channels.length}</small></button>
-        <button type="button" class="gw-nav-tab ${GW_TAB === "tools" ? "is-active" : ""}" data-gw-tab="tools">模型与联调 <small>${allLiveModels.length}</small></button>
-        <button type="button" class="gw-nav-tab ${GW_TAB === "network" ? "is-active" : ""}" data-gw-tab="network">网络与示例</button>
-        <button type="button" class="gw-nav-tab ${GW_TAB === "groups" ? "is-active" : ""}" data-gw-tab="groups">路由组 <small>${(GW.groups || []).length}</small></button>
-        <button type="button" class="gw-nav-tab ${GW_TAB === "usage" ? "is-active" : ""}" data-gw-tab="usage">用量账本</button>
-        <button type="button" class="gw-nav-tab ${GW_TAB === "connect" ? "is-active" : ""}" data-gw-tab="connect">接入与安全</button>
-      </div>
+      <nav class="gw-nav-tabs" aria-label="本地网关">
+        ${TABS.map(([id, label]) => `<button type="button" class="gw-nav-tab ${GW_TAB === id ? "is-active" : ""}" data-gw-tab="${id}" aria-pressed="${GW_TAB === id}">${label}</button>`).join("")}
+      </nav>
 
       <div class="gw-tab-pane" data-gw-pane="channels" ${GW_TAB === "channels" ? "" : "hidden"}>
-        <section class="gw-endpoints">
-          <div class="gw-endpoint-row">
-            <div class="gw-endpoint-label"><span class="gw-endpoint-dot"></span><span>本机接入</span></div>
-            <code>${escHtml(baseLocalUrl)}</code>
-            <button class="btn" data-gw="copy-local">复制地址</button>
-          </div>
-          ${
-            GW.lan
-              ? `<div class="gw-lan">
-                  <div class="gw-lan-pick">
-                    <label for="gwLanIp">局域网</label>
-                    ${
-                      (GW.lanIps || []).length
-                        ? `<select class="sel" id="gwLanIp">${GW.lanIps.map((i) => `<option value="${escHtml(i.address)}" data-iface="${escHtml(i.name)}">${escHtml(i.name)} · ${escHtml(i.address)}</option>`).join("")}</select>`
-                        : `<span class="gw-no-ip">未检测到私有局域网 IPv4</span>`
-                    }
-                  </div>
-                  ${
-                    (GW.lanIps || []).length
-                      ? `<div class="gw-endpoint-row"><div class="gw-endpoint-label"><span class="gw-endpoint-dot is-lan"></span><span>局域网接入</span></div><code id="gwLanEndpoint"></code><button class="btn" data-gw="copy-lan">复制地址</button></div>`
-                      : ""
-                  }
-                </div>`
-              : ""
-          }
-          <div class="gw-overview-actions">
-            <span>访问密钥（Bearer / x-api-key）</span>
-            <div>
-              <button class="btn" data-gw="copy-secret">复制密钥</button>
-              <button class="btn" data-gw="rotate-secret">重新生成</button>
-            </div>
-          </div>
-        </section>
-
         <section class="gw-section">
           <div class="gw-section-head"><b>已上架渠道</b><span>${channels.length} 个渠道 · ${allLiveModels.length} 个模型</span></div>
           ${rows || `<div class="gw-empty"><span>尚无已上架渠道</span><small>在下方添加 OpenAI 兼容端点、Agent Platform 或 Gemini AI Studio</small></div>`}
@@ -720,44 +762,10 @@
         </section>
       </div>
 
-      <div class="gw-tab-pane" data-gw-pane="network" ${GW_TAB === "network" ? "" : "hidden"}>
-        <section class="gw-section">
-          <div class="gw-section-head">
-            <b>访问与网络设置</b>
-            <button class="btn p" data-gw="apply-restart" data-gw-exclusive>${GW.running ? "应用设置并重启网关" : "保存并启动网关"}</button>
-          </div>
-          <div class="gw-settings-grid">
-            <label class="gw-setting"><span><b>监听端口</b><small>默认 18771</small></span><input class="sel" id="gwPort" type="number" min="1" max="65535" value="${GW.port}"></label>
-            <label class="gw-setting"><span><b>允许局域网访问</b><small>允许同局域网私有 IP 访问，开启时自动要求密钥</small></span><input id="gwLan" type="checkbox" ${GW.lan ? "checked" : ""}></label>
-            <label class="gw-setting"><span><b>需要网关密钥</b><small>仅限本地回环不勾选时可免密；始终校验 Host 防重绑定</small></span><input id="gwAuth" type="checkbox" ${GW.auth ? "checked" : ""} ${GW.lan ? "disabled" : ""}></label>
-          </div>
-          ${GW.lan ? `<p class="gw-footnote">局域网访问仅限于可信网络；跨设备连不上时请放行 Windows 防火墙端口 ${GW.port}。</p>` : ""}
-        </section>
-
-        <section class="gw-section">
-          <div class="gw-section-head"><b>客户端接入示例</b><span>Base URL 末尾不带斜杠</span></div>
-          <div class="gw-snippets-body">
-            <div class="gw-snippet-card">
-              <div class="gw-snippet-head"><b>SillyTavern / PocketTavern 自定义源（Custom OpenAI）</b></div>
-              <pre>Chat Completion Source: Custom (OpenAI-compatible)
-Custom Endpoint (Base URL): ${escHtml(baseLocalUrl)}
-API Key: [点击「渠道与接入 → 复制密钥」获取]
-Model ID: ${escHtml(sampleModel)}
-提示：网关已自动统一 reasoning_content 与 &lt;think&gt; 标签，可直接开启思维链折叠。</pre>
-            </div>
-            <div class="gw-snippet-card">
-              <div class="gw-snippet-head"><b>主流 Agent / CLI（OpenCode · Cline · Cursor · OpenAI SDK）</b><button class="btn" data-gw="copy-env-snippet">复制环境变量</button></div>
-              <pre id="gwEnvSnippet">OPENAI_BASE_URL=${escHtml(baseLocalUrl)}
-OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
-# 示例模型：${escHtml(sampleModel)}</pre>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <div class="gw-tab-pane" data-gw-pane="groups" ${GW_TAB === "groups" ? "" : "hidden"}></div>
       <div class="gw-tab-pane" data-gw-pane="usage" ${GW_TAB === "usage" ? "" : "hidden"}></div>
-      <div class="gw-tab-pane" data-gw-pane="connect" ${GW_TAB === "connect" ? "" : "hidden"}></div>
+      <div class="gw-tab-pane" data-gw-pane="connect" ${GW_TAB === "connect" ? "" : "hidden"}>
+        ${renderConnection(allLiveModels, target)}
+      </div>
     </div>`;
 
     window.GatewayAdvanced?.render(box, GW, gwAdvHelpers());
@@ -765,7 +773,7 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
     restoreOpenState(box, snap);
     UI.restore(box, uiSnap);
     syncGatewayButtons(box);
-    wireRenderedEvents(box, channels, vault);
+    wireRenderedEvents(box, vault);
     renderSyncStatus();
   }
 
@@ -781,12 +789,11 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
         const box = byId("gatewayBox");
         if (box) renderGateway(snapshotOpenState(box), captureAddDraft());
       },
-      refreshGateway: (opts) => refreshGatewayData(opts),
       ui: UI,
     };
   }
 
-  function wireRenderedEvents(box, channels, vault) {
+  function wireRenderedEvents(box, vault) {
     const lanIp = byId("gwLanIp");
     if (lanIp) {
       const saved = localStorage.getItem("gatewayLanInterface");
@@ -806,10 +813,12 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
     const lan = byId("gwLan"),
       auth = byId("gwAuth");
     if (lan && auth) {
-      lan.onchange = () => {
+      const syncAuth = () => {
         if (lan.checked) auth.checked = true;
         auth.disabled = lan.checked;
       };
+      lan.onchange = syncAuth;
+      syncAuth();
     }
 
     const tpl = byId("gwTemplate");
@@ -897,7 +906,7 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
     if (catIn) {
       catIn.oninput = () => {
         GW_CATALOG_FILTER = catIn.value;
-        const allModels = channels.filter((c) => !c.stale).flatMap((c) => c.models || []);
+        const allModels = publishedModelIds();
         const q = GW_CATALOG_FILTER.trim().toLowerCase();
         const filtered = allModels.filter((m) => !q || m.toLowerCase().includes(q));
         const wrap = box.querySelector(".gw-models");
@@ -958,7 +967,9 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
       if (navTab) {
         GW_TAB = navTab.dataset.gwTab;
         box.querySelectorAll("[data-gw-tab]").forEach((el) => {
-          el.classList.toggle("is-active", el.dataset.gwTab === GW_TAB);
+          const active = el.dataset.gwTab === GW_TAB;
+          el.classList.toggle("is-active", active);
+          el.setAttribute("aria-pressed", String(active));
         });
         box.querySelectorAll("[data-gw-pane]").forEach((pane) => {
           pane.hidden = pane.dataset.gwPane !== GW_TAB;
@@ -1005,11 +1016,13 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
 
       const runtimeWrite = action === "start" || action === "apply-restart" || action === "stop";
       try {
-        if (action === "copy-local" || action === "copy-lan") {
-          const ip = action === "copy-local" ? "127.0.0.1" : byId("gwLanIp")?.value;
-          if (!ip) throw new Error("未选择局域网网卡");
-          await window.GT_API.desktop.copyText({ text: `http://${ip}:${GW.port}/v1` });
-          notify("接入地址已复制（末尾无斜杠）");
+        if (action === "copy-local" || action === "copy-anthropic" || action === "copy-lan") {
+          const { openai, anthropic } = localUrls();
+          const text = action === "copy-lan" ? byId("gwLanEndpoint")?.textContent
+            : action === "copy-anthropic" ? anthropic : openai;
+          if (!text) throw new Error("未选择局域网网卡");
+          await window.GT_API.desktop.copyText({ text });
+          notify("接入地址已复制");
           return;
         }
         if (action === "copy-model") {
@@ -1017,12 +1030,15 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
           notify(`已复制模型：${b.dataset.model}`);
           return;
         }
-        if (action === "copy-env-snippet") {
-          const key = await window.GT_API.gateway.secret({ rotate: false });
+        if (action === "copy-env-snippet" || action === "copy-claude-env") {
+          const { openai, anthropic } = localUrls();
           const sample = exampleModel();
-          const txt = `OPENAI_BASE_URL=http://127.0.0.1:${GW.port}/v1\nOPENAI_API_KEY=${key}\n# 示例模型：${sample}`;
-          await window.GT_API.desktop.copyText({ text: txt });
-          notify("Agent 环境变量已复制");
+          const key = await window.GT_API.gateway.secret({ rotate: false });
+          const text = action === "copy-claude-env"
+            ? `ANTHROPIC_BASE_URL=${anthropic}\nANTHROPIC_AUTH_TOKEN=${key}\nANTHROPIC_MODEL=${sample}`
+            : `OPENAI_BASE_URL=${openai}\nOPENAI_API_KEY=${key}\n# 模型 ID ${sample}`;
+          await window.GT_API.desktop.copyText({ text });
+          notify("环境变量已复制");
           return;
         }
         if (action === "copy-secret" || action === "rotate-secret") {
@@ -1097,11 +1113,12 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
         }
 
         if (action === "start" || action === "apply-restart") {
-          const port = Number(byId("gwPort")?.value);
+          const apply = action === "apply-restart";
+          const port = apply ? Number(byId("gwPort")?.value) : GW.port;
           if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("请输入 1 到 65535 的端口");
-          const lan = !!byId("gwLan")?.checked;
-          const auth = lan || !!byId("gwAuth")?.checked;
-          const submitted = UI.submitted(box, box.querySelector(".gw-settings-grid"));
+          const lan = apply ? !!byId("gwLan")?.checked : GW.lan;
+          const auth = lan || (apply ? !!byId("gwAuth")?.checked : GW.auth);
+          const submitted = apply ? UI.submitted(box, box.querySelector(".gw-settings-grid")) : null;
           if (GW.running) {
             await writeGateway(() => window.GT_API.gateway.restart({ port, lan, auth }));
             notify("已应用设置并重启网关");

@@ -273,31 +273,23 @@ function playEntrance() {
   setTimeout(() => l.classList.remove("st-in"), 700);
 }
 
-/** 渲染异常不许把界面留在「正在取…」或整块空白上,也不许被误报成"取数失败"。
- *  后端成功 + 前端抛异常时,用户只看到空白与一句错的提示(报告 P2-33;
- *  renderModels 早就为同一个坑包过一层,主路径漏了)。 */
+/** 在列表内呈现渲染错误，方便区分界面故障与取数失败。 */
 function render(opts) {
-  // 轮询会把 #list 与展开行的详情整块重建,新建元素的 scrollTop 天生是 0。
-  // 逐笔到期不再自带内滚(2026-10-23 五段骨架),只剩列表自己的滚动位置要补。
+  // 列表项增减时保留滚动位置。
   const listEl = $("list");
   const listTop = listEl ? listEl.scrollTop : 0;
   try {
     renderInner(opts);
   } catch (err) {
-    const box = $("list");
-    if (box) {
-      box.innerHTML =
-        '<div class="empty">界面渲染出错:' + esc(String((err && err.message) || err)) + "</div>";
-    }
-    showToast("渲染出错:" + ((err && err.message) || err), true);
+    const message = (err && err.message) || err;
+    if (listEl) listEl.innerHTML = '<div class="empty">界面渲染出错:' + esc(String(message)) + "</div>";
+    showToast("渲染出错:" + message, true);
     return;
   }
   if (listEl) listEl.scrollTop = listTop;
 }
 
-/** 主数字的文字写法。四种形态共用它 —— 不再各自拼 percent / money / points。 */
-/** 百分比口径:看剩余还是看用掉(设计 P3)。开了「用掉还是剩余」时,这里一处翻转,
- *  四个形态都跟着变 —— 口径只能有一处,不然同一份数据会自相矛盾。 */
+/** 四种形态共用百分比的剩余 / 已用口径。 */
 function dispPct(remain) {
   const v = Number(remain);
   if (!Number.isFinite(v)) return v;
@@ -320,15 +312,7 @@ function failBannerHtml() {
     <span class="lk" data-act="open-diag">看诊断</span></div>`;
 }
 
-/* ═════════════ 按 key 复用的最小 DOM 更新 ═════════════
- * 首页以前每轮 `innerHTML = ...` 整块重建:节点身份、键盘焦点、进度条宽度过渡
- * 全部丢失,旧值幽灵与扫光也只能在"新节点"上重播。这里改为按稳定 key 复用:
- *   · 展示计算仍只走 renderRow()/各自的 html 函数(不维护第二套文案逻辑);
- *   · 签名就是这一行最终要输出的 HTML 字符串 —— 覆盖所有真正影响显示的输入
- *     (状态、徽标、配额、警告、时间驱动文案),又不会被"时间戳变了但文案没变"
- *     骗去做整行重建;
- *   · 签名不同才做一次逐节点 diff,只写变化的文本/属性/class/样式。
- */
+// 用稳定的 key 保留节点和焦点，只有可见 HTML 签名变化时才逐节点更新。
 const QKEY = new WeakMap();   // 元素 → 稳定 key
 const QSIG = new WeakMap();   // 元素 → 上次输出的 HTML
 
@@ -521,28 +505,20 @@ function renderRiskBand() {
 let STATUS_FLASH_GEN = 0;
 const DOT_FLASH_GEN = new WeakMap();
 
-/** 过滤条:默认收起,放大镜展开;渠道多起来(>=12)时仍自动放出输入框。 */
 function renderInner(opts) {
   if (!WINDOW_VISIBLE) {
     renderPill(sortChannels(CHANNELS, LAST_RENDER_ORDER));
     return;
   }
-  // updated=true 只由「数据刷新」调用方传。首页数据刷新已改为直接写数值,
-  // 不再做主数字翻页位移 / 幽灵 / 整卡扫光(见 rollValue 与 CSS 动效层说明)。
   const updated = !!(opts && opts.updated);
-  // M7:只记上一轮的状态点,用来识别"刚刚跌破红线"的行 —— 那是唯一保留的
-  // 刷新反馈(一枚小红晕),不碰数值、不碰整卡。
+  // 红晕只在状态点刚跌破红线时播放。
   const prevDt = {};
   document.querySelectorAll("#list .row").forEach((r) => {
     if (r.dataset.dtone !== undefined) prevDt[r.dataset.id] = r.dataset.dtone;
   });
-  // 标题栏挤了 6 个按钮,计数用短写法,完整说法放 tooltip
-  // 标题栏改文字按钮后不再放计数(放不下),底栏已有「N 正常 · M 预警」
-
   const expiry = renderRiskBand(); // 顶部摘要常驻:临期积分 / 最先到期 / 签到
   const expiryOnly = EXPIRY_FILTER && currentForm() === "panel";
-  // 排序只听设置里的「渠道排序」(2026-11-03 用户裁决):
-  // 限流 / 失效不再被强制排到前排,排序口径只有一个来源。
+  // 临期筛选按到期时间排，其余按用户设置排。
   const tie = stableTie(LAST_RENDER_ORDER);
   const sorted = expiryOnly
     ? CHANNELS.filter(hasConfirmedExpiry)
@@ -552,8 +528,7 @@ function renderInner(opts) {
   LAST_RENDER_ORDER = sorted.map((c) => c.id);
 
   if (!CHANNELS.length) {
-    // 冷启动画骨架(D14):一行"加载中…"区分不了"正在加载 / 卡住了 / 没配好",
-    // 骨架至少说清"这里有 N 个渠道的位置,正在一个个点亮"。
+    // 骨架将冷启动取数与渠道未配置区分开。
     qReconcile($("list"), [
       { key: "sk-wrap", html: `<div class="sk-wrap">${Array.from({ length: 6 }, () =>
         `<div class="sk-row"><i class="sk-ico"></i><i class="sk-nm"></i><i class="sk-v"></i></div>`
@@ -565,14 +540,10 @@ function renderInner(opts) {
     return;
   }
 
-  // 展示区只显示已配置密钥、且未被隐藏的渠道(隐藏的只在管理页出现,用于恢复);
-  // 一个都没配时给一张引导卡,全被隐藏时给「去设置恢复」卡
   const hiddenN = CHANNELS.filter((c) => c.hidden).length;
   const shown = sorted.filter((c) => c.hasKey && !c.hidden);
   const configured = shown.length > 0;
 
-  // 列表按稳定 key 复用:.row / .rhead / .val .v / 进度条都保留同一个节点,
-  // 只有输出 HTML 真的变了的行才做一次最小 diff。失败横幅与签到提示条同样按 key 更新。
   const items = [];
   const banner = failBannerHtml();
   const ckStrip = ckPendingStrip();
@@ -581,7 +552,7 @@ function renderInner(opts) {
   if (quotaBanner) items.push({ key: "quota-plan", html: quotaBanner });
   if (ckStrip) items.push({ key: "ckstrip", html: ckStrip });
   if (configured) {
-    shown.forEach((c, i) => items.push({ key: "row:" + c.id, html: renderRow(c, i) }));
+    items.push(...window.PanelLayoutUI.channelItems(shown));
   } else {
     const emptyHtml = expiryOnly
       ? `<div class="empty">
@@ -620,11 +591,6 @@ function renderInner(opts) {
   const warn = withKey.some((c) => c.valid && !c.limited && hvTone(c) === "warn");
   $("fdot").className = "dot" + (bad ? " st" : warn ? " w" : withKey.length ? "" : " off");
 
-  // 首页刷新回执只剩「状态颜色变化 + 刚跌破红线的一次性红晕」:
-  //   · 主数字由 qReconcile 原地改文本,不再翻页位移、不生成 ghost;
-  //   · 整卡 sweep 不再触发(.sweep 节点只是保留下来的空壳,不挂 .go);
-  //   · 没有错峰定时器,也没有为重启同名动画而强制读布局。
-  // 颜色本身写在 .val .v 的 inline style 里,随 diff 原地过渡(CSS transition)。
   if (updated && currentForm() === "panel") {
     const gen = ++STATUS_FLASH_GEN;
     document.querySelectorAll("#list .row").forEach((r) => {
@@ -648,8 +614,8 @@ function renderInner(opts) {
 
   renderPill(sorted);
   renderDock();
-  if (isTabVisible("disp")) renderPillPick(); else window.GT_STORE.setTabDirty("disp", true);
-  fitCompact();
+  if (isTabVisible("disp")) renderDisplayPicks(); else window.GT_STORE.setTabDirty("disp", true);
+  if (!opts?.deferCompactFit) fitCompact();
   if (isTabVisible("ch")) refreshChCards(); else window.GT_STORE.setTabDirty("ch", true);
   // 弹层开着时只换内容:保持滚动位置与展开状态,不新开第二个 dialog
   if (DETAIL_ID) renderDetailSheet();
@@ -668,23 +634,9 @@ function scheduleFitCompact() {
   fitCompactTimer = setTimeout(fitCompact, 150);
 }
 
-/**
- * 紧凑条:宽度贴合内容(上限 380×字号倍率)+ 三级信息降级(裁决 A/B/A)。
- * L0 缩写名+精确数 → 装不下就从最宽的 chip 起去名字(L1)→ 仍超就舍小数位(L2)
- * → 还超才把尾部渠道收进 "+N"。chip 都是 flex:none,offsetWidth 即自然宽,
- * 窗口当前多宽都不影响测量;量完交给 setCompactW 重钳。
- */
-/**
- * 紧凑条里的签到 chip:**常驻**。
- *
- * 以前它只在"今天还有没签的"时出现 —— 全部签完就什么都不剩,于是"签完了"
- * 与"这功能坏了 / 没开"在界面上完全同形(D09)。现在它一直在,只是内容不同。
- * 没开签到(分母为 0)时,按"不该提醒一件用户没要求的事"的老规矩不出现。
- */
+/** 签到已完成也保留芯片，让用户能区分签完与未启用。 */
 function compactCheckinChip(list) {
   const ck = HV && HV.checkin;
-  // total = 0 时不给 chip:一个「✓ 0/0」既不是"签完了"也不是"还有事",
-  // 只是把"没有签到渠道"这件事说了一遍(2026-10-22 体检:全隐藏时它还在)
   if (!ck || !ck.total) return null;
   const el = document.createElement("span");
   el.className = "ckchip";
@@ -720,14 +672,12 @@ function fitCompact() {
   const u = fsU();
   const maxW = compactMaxPx();
   const gap = 10 * u;
-  // 签到 chip 常驻:先插进去、把它的宽度算进 chrome —— 不预留宽度的话,
-  // 装到最后一步才发现放不下,末尾的渠道会被它挤掉。
+  // 计算可容纳的渠道前，为签到芯片预留宽度。
   const ckEl = compactCheckinChip(list);
   const ckW = ckEl && list.contains(ckEl) ? ckEl.offsetWidth + gap : 0;
   // 列表左右留白(11+4) + 右侧按钮组 + 窗口两条竖边框 + 签到 chip
   const chrome = Math.round(15 * u) + $("cctl").offsetWidth + 2 + ckW;
-  // `+N` 的宽度**真量一次**(以前写死 28u):"+6" 与 "+12" 差好几像素,
-  // 写死的结果是末尾那个 chip 被裁掉一条边(实测 many 场景 283 > 279)。
+  // 按两位数测量 +N，避免多渠道时截断末尾芯片。
   const moreW = (() => {
     const probe = document.createElement("div");
     probe.className = "more";
@@ -745,8 +695,7 @@ function fitCompact() {
     ce.className = "cempty";
     ce.textContent = !CHANNELS.length ? "正在取数…"
       : CHANNELS.some(c => c.hidden) ? "渠道已全部隐藏" : "未配置渠道";
-    // 紧凑条整块是 data-tauri-drag-region="deep",新加的孩子默认也在里面:
-    // 显式退出拖动区,不然按住它就成了拖窗口(F13)
+    // 交互区域须退出紧凑条的深层窗口拖拽区。
     ce.setAttribute("data-tauri-drag-region", "false");
     list.appendChild(ce);
     setCompactW(Math.min(maxW, Math.ceil(ce.offsetWidth + gap + chrome)));
@@ -775,11 +724,7 @@ function fitCompact() {
     for (let i = 0; i < n; i++) s += W[lv[i]][i];
     return s;
   };
-  // 降级顺序 = 重要性的倒序(P5 · 降级按重要性,不按宽度):
-  // 第一个 chip 就是"最紧的那一个",永远保持完整(图标 + 名称 + 数值);
-  // 从最后一个开始依次去名字、舍小数,实在装不下才收进 +N。
-  // 以前是"挑当前最宽的降级"—— 最紧的渠道通常名字最长、数值最长,
-  // 于是它第一个被削掉名字,而降级顺序与"哪个最该被看见"毫无关系(D07)。
+  // 从尾部依次缩减信息，保留第一项的完整显示。
   const strip = (from, to) => {
     while (total() > maxW) {
       let bi = -1;
@@ -810,9 +755,7 @@ function fitCompact() {
       .filter(Boolean);
     more.title = names.join("、") + " —— 点击展开面板查看";
     more.dataset.first = rows[n] ? rows[n].dataset.id : "";
-    // +N 是可点、也要能 Tab 到的(F19):显式退出紧凑条的拖动区(F13),
-    // 再给一个 tabindex 与 data-act —— keyActivate 认的是 [data-act]/[data-act] 那套,
-    // 没有它键盘按 Enter/Space 是空的(点击本身仍由 #list 的委托分支处理)
+    // 支持键盘激活并退出紧凑条的窗口拖拽区。
     more.setAttribute("data-tauri-drag-region", "false");
     more.tabIndex = 0;
     more.dataset.act = "more";

@@ -122,6 +122,19 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
             startup_error = note(startup_error, msg);
         }
     }
+    // Desktop Commander 代理随程序自启(默认开,设置里可关):开机即后台准备
+    // 依赖并连接,用户打开设置时通常已「设备在线」。配置损坏时默认值不可信,
+    // 与 sync 迁移同口径跳过;失败进启动横幅,不许静默 —— 自动行为失败必须可见。
+    if config.commander_autostart
+        && !CONFIG_BROKEN.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        if let Err(e) = commander::commander_start(app.state::<commander::Commander>()) {
+            let msg = format!("Gemini 本机代理自启失败：{e}。在设置的「Gemini 本机代理」查看处理方法。");
+            eprintln!("{msg}");
+            startup_error = note(startup_error, msg);
+        }
+    }
+
     // 后台一次性导入现有渠道密钥；不阻塞首屏，也不更改渠道引用。
     let import_app = app.handle().clone();
     let import_store = app.state::<AppState>().store.clone();

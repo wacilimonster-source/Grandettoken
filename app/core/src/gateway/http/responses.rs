@@ -75,8 +75,6 @@ pub(super) struct DiagnosticGuard {
     agent: Option<String>,
     model: String,
     upstream_model: Option<String>,
-    route_group: Option<String>,
-    failover_count: u8,
     masked_count: usize,
     protocol: String,
     stream: bool,
@@ -91,26 +89,18 @@ impl DiagnosticGuard {
         let mut channel = channel.clone();
         channel.custom_headers.clear();
         Self { g: g.clone(), agent: super::REQ_AGENT.try_with(|a| *a).ok().flatten().map(String::from),
-            channel, model: model.into(), upstream_model: None, route_group: None,
-            failover_count: 0, masked_count: 0, protocol: "openai_chat".into(),
+            channel, model: model.into(), upstream_model: None,
+            masked_count: 0, protocol: "openai_chat".into(),
             stream, started, transforms: vec![], first_byte_ms: None,
             stats: StreamStats::default(), recorded: false }
     }
     pub fn set_context(
         &mut self,
-        channel: &Published,
         upstream_model: &str,
-        route_group: Option<String>,
-        failover_count: u8,
         masked_count: usize,
         protocol: &str,
     ) {
-        let mut clean = channel.clone();
-        clean.custom_headers.clear();
-        self.channel = clean;
         self.upstream_model = Some(upstream_model.to_string());
-        self.route_group = route_group;
-        self.failover_count = failover_count;
         self.masked_count = masked_count;
         self.protocol = protocol.to_string();
     }
@@ -125,11 +115,18 @@ impl DiagnosticGuard {
         self.stats = stats.clone();
     }
     pub fn disarm(&mut self) { self.recorded = true; }
+    pub fn finish_error(&mut self, status: u16, transforms: Vec<String>, message: &str) {
+        super::record_error_diag(
+            &self.g, &self.channel, &self.model, self.upstream_model.clone(), self.masked_count,
+            &self.protocol, self.stream, status, self.started, transforms, message,
+        );
+        self.disarm();
+    }
     pub fn finish_stream(&mut self, stats: &StreamStats, error: Option<String>) {
         if self.recorded { return; }
         super::record_stream_diag_with_ctx(
             &self.g, self.agent.clone(), &self.channel, &self.model, self.upstream_model.clone(),
-            self.route_group.clone(), self.failover_count, self.masked_count, &self.protocol,
+            self.masked_count, &self.protocol,
             &self.transforms, self.started, self.first_byte_ms, stats, error,
         );
         self.disarm();
@@ -145,7 +142,6 @@ impl Drop for DiagnosticGuard {
             agent: self.agent.clone(), timestamp: super::now_unix(), channel_id: self.channel.channel_id.clone(),
             channel_alias: self.channel.alias.clone(), source: self.channel.kind().as_str().into(),
             model: self.model.clone(), upstream_model: self.upstream_model.clone(),
-            route_group: self.route_group.clone(), failover_count: self.failover_count,
             masked_count: self.masked_count, protocol: self.protocol.clone(),
             stream: self.stream, status: 499,
             latency_ms: self.started.elapsed().as_millis() as u64, first_byte_ms: self.first_byte_ms,

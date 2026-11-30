@@ -1,5 +1,4 @@
 use super::*;
-use crate::gateway::routing::{RouteGroup, RouteTarget, RoutingStrategy};
 use crate::gateway_proto::masking::MaskingSettings;
 use crate::store::{Store, VaultItem};
 use crate::vault::transaction::CredentialStore;
@@ -38,7 +37,6 @@ struct MultiUpstreamFixture {
     primary_hits: Arc<AtomicUsize>,
     backup_hits: Arc<AtomicUsize>,
     primary_bodies: Arc<Mutex<Vec<Value>>>,
-    _backup_bodies: Arc<Mutex<Vec<Value>>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -52,14 +50,10 @@ impl Drop for MultiUpstreamFixture {
 
 #[derive(Clone, Copy)]
 enum UpstreamBehavior {
-    AlwaysOkWithCache,
-    FailThenOk(StatusCode, Option<&'static str>),
-    Always400,
-    Fail503Json,
+    RateLimited,
+    ChatWithUsage,
     AnthropicJsonRich,
     AnthropicSseRich,
-    SlowHeaders,
-    SlowSseBody,
     EchoMaskedJson,
     SplitMaskedSse,
 }
@@ -75,60 +69,27 @@ async fn spawn_upstream(
             let hits = hits.clone();
             let bodies = bodies.clone();
             async move {
-                let n = hits.fetch_add(1, Ordering::SeqCst);
+                hits.fetch_add(1, Ordering::SeqCst);
                 crate::gateway::lock(&bodies).push(body.clone());
                 match behavior {
-                    UpstreamBehavior::FailThenOk(status, retry_after) => {
-                        if n == 0 {
-                            let mut resp = (
-                                status,
-                                Json(json!({ "error": { "message": format!("upstream error {UPSTREAM_SECRET}"), "type": "rate_limit" } })),
-                            )
-                                .into_response();
-                            if let Some(ra) = retry_after {
-                                resp.headers_mut().insert(
-                                    header::RETRY_AFTER,
-                                    HeaderValue::from_static(ra),
-                                );
-                            }
-                            return resp;
+                    UpstreamBehavior::RateLimited => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        [(header::RETRY_AFTER, "30")],
+                        Json(json!({ "error": { "message": format!("upstream error {UPSTREAM_SECRET}") } })),
+                    ).into_response(),
+                    UpstreamBehavior::ChatWithUsage => Json(json!({
+                        "id": "chatcmpl_ok",
+                        "object": "chat.completion",
+                        "model": body["model"],
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": "model replied"}, "finish_reason": "stop"}],
+                        "usage": {
+                            "prompt_tokens": 100,
+                            "completion_tokens": 20,
+                            "total_tokens": 120,
+                            "prompt_tokens_details": { "cached_tokens": 80 },
+                            "completion_tokens_details": { "reasoning_tokens": 5 }
                         }
-                        Json(json!({
-                            "id": "chatcmpl_p_ok",
-                            "object": "chat.completion",
-                            "model": body["model"],
-                            "choices": [{"index": 0, "message": {"role": "assistant", "content": "primary recovered"}, "finish_reason": "stop"}],
-                            "usage": {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60}
-                        })).into_response()
-                    }
-                    UpstreamBehavior::Always400 => (
-                        StatusCode::BAD_REQUEST,
-                        Json(json!({ "error": { "message": "invalid parameter foo", "type": "invalid_request_error" } })),
-                    )
-                        .into_response(),
-                    UpstreamBehavior::Fail503Json => (
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        Json(json!({ "error": { "message": "service unavailable" } })),
-                    )
-                        .into_response(),
-                    UpstreamBehavior::AlwaysOkWithCache | UpstreamBehavior::SlowHeaders => {
-                        if matches!(behavior, UpstreamBehavior::SlowHeaders) {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                        }
-                        Json(json!({
-                            "id": "chatcmpl_b_ok",
-                            "object": "chat.completion",
-                            "model": body["model"],
-                            "choices": [{"index": 0, "message": {"role": "assistant", "content": "backup ok"}, "finish_reason": "stop"}],
-                            "usage": {
-                                "prompt_tokens": 100,
-                                "completion_tokens": 20,
-                                "total_tokens": 120,
-                                "prompt_tokens_details": { "cached_tokens": 80 },
-                                "completion_tokens_details": { "reasoning_tokens": 5 }
-                            }
-                        })).into_response()
-                    }
+                    })).into_response(),
                     UpstreamBehavior::AnthropicJsonRich => Json(json!({
                         "id": "chatcmpl_anth_json",
                         "object": "chat.completion",
@@ -154,7 +115,7 @@ async fn spawn_upstream(
                             "prompt_tokens_details": { "cached_tokens": 90 }
                         }
                     })).into_response(),
-                    UpstreamBehavior::AnthropicSseRich | UpstreamBehavior::SlowSseBody => {
+                    UpstreamBehavior::AnthropicSseRich => {
                         let frames = concat!(
                             "data: {\"id\":\"cmpl_1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Thinking...\"}}]}\n\n",
                             "data: {\"id\":\"cmpl_1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Answer: \"}}]}\n\n",
@@ -162,15 +123,7 @@ async fn spawn_upstream(
                             "data: {\"id\":\"cmpl_1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"42}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":40}}}\n\n",
                             "data: [DONE]\n\n"
                         );
-                        let body = if matches!(behavior, UpstreamBehavior::SlowSseBody) {
-                            Body::from_stream(futures::stream::once(async {
-                                tokio::time::sleep(Duration::from_secs(2)).await;
-                                Ok::<_, std::io::Error>(Bytes::from_static(frames.as_bytes()))
-                            }))
-                        } else {
-                            Body::from(frames)
-                        };
-                        ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+                        ([(header::CONTENT_TYPE, "text/event-stream")], frames).into_response()
                     }
                     UpstreamBehavior::EchoMaskedJson => {
                         let user_msg = body["messages"]
@@ -225,7 +178,6 @@ impl MultiUpstreamFixture {
     async fn new(
         primary_beh: UpstreamBehavior,
         backup_beh: UpstreamBehavior,
-        group: RouteGroup,
         auth: bool,
         masking: MaskingSettings,
     ) -> Self {
@@ -237,7 +189,7 @@ impl MultiUpstreamFixture {
         let (p_url, p_task) =
             spawn_upstream(primary_beh, primary_hits.clone(), primary_bodies.clone()).await;
         let (b_url, b_task) =
-            spawn_upstream(backup_beh, backup_hits.clone(), backup_bodies.clone()).await;
+            spawn_upstream(backup_beh, backup_hits.clone(), backup_bodies).await;
 
         let store = Arc::new(Mutex::new(Store::open_memory().unwrap()));
         {
@@ -275,7 +227,7 @@ impl MultiUpstreamFixture {
             "alias": "primary",
             "baseUrl": p_url,
             "systemProxy": false,
-            "models": ["m-a", "m-bad"]
+            "models": ["m-a"]
         }))
         .unwrap();
         let ch_backup: Published = serde_json::from_value(json!({
@@ -293,7 +245,6 @@ impl MultiUpstreamFixture {
             inner.settings.auth = auth;
             inner.settings.lan = false;
             inner.settings.channels = vec![ch_primary, ch_backup];
-            inner.settings.groups = vec![group];
             inner.settings.masking = masking;
         }
         let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -318,287 +269,89 @@ impl MultiUpstreamFixture {
             primary_hits,
             backup_hits,
             primary_bodies,
-            _backup_bodies: backup_bodies,
             tasks: vec![p_task, b_task, gw_task],
         }
     }
 }
 
-fn order_group(id: &str) -> RouteGroup {
-    RouteGroup {
-        id: id.into(),
-        name: "Test Group".into(),
-        strategy: RoutingStrategy::Order,
-        sticky: false,
-        sticky_ttl_secs: 1800,
-        cooldown_secs: 60,
-        header_timeout_secs: 0,
-        targets: vec![
-            RouteTarget {
-                channel_id: "ch_primary".into(),
-                model: "m-a".into(),
-            },
-            RouteTarget {
-                channel_id: "ch_backup".into(),
-                model: "m-b".into(),
-            },
-        ],
+#[tokio::test]
+async fn retired_models_are_absent_from_catalog_and_rejected_without_upstream_requests() {
+    let f = MultiUpstreamFixture::new(
+        UpstreamBehavior::ChatWithUsage,
+        UpstreamBehavior::ChatWithUsage,
+        false,
+        MaskingSettings::default(),
+    ).await;
+
+    for anthropic in [false, true] {
+        let mut request = f.client.get(format!("{}/v1/models", f.base_url));
+        if anthropic {
+            request = request.header("anthropic-version", "2023-06-01");
+        }
+        let catalog: Value = request.send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        let ids: Vec<_> = catalog["data"].as_array().unwrap().iter()
+            .map(|model| model["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["primary/m-a", "backup/m-b"]);
     }
-}
 
-#[tokio::test]
-async fn group_pre_first_byte_failover_sets_cooldown_headers_and_ledger() {
-    let f = MultiUpstreamFixture::new(
-        UpstreamBehavior::FailThenOk(StatusCode::TOO_MANY_REQUESTS, Some("30")),
-        UpstreamBehavior::AlwaysOkWithCache,
-        order_group("coding"),
-        false,
-        MaskingSettings::default(),
-    )
-    .await;
-
-    // 1. Check /v1/models lists group/coding
-    let models_json: Value = f
-        .client
-        .get(format!("{}/v1/models", f.base_url))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let model_ids: Vec<&str> = models_json["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|m| m["id"].as_str())
-        .collect();
-    assert!(
-        model_ids.contains(&"group/coding"),
-        "missing group/coding in /v1/models: {model_ids:?}"
-    );
-
-    // 2. First call: primary 429 (Retry-After: 30) -> pre-first-byte failover to backup
-    let resp1 = f
-        .client
-        .post(format!("{}/v1/chat/completions", f.base_url))
-        .json(&json!({
-            "model": "group/coding",
-            "messages": [{"role": "user", "content": "hi"}],
-            "stream": false
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp1.status(), StatusCode::OK);
-    assert_eq!(resp1.headers()["x-gateway-route-group"], "group/coding");
-    assert_eq!(resp1.headers()["x-gateway-upstream-channel"], "backup");
-    assert_eq!(resp1.headers()["x-gateway-failovers"], "1");
-    let body1: Value = resp1.json().await.unwrap();
-    assert_eq!(body1["choices"][0]["message"]["content"], "backup ok");
-
-    let cds = f.g.cooldown_snapshots(now_unix());
-    assert_eq!(cds.len(), 1);
-    assert_eq!(cds[0].channel_id, "ch_primary");
-    assert!((25..=31).contains(&cds[0].remaining_secs), "cooldown {:?}", cds[0]);
-
-    // 3. Second call: primary skipped because of cooldown -> directly hits backup without failover
-    let resp2 = f
-        .client
-        .post(format!("{}/v1/chat/completions", f.base_url))
-        .json(&json!({
-            "model": "group/coding",
-            "messages": [{"role": "user", "content": "hi again"}],
-            "stream": false
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp2.status(), StatusCode::OK);
-    assert_eq!(resp2.headers()["x-gateway-upstream-channel"], "backup");
-    assert!(resp2.headers().get("x-gateway-failovers").is_none());
-    assert_eq!(f.primary_hits.load(Ordering::SeqCst), 1);
-    assert_eq!(f.backup_hits.load(Ordering::SeqCst), 2);
-
-    // 4. Verify persistent SQLite ledger captured failover, cached tokens, and reasoning tokens
-    f.g.flush_ledger().await.unwrap();
-    let summary = crate::gateway::lock(&f.g.store)
-        .gateway_usage_summary(0, 20)
-        .unwrap();
-    assert_eq!(summary.total_requests, 2);
-    assert_eq!(summary.ok_requests, 2);
-    assert_eq!(summary.failover_requests, 1);
-    assert_eq!(summary.cached_prompt_tokens, 160);
-    assert_eq!(summary.reasoning_tokens, 10);
-    assert_eq!(summary.cache_hit_rate, Some(0.8));
-}
-
-#[tokio::test]
-async fn group_limits_header_wait_for_candidates_with_fallback() {
-    let mut group = order_group("coding");
-    group.header_timeout_secs = 1;
-    let f = MultiUpstreamFixture::new(
-        UpstreamBehavior::SlowHeaders,
-        UpstreamBehavior::SlowHeaders,
-        group,
-        false,
-        MaskingSettings::default(),
-    )
-    .await;
-    let resp = f.client.post(format!("{}/v1/chat/completions", f.base_url))
-        .json(&json!({"model":"group/coding","messages":[{"role":"user","content":"hi"}]}))
+    let body = json!({
+        "model": "group/coding",
+        "max_tokens": 128,
+        "messages": [{"role": "user", "content": "fixture"}],
+    });
+    for path in ["chat/completions", "messages", "messages/count_tokens"] {
+        let response = f.client.post(format!("{}/v1/{path}", f.base_url))
+            .json(&body).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        let error: Value = response.json().await.unwrap();
+        assert!(error["error"]["message"].as_str().unwrap().contains("渠道别名/模型"));
+    }
+    let detail = f.client.get(format!("{}/v1/models/group/coding", f.base_url))
         .send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "last candidate must retain normal timeout");
-    assert_eq!(resp.headers()["x-gateway-upstream-channel"], "backup");
-    assert_eq!(resp.headers()["x-gateway-failovers"], "1");
-    assert_eq!(resp.json::<Value>().await.unwrap()["choices"][0]["message"]["content"], "backup ok");
+    assert_eq!(detail.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.primary_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(f.backup_hits.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn selected_upstream_returns_retry_after_without_trying_another_channel() {
+    let f = MultiUpstreamFixture::new(
+        UpstreamBehavior::RateLimited,
+        UpstreamBehavior::ChatWithUsage,
+        false,
+        MaskingSettings::default(),
+    ).await;
+    let chat = |model: &str| f.client.post(format!("{}/v1/chat/completions", f.base_url))
+        .json(&json!({"model":model, "messages":[{"role":"user","content":"fixture"}]}));
+
+    let failure = chat("primary/m-a").send().await.unwrap();
+    assert_eq!(failure.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(failure.headers()[header::RETRY_AFTER], "30");
+    assert!(!failure.text().await.unwrap().contains(UPSTREAM_SECRET));
+    assert_eq!(f.primary_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(f.backup_hits.load(Ordering::SeqCst), 0);
+
+    let success = chat("backup/m-b").send().await.unwrap();
+    assert_eq!(success.status(), StatusCode::OK);
+    assert_eq!(success.headers()["x-gateway-upstream-channel"], "backup");
+    let body: Value = success.json().await.unwrap();
+    assert_eq!(body["model"], "backup/m-b");
+    assert_eq!(body["choices"][0]["message"]["content"], "model replied");
     assert_eq!(f.primary_hits.load(Ordering::SeqCst), 1);
     assert_eq!(f.backup_hits.load(Ordering::SeqCst), 1);
-    let cooldowns = f.g.cooldown_snapshots(now_unix());
-    assert_eq!(cooldowns.len(), 1);
-    assert_eq!(cooldowns[0].channel_id, "ch_primary");
-    assert!(cooldowns[0].reason.contains("响应头"));
-}
-
-#[tokio::test]
-async fn group_header_timeout_does_not_abort_a_stream_after_headers() {
-    let mut group = order_group("coding");
-    group.header_timeout_secs = 1;
-    let f = MultiUpstreamFixture::new(
-        UpstreamBehavior::SlowSseBody,
-        UpstreamBehavior::AnthropicSseRich,
-        group,
-        false,
-        MaskingSettings::default(),
-    )
-    .await;
-    let response = f.client.post(format!("{}/v1/chat/completions", f.base_url))
-        .json(&json!({"model":"group/coding","stream":true,"messages":[{"role":"user","content":"hi"}]}))
-        .send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["x-gateway-upstream-channel"], "primary");
-    let body = response.text().await.unwrap();
-    assert!(body.contains("Answer: ") && body.contains("data: [DONE]"), "{body}");
-    assert_eq!(f.backup_hits.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn group_400_bad_request_does_not_failover() {
-    let f = MultiUpstreamFixture::new(
-        UpstreamBehavior::Always400,
-        UpstreamBehavior::AlwaysOkWithCache,
-        order_group("coding"),
-        false,
-        MaskingSettings::default(),
-    )
-    .await;
-
-    let resp = f
-        .client
-        .post(format!("{}/v1/chat/completions", f.base_url))
-        .json(&json!({
-            "model": "group/coding",
-            "messages": [{"role": "user", "content": "bad param"}],
-            "stream": false
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(f.primary_hits.load(Ordering::SeqCst), 1);
-    assert_eq!(f.backup_hits.load(Ordering::SeqCst), 0);
 
     f.g.flush_ledger().await.unwrap();
-    let summary = crate::gateway::lock(&f.g.store)
-        .gateway_usage_summary(0, 20)
-        .unwrap();
-    assert_eq!(summary.total_requests, 1);
-    assert_eq!(summary.error_requests, 1);
-    assert_eq!(summary.failover_requests, 0);
+    let summary = lock(&f.g.store).gateway_usage_summary(0, 20).unwrap();
+    assert_eq!((summary.total_requests, summary.error_requests), (2, 1));
+    assert_eq!(summary.cached_prompt_tokens, 80);
+    assert_eq!(summary.reasoning_tokens, 5);
 }
 
 #[tokio::test]
-async fn sticky_session_pins_same_upstream_across_turns() {
-    let group = RouteGroup {
-        id: "stickygrp".into(),
-        name: "Sticky Rotate".into(),
-        strategy: RoutingStrategy::Rotate,
-        sticky: true,
-        sticky_ttl_secs: 1800,
-        cooldown_secs: 60,
-        header_timeout_secs: 0,
-        targets: vec![
-            RouteTarget {
-                channel_id: "ch_primary".into(),
-                model: "m-a".into(),
-            },
-            RouteTarget {
-                channel_id: "ch_backup".into(),
-                model: "m-b".into(),
-            },
-        ],
-    };
+async fn anthropic_messages_auth_count_tokens_json_and_sse() {
     let f = MultiUpstreamFixture::new(
-        UpstreamBehavior::AlwaysOkWithCache,
-        UpstreamBehavior::AlwaysOkWithCache,
-        group,
-        false,
-        MaskingSettings::default(),
-    )
-    .await;
-
-    let mut chosen = Vec::new();
-    for _ in 0..2 {
-        let resp = f
-            .client
-            .post(format!("{}/v1/chat/completions", f.base_url))
-            .header("x-session-id", "sess-sticky-A")
-            .json(&json!({
-                "model": "group/stickygrp",
-                "messages": [{"role": "user", "content": "turn"}],
-                "stream": false
-            }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        chosen.push(
-            resp.headers()["x-gateway-upstream-channel"]
-                .to_str()
-                .unwrap()
-                .to_string(),
-        );
-    }
-    assert_eq!(chosen[0], chosen[1], "sticky session must hit same channel");
-
-    let resp_other = f
-        .client
-        .post(format!("{}/v1/chat/completions", f.base_url))
-        .header("x-session-id", "sess-sticky-B")
-        .json(&json!({
-            "model": "group/stickygrp",
-            "messages": [{"role": "user", "content": "other"}],
-            "stream": false
-        }))
-        .send()
-        .await
-        .unwrap();
-    let other_ch = resp_other.headers()["x-gateway-upstream-channel"]
-        .to_str()
-        .unwrap()
-        .to_string();
-    assert_ne!(
-        other_ch, chosen[0],
-        "different session with Rotate strategy should rotate to next channel"
-    );
-}
-
-#[tokio::test]
-async fn anthropic_messages_auth_count_tokens_failover_json_and_sse() {
-    let f = MultiUpstreamFixture::new(
-        UpstreamBehavior::Fail503Json,
+        UpstreamBehavior::AnthropicSseRich,
         UpstreamBehavior::AnthropicJsonRich,
-        order_group("claude"),
         true,
         MaskingSettings::default(),
     )
@@ -609,7 +362,7 @@ async fn anthropic_messages_auth_count_tokens_failover_json_and_sse() {
         .client
         .post(format!("{}/v1/messages", f.base_url))
         .json(&json!({
-            "model": "group/claude",
+            "model": "backup/m-b",
             "max_tokens": 128,
             "messages": [{"role": "user", "content": "hi"}]
         }))
@@ -627,7 +380,7 @@ async fn anthropic_messages_auth_count_tokens_failover_json_and_sse() {
         .post(format!("{}/v1/messages/count_tokens", f.base_url))
         .header("x-api-key", GATEWAY_TOKEN)
         .json(&json!({
-            "model": "group/claude",
+            "model": "backup/m-b",
             "system": "You are a helpful coding assistant.",
             "messages": [{"role": "user", "content": "Count my tokens please"}]
         }))
@@ -638,13 +391,13 @@ async fn anthropic_messages_auth_count_tokens_failover_json_and_sse() {
     let cnt_json: Value = cnt.json().await.unwrap();
     assert!(cnt_json["input_tokens"].as_u64().unwrap_or(0) > 0);
 
-    // 3. Non-stream Anthropic /v1/messages with primary 503 failover -> backup rich JSON
+    // 3. Non-stream Anthropic /v1/messages with rich JSON
     let resp = f
         .client
         .post(format!("{}/v1/messages", f.base_url))
         .header("x-api-key", GATEWAY_TOKEN)
         .json(&json!({
-            "model": "group/claude",
+            "model": "backup/m-b",
             "max_tokens": 256,
             "system": "sys prompt",
             "messages": [{"role": "user", "content": "check weather"}]
@@ -654,7 +407,6 @@ async fn anthropic_messages_auth_count_tokens_failover_json_and_sse() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()["x-gateway-upstream-channel"], "backup");
-    assert_eq!(resp.headers()["x-gateway-failovers"], "1");
     let msg: Value = resp.json().await.unwrap();
     assert_eq!(msg["type"], "message");
     assert_eq!(msg["stop_reason"], "tool_use");
@@ -665,17 +417,9 @@ async fn anthropic_messages_auth_count_tokens_failover_json_and_sse() {
     assert!(blocks.iter().any(|b| b["type"] == "tool_use" && b["name"] == "get_weather"));
 
     // 4. Streaming Anthropic /v1/messages with thinking_delta + text_delta + input_json_delta
-    let f_sse = MultiUpstreamFixture::new(
-        UpstreamBehavior::AnthropicSseRich,
-        UpstreamBehavior::AnthropicSseRich,
-        order_group("claude-sse"),
-        true,
-        MaskingSettings::default(),
-    )
-    .await;
-    let sse_resp = f_sse
+    let sse_resp = f
         .client
-        .post(format!("{}/v1/messages", f_sse.base_url))
+        .post(format!("{}/v1/messages", f.base_url))
         .header("x-api-key", GATEWAY_TOKEN)
         .json(&json!({
             "model": "primary/m-a",
@@ -702,7 +446,6 @@ async fn sticky_prompt_masking_default_off_enabled_sticky_and_cross_chunk_sse_un
     let f_off = MultiUpstreamFixture::new(
         UpstreamBehavior::EchoMaskedJson,
         UpstreamBehavior::EchoMaskedJson,
-        order_group("mask-off"),
         false,
         MaskingSettings::default(),
     )
@@ -738,7 +481,6 @@ async fn sticky_prompt_masking_default_off_enabled_sticky_and_cross_chunk_sse_un
     let f_on = MultiUpstreamFixture::new(
         UpstreamBehavior::EchoMaskedJson,
         UpstreamBehavior::SplitMaskedSse,
-        order_group("mask-on"),
         false,
         masking_on,
     )
@@ -812,7 +554,6 @@ async fn streamed_request_records_inbound_user_agent_in_ledger() {
     let f = MultiUpstreamFixture::new(
         UpstreamBehavior::AnthropicSseRich,
         UpstreamBehavior::AnthropicSseRich,
-        order_group("ua"),
         true,
         MaskingSettings::default(),
     )

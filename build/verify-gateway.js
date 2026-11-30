@@ -593,6 +593,15 @@ async function regressionCases() {
   ck("G13 清空诊断失效旧诊断读取", diagText().includes("暂无请求记录"));
 
   await resetScenario();
+  statusState.running = false;
+  await w.loadGateway();
+  edit(doc.getElementById("gwPort"), "18883");
+  click("start");
+  await settle();
+  ck("启动网关使用已保存端口并保留网络草稿", statusState.running && statusState.port === baseStatus.port &&
+    doc.getElementById("gwPort").value === "18883");
+
+  await resetScenario();
   failNextRuntime = true;
   click("apply-restart");
   await settle();
@@ -633,11 +642,11 @@ async function run() {
   // 1. 分栏默认收起次要面板 & 已有渠道时添加抽屉与高级项默认收起
   const paneChannels = doc.querySelector('[data-gw-pane="channels"]');
   const paneTools = doc.querySelector('[data-gw-pane="tools"]');
-  const paneNetwork = doc.querySelector('[data-gw-pane="network"]');
+  const paneConnect = doc.querySelector('[data-gw-pane="connect"]');
   ck(
     "分栏默认隐藏非当前面板",
-    !!paneChannels && !paneChannels.hidden && !!paneTools && paneTools.hidden && !!paneNetwork && paneNetwork.hidden,
-    `ch=${paneChannels?.hidden} tools=${paneTools?.hidden} net=${paneNetwork?.hidden}`
+    !!paneChannels && !paneChannels.hidden && !!paneTools && paneTools.hidden && !!paneConnect && paneConnect.hidden,
+    `ch=${paneChannels?.hidden} tools=${paneTools?.hidden} connect=${paneConnect?.hidden}`
   );
   const addDrawer = doc.querySelector('details[data-gw-detail="add-channel"]');
   const chAdv = doc.querySelector('details[data-gw-detail="ch-adv-ch_existing"]');
@@ -775,7 +784,9 @@ async function run() {
   const gatewayButtons = () => [...doc.querySelectorAll('[data-gw="publish"], [data-gw="stop"], [data-gw="remove"]')];
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   removeBtn().click();
+  doc.querySelector('[data-gw-tab="connect"]').click();
   doc.querySelector('[data-gw="copy-local"]').click();
+  doc.querySelector('[data-gw-tab="channels"]').click();
   await settle();
   ck("复制地址结束时网关操作仍在等待下架", gatewayButtons().every((button) => button.disabled));
   finishUnpublish(new Error("模拟下架写入失败"));

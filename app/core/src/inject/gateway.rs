@@ -10,11 +10,10 @@ pub struct GatewayInjectSpec {
     pub api_key: String,
     pub model_id: String,
     pub display_name: String,
-    pub is_group: bool,
 }
 
 impl GatewayInjectSpec {
-    pub fn new(port: u16, api_key: &str, model_id: &str, is_group: bool) -> Self {
+    pub fn new(port: u16, api_key: &str, model_id: &str) -> Self {
         let base_url = format!("http://127.0.0.1:{port}/v1");
         let anthropic_base_url = format!("http://127.0.0.1:{port}");
         let key = if api_key.trim().is_empty() {
@@ -28,7 +27,6 @@ impl GatewayInjectSpec {
             api_key: key,
             model_id: model_id.trim().to_string(),
             display_name: format!("GW-{}", model_id.trim()),
-            is_group,
         }
     }
 
@@ -65,30 +63,13 @@ pub fn preview_gateway(
 ) -> Vec<Preview> {
     let model_spec = spec.to_model_spec();
     let mut previews = preview(client, &model_spec, opts);
+    let url = if client == Client::ClaudeCode { &spec.anthropic_base_url } else { &spec.base_url };
     for p in &mut previews {
         // 网关接入模式写进外部客户端的是本地网关令牌，不是真实上游 API Key
         p.writes_secret = false;
         p.notes.insert(
             0,
-            if spec.is_group {
-                format!(
-                    "本地网关接入（虚拟路由组）：真实上游密钥留在 Windows 凭据管理器，客户端仅写入 {} 与本地网关访问令牌。",
-                    if client == Client::ClaudeCode {
-                        &spec.anthropic_base_url
-                    } else {
-                        &spec.base_url
-                    }
-                )
-            } else {
-                format!(
-                    "本地网关接入：真实上游密钥留在 Windows 凭据管理器，客户端仅写入 {} 与本地网关访问令牌。",
-                    if client == Client::ClaudeCode {
-                        &spec.anthropic_base_url
-                    } else {
-                        &spec.base_url
-                    }
-                )
-            },
+            format!("客户端写入 {url} 与网关访问密钥。上游密钥保存在 Windows 凭据管理器。"),
         );
         p.notes.push("每份备份均经 Windows DPAPI 加密，失败或回滚可一键还原。".into());
     }
@@ -127,15 +108,15 @@ mod tests {
             root: root.clone(),
             files: vec![root.join("models.json"), root.join("settings.json")],
         };
-        let gw_spec = GatewayInjectSpec::new(18771, "gw_local_access", "group/coding", true);
+        let gw_spec = GatewayInjectSpec::new(18771, "gw_local_access", "fixture/coding");
         let mspec = gw_spec.to_model_spec();
-        assert_eq!(mspec.display_name, "GW-group/coding");
+        assert_eq!(mspec.display_name, "GW-fixture/coding");
         let out = write_workbuddy_site(&site, &mspec, &Opts::default()).unwrap();
         assert_eq!(out.added, 1);
         let models = read_json(&root.join("models.json")).unwrap().unwrap();
         assert_eq!(models[0]["url"], "http://127.0.0.1:18771/v1");
         assert_eq!(models[0]["apiKey"], "gw_local_access");
-        assert_eq!(models[0]["id"], "group/coding");
+        assert_eq!(models[0]["id"], "fixture/coding");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

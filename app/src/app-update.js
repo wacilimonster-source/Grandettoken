@@ -62,6 +62,7 @@ function syncStaticControls() {
   setSwitch("cfgNotify", CFG.notifyOnCrit !== false);
   setSwitch("cfgCheckinNotify", CFG.checkinNotify !== false);
   setSwitch("cfgMinimaxWriteback", CFG.minimaxWriteback !== false);
+  setSwitch("cfgCommanderAutostart", CFG.commanderAutostart !== false);
   setSwitch("cfgSound", !!CFG.soundOn);
   setSwitch("cfgDock", CFG.dockEnabled);
   setSwitch("cfgCompact", !!CFG.compactEnabled);
@@ -201,7 +202,8 @@ function showCard(st) {
   setMsg("");
   // 常驻挂件不弹窗:只在底栏挂一个入口,点进去才展开卡片
   const lk = $("lkUpd");
-  lk.textContent = "有新版本 " + st.version;
+  lk.textContent = "新版本";
+  lk.title = "发现新版本 " + st.version + "，点开查看";
   lk.style.display = "";
 }
 
@@ -586,7 +588,7 @@ document.addEventListener("keydown", (e) => {
   if (typing) return;
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
   if (!document.body.className.includes("form-panel")) return;
-  const heads = [...document.querySelectorAll("#list .rhead")];
+  const heads = [...document.querySelectorAll("#list .rhead, #list .channel-fold-group")];
   if (!heads.length) return;
   e.preventDefault();
   const i = heads.indexOf(document.activeElement);

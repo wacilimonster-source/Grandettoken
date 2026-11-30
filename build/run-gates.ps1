@@ -29,6 +29,8 @@ Gate 'check-ipc-contract' { node build/check-ipc-contract.js }
 Gate 'verify-expiry' { node build/verify-expiry.js }
 Gate 'verify-qoder-expiry --self-test' { node build/verify-qoder-expiry.js --self-test }
 Gate 'verify-quota-plan' { node build/verify-quota-plan.js }
+Gate 'verify-commander --self-test' { node build/verify-commander.js --self-test }
+Gate 'verify-commander' { node build/verify-commander.js }
 $syntax = @(Get-ChildItem app/src/*.js | ForEach-Object FullName) + (Resolve-Path app/src-tauri/src/google_cloud_capture.js).Path
 foreach ($f in $syntax) { Gate "node --check $(Split-Path -Leaf $f)" { node --check $f } }
 

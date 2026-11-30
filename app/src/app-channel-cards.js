@@ -571,13 +571,15 @@ async function fillKeySources(force = false) {
 }
 
 
-/** 管理页里的胶囊渠道选择:点一下加入/移出轮播列表。 */
-function renderPillPick() {
+function renderDisplayPicks() {
   const selection = (CFG && CFG.pillChannels) || [];
   const sel = window.AntigravityUI ? window.AntigravityUI.expandSelection(selection) : selection;
-  qReconcile($("cfgPill"), CHANNELS.filter((c) => !c.hidden).map(
-    (c) =>
-      ({ key: c.id, html: `<button class="pick${sel.includes(c.id) ? " on" : ""}" data-act="pillpick" data-id="${c.id}">${esc(c.name)}</button>` })
-  ));
+  const visible = CHANNELS.filter(c => !c.hidden);
+  const renderPicks = (box, channels, selected, action) => qReconcile($(box), channels.map(c => {
+    const on = selected(c.id);
+    return { key: c.id, html: `<button type="button" class="pick${on ? " on" : ""}" data-act="${action}" data-id="${esc(c.id)}" aria-pressed="${on}">${esc(c.name)}</button>` };
+  }));
+  renderPicks("cfgPill", visible, id => sel.includes(id), "pillpick");
+  renderPicks("cfgFoldChannels", visible.filter(c => c.hasKey), window.PanelLayoutUI.isFoldedChannel, "foldpick");
 }
 

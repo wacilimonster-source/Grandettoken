@@ -188,6 +188,11 @@ pub struct Config {
     /// "需重新登录",要靠打开官方客户端续期。只读模式必须连刷新一起停
     /// (刷新消费了轮换却不回写,会把客户端的链作废),见 `crate::minimax`。
     pub minimax_writeback: bool,
+    /// Desktop Commander 代理随程序自启(2026-11-29 用户裁决:**默认开**)。
+    /// 高权限能力(可访问当前用户文件与终端),所以开关必须常驻设置页、
+    /// README 披露;关掉后只在设置页手动启动。配置损坏回落默认值时不自启,
+    /// 见 src-tauri 的 startup(与 sync 迁移同口径)。
+    pub commander_autostart: bool,
     /// 同步到手机：总开关。默认关；开启后按 `syncPublishIntervalSec` 发布。
     pub sync_enabled: bool,
     /// 中继类型。v1 只有 "gist"。
@@ -296,6 +301,7 @@ impl Default for Config {
             peek_on_click: true,
             diag_verbose: false,
             minimax_writeback: true,
+            commander_autostart: true,
             sync_enabled: false,
             sync_relay_kind: "gist".into(),
             sync_relay_id: None,

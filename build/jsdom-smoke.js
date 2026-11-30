@@ -42,7 +42,7 @@ if (process.env.PERFORMANCE_SENTINEL === "1") {
 }
 if (process.env.TAB_DIRTY_SENTINEL === "1") {
   replaceOnce(appList, 'if (isTabVisible("ch")) refreshChCards();', 'if (manageOpen()) refreshChCards();');
-  replaceOnce(appList, 'if (dirty && name === "disp") renderPillPick();', '');
+  replaceOnce(appList, 'if (dirty && name === "disp") renderDisplayPicks();', '');
   replaceOnce(appList, 'if (!compact && !WAS_COMPACT) return;', '');
 }
 if (process.env.WORK_AREA_SENTINEL === "1") {
@@ -68,6 +68,7 @@ const ANY_SENTINEL = [
   "FIT_PILL_SENTINEL",
   "GOOGLE_CLOUD_CALENDAR_SENTINEL",
   "SYNC_AUTH_SENTINEL",
+  "CHANNEL_FOLD_SENTINEL",
 ].some((k) => process.env[k] === "1");
 if (!ANY_SENTINEL) {
   let threwMissing = false;
@@ -141,6 +142,12 @@ if (!ANY_SENTINEL) {
   if (syncAuthProbe.status !== 1 || !syncAuthProbe.stdout?.includes("FAIL 同步授权失效时保留配对并阻止发布")) {
     throw new Error(`同步授权哨兵自检失败 (status=${syncAuthProbe.status}, signal=${syncAuthProbe.signal}): ${syncAuthProbe.error || syncAuthProbe.stderr?.slice(-800)}`);
   }
+  const foldProbe = spawnSync(process.execPath, [__filename], {
+    env: { ...process.env, CHANNEL_FOLD_SENTINEL: "1" }, encoding: "utf8", timeout: 30000,
+  });
+  if (foldProbe.status !== 1 || !foldProbe.stdout?.includes("FAIL 单列默认只显示未收起的渠道和一个展开入口")) {
+    throw new Error(`单列收起哨兵未拦截提前显示的渠道 (status=${foldProbe.status}, signal=${foldProbe.signal}): ${foldProbe.error || foldProbe.stderr?.slice(-800)}`);
+  }
 }
 const vaultJs = fs.readFileSync(path.join(SRC, "vault-view.js"), "utf8");
 let expiryJs = fs.readFileSync(path.join(SRC, "expiry-ui.js"), "utf8");
@@ -151,6 +158,9 @@ if (process.env.EXPIRY_UI_SENTINEL === "1") {
 let layoutJs = fs.readFileSync(path.join(SRC, "panel-layout.js"), "utf8");
 if (process.env.GOOGLE_CLOUD_CALENDAR_SENTINEL === "1") {
   layoutJs = replaceOnce(layoutJs, ', [data-id="google-cloud"]', "");
+}
+if (process.env.CHANNEL_FOLD_SENTINEL === "1") {
+  layoutJs = replaceOnce(layoutJs, "if (foldGroupOpen) items.push(...folded.map(card));", "items.push(...folded.map(card));");
 }
 const quotaFiles = ["quota-plan.js", "quota-plan-data.js", "quota-plan-ui.js"].map((name) => ({
   name,
@@ -217,7 +227,16 @@ w.__TAURI__ = {
       if (cmd === "sync_qr_svg") return '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1v1H0z"/></svg>';
       if (cmd === "vault_list") return w.__VAULT || [];
       if (cmd === "vault_ref_map") return w.__VAULTREF || [];
-      if (w.__COMMANDER_INVOKE && cmd.startsWith("commander_")) return w.__COMMANDER_INVOKE(cmd);
+      if (w.__COMMANDER_INVOKE && (cmd.startsWith("commander_") || ["open_url", "copy_text"].includes(cmd))) {
+        return w.__COMMANDER_INVOKE(cmd, args);
+      }
+      if (cmd === "runtime_status") {
+        if (w.__RUNTIME_FAIL) throw new Error("模拟状态读取失败");
+        return w.__RUNTIME_STATUS || {
+          commander: { phase: "stopped" },
+          gateway: { running: false, port: 8787, startupError: null },
+        };
+      }
       if (cmd.startsWith("commander_")) throw new Error("commander 用例未设置 __COMMANDER_INVOKE 桩");
       return null;
     },
@@ -328,10 +347,10 @@ const HARNESS = `
 
   // ── 顶部待签提示条:说清"哪个渠道 + 下一步"(2026-10-23) ──
   try {
-    renderPillPick(); renderManageIndex();
+    renderDisplayPicks(); renderManageIndex();
     const pick = $("cfgPill").firstElementChild;
     const index = $("mIndexList").firstElementChild;
-    renderPillPick(); renderManageIndex();
+    renderDisplayPicks(); renderManageIndex();
     ck("设置选择与索引复用按钮", pick === $("cfgPill").firstElementChild && index === $("mIndexList").firstElementChild);
     const original = CHANNELS;
     const before = $("list").innerHTML;
@@ -1356,7 +1375,9 @@ const HARNESS = `
     const idxOn = document.body.classList.contains("manage-index");
     const idxRows = document.querySelectorAll("#mIndexList .midx-row").length;
     const idxTitle = document.querySelector(".mhead .mt").textContent;
-    ck("设置默认落在索引页(含网关，共 9 个分区)", idxOn && idxRows === 9 && !!document.querySelector('#mIndexList [data-p="gateway"]') && !!document.querySelector('#mIndexList [data-p="sync"]') && idxTitle === "设置与管理", idxOn + "/" + idxRows + "/" + idxTitle);
+    const tabs = [...document.querySelectorAll("#mTabs button[data-p]")];
+    ck("设置默认落在索引页并列出全部分区", idxOn && idxRows === tabs.length && idxTitle === "设置与管理" &&
+      tabs.every(tab => document.querySelector('#mIndexList [data-p="' + tab.dataset.p + '"]')), idxOn + "/" + idxRows + "/" + idxTitle);
     const savedSyncStatus = SYNC_STATUS;
     const testSync = { relayId: "test", source: "test-source", hasGithub: true, hasKey: true, enabled: true, oauthClientConfigured: true, codeText: "GT1.test-secret", channels: [] };
     SYNC_STATUS = {
@@ -2254,6 +2275,132 @@ w.localStorage.setItem(promoCacheKey, JSON.stringify({
     R.push({ name: "固定窗口布局", ok: false, extra: e.message });
   }
 
+  {
+    const storageKey = "panel-folded-channels";
+    const before = { config: w.CFG, channels: w.CHANNELS, home: w.HV, classes: doc.body.className,
+      visible: w.WINDOW_VISIBLE, expiryFilter: w.eval("EXPIRY_FILTER") };
+    const setItem = w.Storage.prototype.setItem;
+    const scrollIntoView = w.HTMLElement.prototype.scrollIntoView;
+    const list = doc.getElementById("list");
+    const group = () => list.querySelector(".channel-fold-group");
+    const rows = () => Array.from(list.querySelectorAll(".row"), row => row.dataset.id);
+    const pick = (id) => doc.querySelector(`#cfgFoldChannels [data-id="${id}"]`);
+    const check = (name, ok) => R.push({ name, ok });
+    const openDisplay = () => {
+      doc.getElementById("lkKeys").click();
+      doc.querySelector('#mIndexList [data-p="disp"]').click();
+    };
+    try {
+      w.CFG = { ...before.config, panelLayout: "single", compactEnabled: true, sort: "custom",
+        channelOrder: DATA.CHANNELS.map(c => c.id) };
+      w.CHANNELS = DATA.CHANNELS;
+      w.hvApply(DATA.HOME);
+      w.WINDOW_VISIBLE = true;
+      w.eval("EXPIRY_FILTER = false");
+      doc.body.className = "form-panel";
+      w.updateLayoutUI();
+      w.render();
+      const ids = rows();
+      const [first, second, ...rest] = ids;
+      check("单列无收起选择时没有分组入口", !group());
+
+      openDisplay();
+      pick(first).click();
+      const secondPick = pick(second);
+      secondPick.focus();
+      secondPick.click();
+      const saved = w.localStorage.getItem(storageKey);
+      check("显示设置可多选并保存默认收起渠道", saved === JSON.stringify([first, second]) &&
+        secondPick === pick(second) && doc.activeElement === secondPick && secondPick.getAttribute("aria-pressed") === "true");
+      const reopened = new JSDOM(html, { runScripts: "outside-only", url: "http://localhost/" });
+      try {
+        reopened.window.localStorage.setItem(storageKey, saved);
+        loadInto(reopened.getInternalVMContext(), [{ name: "panel-layout.js", code: layoutJs }]);
+        check("重新打开窗口恢复单列收起选择", reopened.window.PanelLayoutUI.isFoldedChannel(first) &&
+          reopened.window.PanelLayoutUI.isFoldedChannel(second) && !reopened.window.PanelLayoutUI.isFoldedChannel(rest[0]));
+      } finally { reopened.window.close(); }
+
+      w.Storage.prototype.setItem = function (key, value) {
+        if (key === storageKey) throw new Error("写入失败样本");
+        return setItem.call(this, key, value);
+      };
+      pick(first).click();
+      check("收起设置保存失败时保留选中状态并提示", w.localStorage.getItem(storageKey) === saved &&
+        pick(first).getAttribute("aria-pressed") === "true" && doc.getElementById("toast").textContent.includes("写入失败样本"));
+      w.Storage.prototype.setItem = setItem;
+      doc.getElementById("lkKeys").click();
+
+      const button = group();
+      check("单列默认只显示未收起的渠道和一个展开入口", rows().join() === rest.join() &&
+        list.querySelectorAll(".channel-fold-group").length === 1 && button?.getAttribute("aria-expanded") === "false");
+      if (button) {
+        list.querySelector(".row:last-of-type .rhead").focus();
+        doc.activeElement.dispatchEvent(new w.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+        const fetches = w.__CALLS.get_channels;
+        button.click();
+        const expanded = rows().join() === [...rest, first, second].join() && button.nextElementSibling.dataset.id === first;
+        const firstHead = button.nextElementSibling.querySelector(".rhead");
+        w.render({ updated: true });
+        check("单列一次展开整组且刷新保留入口和键盘焦点", expanded && button === group() &&
+          button.getAttribute("aria-expanded") === "true" && doc.activeElement === button &&
+          firstHead === button.nextElementSibling.querySelector(".rhead") && fetches === w.__CALLS.get_channels);
+        firstHead.click();
+        check("整组展开后的渠道仍可打开详情", w.DETAIL_ID === first);
+        w.closeDetail();
+        button.click();
+        check("单列再次点击收起整组且保留默认选择", rows().join() === rest.join() && button.getAttribute("aria-expanded") === "false" &&
+          w.localStorage.getItem(storageKey) === saved);
+      }
+
+      for (const layout of ["double", "thumbnail"]) {
+        await w.__TEST.setLayout(layout);
+        check(`${layout} 布局显示所有可见渠道`, rows().join() === ids.join() && !group());
+      }
+      await w.__TEST.setLayout("single");
+      w.eval("compactW = 380");
+      await Promise.all([w.applyForm("compact", false), w.applyForm("panel", false)]);
+      await w.eval("geomQueue");
+      check("快速切换形态以最后一次选择为准", doc.body.classList.contains("form-panel") && !!group());
+      await w.applyForm("compact", false);
+      check("切换紧凑条立即恢复所有渠道", rows().join() === ids.join() && !group());
+      const jumped = new Promise(resolve => {
+        w.HTMLElement.prototype.scrollIntoView = function () { resolve(this.dataset.id); };
+      });
+      const more = doc.createElement("button");
+      more.className = "more";
+      more.dataset.first = first;
+      list.appendChild(more);
+      more.click();
+      const reached = await Promise.race([jumped, new Promise(resolve => setTimeout(resolve, 1500))]);
+      check("紧凑条 +N 可以定位到收起组内的渠道", reached === first && group()?.getAttribute("aria-expanded") === "true");
+
+      openDisplay();
+      rest.forEach(id => pick(id).click());
+      doc.getElementById("lkKeys").click();
+      check("单列所有渠道都收起时仍提供展开入口", rows().length === 0 && !!group() && !list.querySelector(".empty"));
+      group()?.click();
+      check("单列全选收起后可以一次展开全部", rows().join() === ids.join());
+    } catch (error) {
+      R.push({ name: "单列收起渠道交互", ok: false, extra: error.stack });
+    } finally {
+      w.Storage.prototype.setItem = setItem;
+      if (scrollIntoView) w.HTMLElement.prototype.scrollIntoView = scrollIntoView;
+      else delete w.HTMLElement.prototype.scrollIntoView;
+      for (const c of DATA.CHANNELS) {
+        if (w.PanelLayoutUI.isFoldedChannel(c.id)) w.PanelLayoutUI.pickFoldedChannel(c.id);
+      }
+      w.localStorage.removeItem(storageKey);
+      w.CFG = before.config;
+      w.CHANNELS = before.channels;
+      w.HV = before.home;
+      w.WINDOW_VISIBLE = before.visible;
+      w.eval(`EXPIRY_FILTER = ${before.expiryFilter}`);
+      doc.body.className = before.classes;
+      w.updateLayoutUI();
+      w.render();
+    }
+  }
+
   // ── 主题令牌:切换只动 body 类与按钮状态,不写配置 ──
   try {
     R.push({ name: "暖白主题:body.light 与按钮状态同步", ok: w.__TEST.theme("light") });
@@ -2293,11 +2440,11 @@ w.localStorage.setItem(promoCacheKey, JSON.stringify({
     fs.writeFileSync(process.env.CODEX_LAYOUT_FIXTURES, JSON.stringify(fixtures));
   }
 
-  // ── Desktop Commander 设置区:状态轮询、启动/停止、配对码、旧快照防护 ──
+  // ── Gemini 本机代理 ──
   {
     const ck = (name, cond, extra) => w.__R.push({ name, ok: !!cond, extra: cond ? "" : String(extra || "") });
     const waitFor = async (predicate) => {
-      const deadline = Date.now() + 2000;
+      const deadline = Date.now() + 4000;
       while (!predicate()) {
         if (Date.now() >= deadline) throw new Error("等待用例结果超时");
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -2305,61 +2452,201 @@ w.localStorage.setItem(promoCacheKey, JSON.stringify({
     };
     const el = (id) => w.document.getElementById(id);
     const savedInvoke = w.__COMMANDER_INVOKE;
-    const calls = {};
-    let mode = "off";
-    let heldResolve = null;
-    w.__COMMANDER_INVOKE = (cmd) => {
-      calls[cmd] = (calls[cmd] || 0) + 1;
-      if (cmd === "commander_status") {
-        if (mode === "slow") {
-          return new Promise((resolve) => { heldResolve = () => resolve({ active: false, status: "旧快照状态", logs: [] }); });
-        }
-        if (mode === "on") {
-          return { active: true, status: "正在准备代理依赖", elapsed: 3, logs: ["正在准备代理依赖"],
-            code: "AB12-CD34", verify: "https://mcp.desktopcommander.app/pair" };
-        }
-        return { active: false, status: "未启动", logs: [] };
+    const savedAutostart = w.CFG.commanderAutostart;
+    const calls = [];
+    const count = (cmd) => calls.filter(call => call.cmd === cmd).length;
+    const stopped = { active: false, phase: "stopped", logs: [] };
+    const pairing = { active: true, phase: "pairing", code: "AB12-CD34", hasVerificationUrl: true, logs: ["等待设备验证"] };
+    let snapshot = stopped, fail, holdNext, resolveHeld;
+    const inView = (isIntersecting) => w.__IO_CB([{ isIntersecting }]);
+    const reread = () => { inView(false); inView(true); };
+    w.__COMMANDER_INVOKE = (cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === fail) throw new Error("模拟失败");
+      switch (cmd) {
+        case "commander_status":
+          if (!holdNext) return snapshot;
+          holdNext = false;
+          return new Promise(resolve => { resolveHeld = () => resolve(pairing); });
+        case "commander_start": snapshot = { ...pairing, phase: "preparing", elapsed: 3 }; return;
+        case "commander_stop": snapshot = stopped; return;
+        case "commander_verify": case "open_url": case "copy_text": return;
+        default: throw new Error(`未配置的代理测试命令 ${cmd}`);
       }
-      if (cmd === "commander_start" && mode === "failStart") throw new Error("启动失败样本");
-      return null;
     };
     try {
-      w.__IO_CB([{ isIntersecting: true }]);
-      await waitFor(() => el("commanderLog").textContent === "暂无运行记录");
-      ck("Commander 未启动态渲染按钮与日志占位", calls.commander_status >= 1 && !el("commanderToggle").disabled &&
-        el("commanderPair").hidden);
-      w.__IO_CB([{ isIntersecting: false }]);
-      mode = "on";
-      el("commanderToggle").click();
-      await waitFor(() => el("commanderToggle").textContent === "停止");
-      ck("Commander 启动后展示进度配对码与验证入口", calls.commander_start === 1 &&
-        el("commanderState").textContent.includes("· 3 秒") && el("commanderCode").textContent.includes("AB12-CD34") &&
-        !el("commanderPair").hidden && !el("commanderVerify").hidden);
-      el("commanderVerify").click();
-      await Promise.resolve();
-      ck("Commander 打开验证页面走 verify 命令", calls.commander_verify === 1);
-      mode = "slow";
-      w.__IO_CB([{ isIntersecting: true }]);
-      await waitFor(() => heldResolve);
-      mode = "on";
-      w.__IO_CB([{ isIntersecting: true }]);
-      await waitFor(() => el("commanderState").textContent.includes("正在准备代理依赖"));
-      heldResolve();
-      await new Promise((r) => setTimeout(r, 30));
-      ck("Commander 迟到的旧快照不覆盖新状态", el("commanderState").textContent.includes("正在准备代理依赖") &&
-        el("commanderCode").textContent.includes("AB12-CD34"));
-      mode = "off";
-      w.__IO_CB([{ isIntersecting: true }]);
-      await waitFor(() => el("commanderToggle").textContent === "启动");
-      w.__IO_CB([{ isIntersecting: false }]);
-      mode = "failStart";
-      el("commanderToggle").click();
-      await waitFor(() => el("toast").textContent.includes("启动失败样本"));
-      ck("Commander 启动失败提示且按钮恢复", !el("commanderToggle").disabled && el("commanderToggle").textContent === "启动");
+      w.openManage();
+      const entry = w.document.querySelector('#mIndexList [data-p="commander"]');
+      entry?.click();
+      const opened = el("commanderBox").classList.contains("on");
+      ck("Gemini 代理从设置索引直接进入并获得焦点", opened && w.document.activeElement === el("commanderBox"));
+      if (!opened) throw new Error("Gemini 代理入口未打开");
+
+      const state = el("commanderState"), toggle = el("commanderToggle"), verify = el("commanderVerify");
+      inView(true);
+      await waitFor(() => !toggle.disabled);
+      ck("Gemini 代理未运行时从启动开始", toggle.textContent === "启动代理" && el("commanderGuide").hidden && el("commanderPair").hidden);
+      toggle.click();
+      await waitFor(() => state.textContent === "正在安装代理依赖");
+      ck("Gemini 代理下载显示等待时间并隐藏配对操作", count("commander_start") === 1 &&
+        el("commanderElapsed").textContent.includes("3 秒") && toggle.textContent === "停止代理" && verify.hidden);
+
+      snapshot = { ...pairing, hasVerificationUrl: false };
+      reread();
+      await waitFor(() => !verify.hidden);
+      ck("Gemini 代理等待完整配对信息才允许验证", verify.disabled && el("commanderCode").textContent === pairing.code);
+      snapshot = pairing;
+      reread();
+      await waitFor(() => !verify.disabled);
+      fail = "commander_verify";
+      verify.click();
+      await waitFor(() => el("toast").textContent.includes("打开验证页失败"));
+      fail = null;
+      verify.click();
+      ck("Gemini 代理验证页打开失败可从同一入口重试", count("commander_verify") === 2);
+
+      snapshot = { active: true, phase: "online", logs: ["设备已在线"] };
+      await waitFor(() => state.textContent === "设备已在线");
+      ck("Gemini 代理自动转在线并清除配对码，首次连接指引可展开", verify.hidden &&
+        el("commanderCode").textContent === "" && !el("commanderGuide").hidden && !el("commanderGemini").hidden);
+      el("commanderGemini").click();
+      el("commanderGuide").querySelector("summary").click();
+      fail = "copy_text";
+      el("commanderCopy").click();
+      await waitFor(() => el("toast").textContent.includes("手动复制"));
+      fail = null;
+      el("commanderCopy").click();
+      await waitFor(() => el("toast").textContent.includes("已复制服务器地址"));
+      ck("Gemini 代理使用官方网页版与固定地址", calls.some(call => call.cmd === "open_url" &&
+        call.args.url === "https://gemini.google.com/app") && calls.some(call => call.cmd === "copy_text" &&
+        call.args.text === el("commanderAddress").textContent));
+
+      holdNext = true;
+      reread();
+      await waitFor(() => resolveHeld);
+      snapshot = { active: true, phase: "reconnecting", logs: [] };
+      reread();
+      await waitFor(() => !toggle.disabled);
+      resolveHeld();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      ck("Gemini 代理重连时迟到的旧配对快照失效", state.textContent === "正在重连" &&
+        el("commanderCode").textContent === "" && el("commanderGemini").hidden);
+      toggle.click();
+      await waitFor(() => state.textContent === "代理未启动");
+      ck("Gemini 代理重连时也可停止", count("commander_stop") === 1 && !toggle.disabled);
+
+      fail = "commander_status";
+      reread();
+      await waitFor(() => toggle.textContent === "重新读取状态");
+      fail = null;
+      toggle.click();
+      await waitFor(() => state.textContent === "代理未启动");
+      ck("Gemini 代理状态读取失败可恢复", count("commander_start") === 1 && !toggle.disabled);
+      snapshot = { ...stopped, phase: "needsNode" };
+      fail = "commander_start";
+      toggle.click();
+      await waitFor(() => !el("commanderNode").hidden);
+      ck("Gemini 代理缺少运行环境时提供安装入口和重试", toggle.textContent === "重试" &&
+        el("commanderHint").textContent.includes("重新打开 Grandettoken") && el("toast").textContent.includes("启动代理失败"));
+      fail = null;
+      snapshot = { ...stopped, phase: "failed", status: "下载代理依赖超时。检查网络后重试。" };
+      reread();
+      await waitFor(() => state.textContent === "代理运行失败");
+      ck("Gemini 代理保留失败原因并可重试", el("commanderHint").textContent === snapshot.status && !toggle.disabled);
+
+      const startCallsBefore = count("commander_start");
+      const cfgSaved = [];
+      w.CFG.commanderAutostart = true;
+      w.syncStaticControls();
+      w.__SET_CONFIG_INVOKE = async ({ config }) => { cfgSaved.push(config.commanderAutostart); };
+      const autostart = el("cfgCommanderAutostart");
+      autostart.click();
+      await waitFor(() => !autostart.disabled);
+      ck("Commander 自启开关关闭并落盘且不触发代理启动", cfgSaved[0] === false &&
+        autostart.getAttribute("aria-checked") === "false" && count("commander_start") === startCallsBefore);
+      w.__SET_CONFIG_INVOKE = async () => { throw new Error("写盘失败样本"); };
+      autostart.click();
+      await waitFor(() => !autostart.disabled);
+      ck("Commander 自启开关写盘失败回滚并提示", el("toast").textContent.includes("保存设置失败") &&
+        w.CFG.commanderAutostart === false && autostart.getAttribute("aria-checked") === "false");
+      w.__SET_CONFIG_INVOKE = async ({ config }) => { cfgSaved.push(config.commanderAutostart); };
+      autostart.click();
+      await waitFor(() => !autostart.disabled);
+      ck("Commander 自启开关保存失败后可重试", cfgSaved[1] === true && autostart.getAttribute("aria-checked") === "true");
+    } catch (err) {
+      ck("Gemini 代理冒烟流程完成", false, err.message);
     } finally {
-      w.__IO_CB([{ isIntersecting: false }]);
+      inView(false);
       w.__COMMANDER_INVOKE = savedInvoke;
-      await new Promise((r) => setTimeout(r, 30));
+      w.CFG.commanderAutostart = savedAutostart;
+      delete w.__SET_CONFIG_INVOKE;
+      w.closeManage(false);
+    }
+  }
+
+  {
+    const ck = (name, cond, extra) => w.__R.push({ name, ok: !!cond, extra: cond ? "" : String(extra || "") });
+    const q = (id) => w.document.getElementById(id);
+    const commander = q("svcCommander");
+    const gateway = q("svcGateway");
+    const tip = q("svcTip");
+    const icon = (button) => button.querySelector(".svc-ico use").getAttribute("href");
+    const label = (button) => button.getAttribute("aria-label");
+    const wasManage = w.document.body.classList.contains("view-manage");
+    const saved = w.__RUNTIME_STATUS;
+    try {
+      w.__RUNTIME_STATUS = {
+        commander: { phase: "online" },
+        gateway: { running: true, port: 8787, startupError: null },
+      };
+      await w.GT_SERVICES.refresh();
+      ck("底栏代理与网关图标显示在线", commander.dataset.tone === "ok" && icon(commander) === "#i-power" &&
+        label(commander).includes("设备已在线") && gateway.dataset.tone === "ok" &&
+        icon(gateway) === "#i-power" && label(gateway).includes("运行中"));
+      commander.dispatchEvent(new w.Event("mouseenter"));
+      ck("悬停代理显示详情", !tip.hidden && q("svcTipTitle").textContent === "Gemini 本机代理" &&
+        q("svcTipMeta").textContent.includes("设备已在线"));
+      commander.dispatchEvent(new w.Event("mouseleave"));
+      ck("移出代理隐藏详情", tip.hidden);
+      gateway.dispatchEvent(new w.Event("focus"));
+      ck("聚焦网关显示端口详情", !tip.hidden && q("svcTipMeta").textContent.includes("127.0.0.1:8787"));
+      gateway.dispatchEvent(new w.Event("blur"));
+      w.__RUNTIME_STATUS = {
+        commander: { phase: "pairing" },
+        gateway: { running: false, port: 8787, startupError: "端口占用" },
+      };
+      await w.GT_SERVICES.refresh();
+      ck("底栏显示待验证与网关启动失败", commander.dataset.tone === "warn" &&
+        icon(commander) === "#i-refresh" && label(commander).includes("等待设备验证") &&
+        gateway.dataset.tone === "bad" && icon(gateway) === "#i-alert" && label(gateway).includes("启动失败"));
+      w.__RUNTIME_STATUS = {
+        commander: { phase: "stopped" },
+        gateway: { running: false, port: 8787, startupError: null },
+      };
+      await w.GT_SERVICES.refresh();
+      ck("底栏停止图标显示关断", commander.dataset.tone === "off" && icon(commander) === "#i-power-off" &&
+        gateway.dataset.tone === "off" && icon(gateway) === "#i-power-off");
+      w.__RUNTIME_FAIL = true;
+      await w.GT_SERVICES.refresh();
+      await w.GT_SERVICES.refresh();
+      ck("底栏连续读取失败降级为状态未知", commander.dataset.tone === "unknown" &&
+        icon(commander) === "#i-info" && gateway.dataset.tone === "unknown" && icon(gateway) === "#i-info");
+      w.__RUNTIME_FAIL = false;
+      const targets = [];
+      const savedOpen = w.openManage;
+      const savedTab = w.showTab;
+      w.openManage = () => { targets.push("open"); w.document.body.classList.add("view-manage"); };
+      w.showTab = (name) => targets.push(name);
+      commander.click();
+      gateway.click();
+      ck("底栏服务状态点击进入对应设置页", targets.join(",") === "open,commander,gateway");
+      w.openManage = savedOpen;
+      w.showTab = savedTab;
+      if (!wasManage) w.document.body.classList.remove("view-manage");
+    } finally {
+      if (saved === undefined) delete w.__RUNTIME_STATUS;
+      else w.__RUNTIME_STATUS = saved;
+      delete w.__RUNTIME_FAIL;
     }
   }
 
@@ -2464,6 +2751,7 @@ function buildData(NOW) {
     alertPulse: false, peekOnClick: true, alwaysOnTop: false, dockEnabled: false,
     activeIntervalSec: 60, idleIntervalSec: 300, backoffIntervalSec: 900, trayShowNumber: true,
     autostart: false, autoCheckUpdate: true, notifyOnCrit: true, soundOn: false,
+    commanderAutostart: true,
     resizeHintSeen: true,
     modelShowAll: false, modelGroup: null, modelBaseUrl: null,
     claimChannels: { "4sapi": { enabled: true, amount: 500, minIntervalDays: 14 } },

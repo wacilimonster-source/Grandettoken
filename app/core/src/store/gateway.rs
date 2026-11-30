@@ -16,7 +16,6 @@ pub struct GatewayUsageRow {
     pub ts: i64,
     pub channel_id: String,
     pub channel_alias: String,
-    pub route_group: Option<String>,
     pub model: String,
     pub protocol: String,
     pub stream: bool,
@@ -28,7 +27,6 @@ pub struct GatewayUsageRow {
     pub cache_creation_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
-    pub failover_count: u8,
     pub masked_count: usize,
     pub estimated_cost_cny: Option<f64>,
     pub error_code: Option<String>,
@@ -58,7 +56,6 @@ pub struct GatewayUsageRecent {
     pub ts: i64,
     pub channel_id: String,
     pub channel_alias: String,
-    pub route_group: Option<String>,
     pub model: String,
     pub protocol: String,
     pub stream: bool,
@@ -69,7 +66,6 @@ pub struct GatewayUsageRecent {
     pub cached_prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
-    pub failover_count: u8,
     pub masked_count: usize,
     pub estimated_cost_cny: Option<f64>,
     pub error_code: Option<String>,
@@ -84,7 +80,6 @@ pub struct GatewayUsageSummary {
     pub total_requests: u64,
     pub ok_requests: u64,
     pub error_requests: u64,
-    pub failover_requests: u64,
     pub prompt_tokens: u64,
     pub cached_prompt_tokens: u64,
     pub cache_creation_tokens: u64,
@@ -168,17 +163,18 @@ impl PricingLookup {
     }
 }
 
-const RECENT_USAGE_SQL: &str = "SELECT id, ts, channel_id, channel_alias, route_group, model, protocol,
+const RECENT_USAGE_SQL: &str = "SELECT id, ts, channel_id, channel_alias, model, protocol,
                         stream, status, latency_ms, first_byte_ms,
                         prompt_tokens, cached_prompt_tokens,
                         completion_tokens, reasoning_tokens,
-                        failover_count, masked_count, estimated_cost_cny, error_code, agent
+                        masked_count, estimated_cost_cny, error_code, agent
                  FROM gateway_usage_log
                  WHERE ts >= ?1
                  ORDER BY ts DESC, id DESC LIMIT ?2";
 
 impl Store {
     pub(crate) fn migrate_gateway_ledger(&self) -> Result<(), String> {
+        // 保留旧字段和历史明细，避免为停用路由组重写账本，也兼容回退到旧版。
         self.conn()
             .execute_batch(
                 "CREATE TABLE IF NOT EXISTS gateway_usage_log (
@@ -215,18 +211,17 @@ impl Store {
         self.conn()
             .execute(
                 "INSERT INTO gateway_usage_log (
-                    ts, day, channel_id, channel_alias, route_group, model, protocol,
+                    ts, day, channel_id, channel_alias, model, protocol,
                     stream, status, latency_ms, first_byte_ms,
                     prompt_tokens, cached_prompt_tokens, cache_creation_tokens,
                     completion_tokens, reasoning_tokens,
-                    failover_count, masked_count, estimated_cost_cny, error_code, agent
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                    masked_count, estimated_cost_cny, error_code, agent
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     row.ts,
                     day,
                     row.channel_id,
                     row.channel_alias,
-                    row.route_group,
                     row.model,
                     row.protocol,
                     i64::from(row.stream),
@@ -238,7 +233,6 @@ impl Store {
                     row.cache_creation_tokens.map(|v| v as i64),
                     row.completion_tokens.map(|v| v as i64),
                     row.reasoning_tokens.map(|v| v as i64),
-                    i64::from(row.failover_count),
                     row.masked_count as i64,
                     row.estimated_cost_cny,
                     row.error_code,
@@ -269,15 +263,14 @@ impl Store {
     ) -> Result<GatewayUsageSummary, String> {
         let db = self.conn().unchecked_transaction().map_err(|e| e.to_string())?;
         let (mut summary, samples) = db.query_row(
-            "SELECT count(*), count(*) FILTER (WHERE status BETWEEN 200 AND 399),
-                    count(*) FILTER (WHERE failover_count > 0), count(first_byte_ms)
+            "SELECT count(*), count(*) FILTER (WHERE status BETWEEN 200 AND 399), count(first_byte_ms)
              FROM gateway_usage_log WHERE ts >= ?1", [since_ts], |r| {
                 let total_requests: u64 = r.get(0)?;
                 let ok_requests = r.get(1)?;
                 Ok((GatewayUsageSummary {
                     since_ts, total_requests, ok_requests, error_requests: total_requests - ok_requests,
-                    failover_requests: r.get(2)?, ..Default::default()
-                }, r.get::<_, i64>(3)?))
+                    ..Default::default()
+                }, r.get::<_, i64>(2)?))
             }).map_err(|e| format!("读取网关台账汇总失败: {e}"))?;
         if samples > 0 {
             let mut stmt = db.prepare(
@@ -319,26 +312,24 @@ impl Store {
         let rows = stmt
             .query_map(params![since_ts, i64::try_from(recent_limit).unwrap_or(i64::MAX)], |r| {
                 Ok(GatewayUsageRecent {
-                    id: r.get(0)?,
-                    ts: r.get(1)?,
-                    channel_id: r.get(2)?,
-                    channel_alias: r.get(3)?,
-                    route_group: r.get(4)?,
-                    model: r.get(5)?,
-                    protocol: r.get(6)?,
-                    stream: r.get::<_, i64>(7)? != 0,
-                    status: r.get::<_, i64>(8)?.clamp(0, u16::MAX as i64) as u16,
-                    latency_ms: r.get::<_, i64>(9)?.max(0) as u64,
-                    first_byte_ms: r.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u64),
-                    prompt_tokens: r.get::<_, Option<i64>>(11)?.map(|v| v.max(0) as u64),
-                    cached_prompt_tokens: r.get::<_, Option<i64>>(12)?.map(|v| v.max(0) as u64),
-                    completion_tokens: r.get::<_, Option<i64>>(13)?.map(|v| v.max(0) as u64),
-                    reasoning_tokens: r.get::<_, Option<i64>>(14)?.map(|v| v.max(0) as u64),
-                    failover_count: r.get::<_, i64>(15)?.clamp(0, u8::MAX as i64) as u8,
-                    masked_count: r.get::<_, i64>(16)?.max(0) as usize,
-                    estimated_cost_cny: r.get(17)?,
-                    error_code: r.get(18)?,
-                    agent: r.get(19)?,
+                    id: r.get("id")?,
+                    ts: r.get("ts")?,
+                    channel_id: r.get("channel_id")?,
+                    channel_alias: r.get("channel_alias")?,
+                    model: r.get("model")?,
+                    protocol: r.get("protocol")?,
+                    stream: r.get::<_, i64>("stream")? != 0,
+                    status: r.get::<_, i64>("status")?.clamp(0, u16::MAX as i64) as u16,
+                    latency_ms: r.get::<_, i64>("latency_ms")?.max(0) as u64,
+                    first_byte_ms: r.get::<_, Option<i64>>("first_byte_ms")?.map(|v| v.max(0) as u64),
+                    prompt_tokens: r.get::<_, Option<i64>>("prompt_tokens")?.map(|v| v.max(0) as u64),
+                    cached_prompt_tokens: r.get::<_, Option<i64>>("cached_prompt_tokens")?.map(|v| v.max(0) as u64),
+                    completion_tokens: r.get::<_, Option<i64>>("completion_tokens")?.map(|v| v.max(0) as u64),
+                    reasoning_tokens: r.get::<_, Option<i64>>("reasoning_tokens")?.map(|v| v.max(0) as u64),
+                    masked_count: r.get::<_, i64>("masked_count")?.max(0) as usize,
+                    estimated_cost_cny: r.get("estimated_cost_cny")?,
+                    error_code: r.get("error_code")?,
+                    agent: r.get("agent")?,
                 })
             })
             .map_err(|e| format!("查询网关台账失败: {e}"))?;
@@ -428,7 +419,6 @@ mod tests {
                 agent: None,
                 channel_id: "ch_old".into(),
                 channel_alias: "old".into(),
-                route_group: None,
                 model: "old/m".into(),
                 protocol: "openai_chat".into(),
                 stream: false,
@@ -440,18 +430,17 @@ mod tests {
                 cache_creation_tokens: None,
                 completion_tokens: Some(20),
                 reasoning_tokens: None,
-                failover_count: 0,
                 masked_count: 0,
                 estimated_cost_cny: None,
                 error_code: None,
             })
             .unwrap();
 
-        for (i, (ttft, status, failover, cost)) in [
-            (Some(100), 200, 0, Some(0.01)),
-            (Some(200), 200, 1, Some(0.02)),
-            (Some(900), 502, 2, None),
-            (Some(300), 200, 0, Some(0.03)),
+        for (i, (ttft, status, cost)) in [
+            (Some(100), 200, Some(0.01)),
+            (Some(200), 200, Some(0.02)),
+            (Some(900), 502, None),
+            (Some(300), 200, Some(0.03)),
         ]
         .into_iter()
         .enumerate()
@@ -462,8 +451,7 @@ mod tests {
                     agent: if i == 2 { Some("codex".into()) } else { None },
                     channel_id: if i == 2 { "ch_b".into() } else { "ch_a".into() },
                     channel_alias: if i == 2 { "b".into() } else { "a".into() },
-                    route_group: Some("group/coding".into()),
-                    model: "group/coding".into(),
+                    model: "fixture/model".into(),
                     protocol: "anthropic_messages".into(),
                     stream: true,
                     status,
@@ -474,23 +462,26 @@ mod tests {
                     cache_creation_tokens: Some(100),
                     completion_tokens: Some(200),
                     reasoning_tokens: Some(50),
-                    failover_count: failover,
                     masked_count: 1,
                     estimated_cost_cny: cost,
                     error_code: (status >= 400).then(|| "upstream_error".into()),
                 })
                 .unwrap();
         }
+        store.conn().execute(
+            "UPDATE gateway_usage_log SET model = 'group/coding', route_group = 'group/coding',
+                    failover_count = 2 WHERE ts = ?1",
+            [base_ts + 2],
+        ).unwrap();
 
         let summary = store.gateway_usage_summary(base_ts, 2).unwrap();
         assert_eq!(summary.total_requests, 4);
         assert!(
-            summary.recent.iter().any(|r| r.agent.as_deref() == Some("codex")),
-            "agent 归因列要能写能读"
+            summary.recent.iter().any(|r| r.model == "group/coding" && r.agent.as_deref() == Some("codex")),
+            "旧请求流水和 agent 归因仍可读取"
         );
         assert_eq!(summary.ok_requests, 3);
         assert_eq!(summary.error_requests, 1);
-        assert_eq!(summary.failover_requests, 2);
         assert_eq!(summary.prompt_tokens, 4000);
         assert_eq!(summary.cached_prompt_tokens, 2400);
         assert_eq!(summary.cache_creation_tokens, 400);

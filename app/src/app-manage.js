@@ -11,7 +11,7 @@ function openManage() {
   invalidateKeyMeta();
   renderChCards();
   fillKeyHints(true);
-  renderPillPick();
+  renderDisplayPicks();
   syncStaticControls(); // 关闭设置页时同步可能变化的状态
   renderAbout(UPD.last); // 版本号与上次检查时间
   loadCheckin();         // 签到状态(渠道卡与设置页都用)
@@ -158,6 +158,9 @@ $("list").addEventListener("click", async (e) => {
     e.stopPropagation();
     const first = more.dataset.first;
     applyForm("panel").then(() => {
+      if (window.PanelLayoutUI.usesFoldGroup() && window.PanelLayoutUI.isFoldedChannel(first)) {
+        window.PanelLayoutUI.setFoldGroupOpen(true);
+      }
       const row = first && document.querySelector(`.row[data-id="${first}"]`);
       if (row) {
         row.scrollIntoView({ block: "center" });
@@ -172,7 +175,9 @@ $("list").addEventListener("click", async (e) => {
     e.stopPropagation();
     const id = act.dataset.id;
     const a = act.dataset.act;
-    if (a === "ckstripopen") {
+    if (a === "channel-fold-group") {
+      window.PanelLayoutUI.setFoldGroupOpen();
+    } else if (a === "ckstripopen") {
       if (id) {
         // 单渠道待签:落到它的渠道卡并展开 —— 「去登录 / 立即重试」那一行在卡片里。
         // 以前一律跳签到设置区,而那里只有两个开关,用户看完不知道要做什么(2026-10-23)。
@@ -352,7 +357,7 @@ $("btnBack").addEventListener("click", () => {
 const TAB_TITLES = {
   index: "设置与管理", ch: "渠道管理", ck: "每日签到", mdl: "模型与客户端",
   disp: "外观与显示", run: "刷新与启动", vault: "密钥箱", about: "关于与诊断",
-  sync: "同步到手机", gateway: "本地模型网关",
+  sync: "同步到手机", gateway: "本地模型网关", commander: "Gemini 本机代理",
 };
 const FONT_NAME = { md: "标准", lg: "大", xl: "特大" };
 const SORT_NAME = {
@@ -389,6 +394,7 @@ function renderManageIndex() {
     row("ch", "i-layers", "渠道管理",
       withKey.length ? `${withKey.length} 个渠道` : "尚未配置渠道"),
     row("mdl", "i-spark", "模型与客户端", "4SAPI · Hapi · OpenCode Go", "mdl"),
+    row("commander", "i-display", TAB_TITLES.commander, "在 Gemini 网页版连接这台电脑"),
     row("ck", "i-cal", "每日签到",
       ckOn ? `今日 ${ck.done}/${ck.total}${ck.done >= ck.total ? " · 已完成" : ""}` : "未开启签到", "ck"),
     row("disp", "i-display", "外观与显示", `${theme}主题 · ${font}字号 · ${compact} · 排序: ${sort}`, "disp"),
@@ -451,7 +457,7 @@ function showTab(name) {
     return;
   }
   if (dirty && name === "ch") refreshChCards();
-  if (dirty && name === "disp") renderPillPick();
+  if (dirty && name === "disp") renderDisplayPicks();
   // 索引与页签栏共用进入时的数据读取。
   // 签到中心:每次切进来都重读一次流水(本地 SQLite,便宜;后台可能刚签完)
   if (name === "ck") loadCheckinHistory();
@@ -466,6 +472,7 @@ function showTab(name) {
   }
   if (name === "sync") loadSyncStatus();
   if (name === "gateway") loadGateway();
+  if (name === "commander") $("commanderBox").focus();
 }
 $("mIndexList").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-p]");

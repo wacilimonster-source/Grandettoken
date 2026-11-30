@@ -18,6 +18,7 @@ mod sync_oauth_cmds;
 mod download;
 mod gateway;
 mod gateway_ext;
+mod runtime_cmd;
 mod vault_sync;
 use vault_sync::{
     ensure_vault_mutable, sync_channel_to_gateway, vault_default_channel,
@@ -134,45 +135,6 @@ pub(crate) fn emit_channels(app: &tauri::AppHandle, views: &[ChannelView]) {
         let c = lock_rw(&state.config).clone();
         c
     };
-    if let Some(gw) = app.try_state::<gateway::Gateway>() {
-        let mut signals = std::collections::BTreeMap::new();
-        for v in views {
-            let remaining_ratio = if v.limited {
-                Some(0.0)
-            } else if let (Some(r), Some(t)) = (v.remaining, v.total) {
-                if t > 0.0 {
-                    Some((r / t).clamp(0.0, 1.0))
-                } else {
-                    None
-                }
-            } else {
-                v.windows
-                    .iter()
-                    .find(|w| w.main)
-                    .or_else(|| v.windows.first())
-                    .map(|w| (w.remain_percent / 100.0).clamp(0.0, 1.0))
-            };
-            let soonest_expiry_ts = v
-                .expiring
-                .iter()
-                .filter(|e| e.amount > 0.0 && e.at > now)
-                .map(|e| e.at)
-                .min();
-            let has_expiring_7d = soonest_expiry_ts.is_some_and(|at| at <= now + 7 * 86_400);
-            signals.insert(
-                v.id.to_ascii_lowercase(),
-                tokenscope_core::gateway::routing::ChannelSignal {
-                    provider_id: v.id.clone(),
-                    remaining_ratio,
-                    has_expiring_7d,
-                    soonest_expiry_ts,
-                    is_deepseek: v.id.eq_ignore_ascii_case("deepseek"),
-                    updated_at: now,
-                },
-            );
-        }
-        gw.update_channel_signals(signals);
-    }
     tray::publish(app, views);
     if hibernate::has_live_webview(app) {
         if let Some(window) = app.get_webview_window("main") {
@@ -430,8 +392,6 @@ pub fn run() {
             gateway_test_cmds::gateway_cancel_test_chat,
             gateway_test_cmds::gateway_diagnostics,
             gateway_test_cmds::gateway_clear_diagnostics,
-            gateway_ext::gateway_save_group,
-            gateway_ext::gateway_delete_group,
             gateway_ext::gateway_set_masking,
             gateway_ext::gateway_usage_summary,
             gateway_ext::gateway_clear_usage,
@@ -451,6 +411,7 @@ pub fn run() {
             commander::commander_stop,
             commander::commander_status,
             commander::commander_verify,
+            runtime_cmd::runtime_status,
             os_cmds::copy_text,
             download::download_link,
             os_cmds::open_path,

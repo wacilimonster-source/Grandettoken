@@ -2,14 +2,14 @@
 
 > **写给所有会改这个仓库的 agent / 工具。** 本文件受版本控制,是跨 agent 的公共记忆。
 > `.workbuddy/`、`.workbuddy-ai/`、`.zcode/`、`.trae-html-share-packages/`、`.dsh-acl-report/` 等目录
-> **都被 gitignore 且互不共享**。任何「下次别再这样」的结论必须落到本文件,再记进自己的日志。
+> **都被 gitignore 且互不共享**。「下次别再这样」的结论必须落到本文件。
 
 ### 写入纪律
 
 - **按主题归位,不追加到文末或当前小节**:通用验证教训进 §6,模块陷阱进 §8(无合适小节则新建)。**章节编号不要改**(§5 已于 2026-11-22 移出,编号留空不复用),脚本注释和报告按编号引用。
 - 以日期开头,只写「规则 + 一句原因」;过程与证据放 `docs/report/`,这里留结论和路径。
 - 写入前先搜同主题条目,**合并改写**而非新增「补充」;不写会腐烂的数字(测试数/行数/文件数/文档行号),改用「以某命令输出为准」。
-- **控长**:本文件会注入每个 agent 上下文,超过 ~24 KB 会截断末尾(曾导致 §8 被切掉)。总长保持在 **22 KB 以内**;快满时先精简旧条目再写新的。2026-11-22 精简前的全文存于 `docs/report/agents-md-archive-2026-11-22.md`,只作查细节用。
+- **控长**:本文件会注入每个 agent 上下文,超过 ~24 KB 会截断末尾(曾导致 §8 被切掉)。总长保持在 **22 KB 以内**;快满时先精简旧条目再写新的。2026-11-22 精简前全文存于 `docs/report/agents-md-archive-2026-11-22.md`。
 
 ---
 
@@ -48,11 +48,11 @@
 
 ### 2.2 仓库与产物
 
-- 2026-11-26 抓包 JSON、APK、安装包、截图归档、分享 zip **一律不入库**，QA 产物以 Git 索引门禁为准，因为 .gitignore 无法排除已跟踪文件。
+- 2026-11-26 抓包 JSON、APK、安装包、截图归档、分享 zip **一律不入库**，QA 产物以 Git 索引门禁为准（.gitignore 拦不住已跟踪文件）。
 - 一次性探针/补丁脚本放 `build/tmp/` 并在同一轮删掉;禁止提交本机绝对路径、真实凭据、解密脚本。
 - 脚本禁止硬编码 `G:/...`、`C:/Users/...`,统一用 `path.resolve(__dirname, ...)` / `os.tmpdir()` / 环境变量。
 - 追加型日志文档定期同步头部;与 `git log` 冲突时以 `git log` 为准。
-- 2026-11-22 **文本一律按 UTF-8 读写**:曾有工具按 GBK 读、UTF-8 写回致整文件汉字损坏。PowerShell 5.1 读写文件须显式 `-Encoding utf8`;`build/check-encoding.js` 拦非法 UTF-8 与 U+FFFD。`ci.yml` 对纯文档提交不跑,编码门在独立的 `text-encoding.yml`。
+- 2026-11-22 **文本一律按 UTF-8 读写**:曾因 GBK 读 UTF-8 写回损坏整文件汉字。PowerShell 5.1 读写文件须显式 `-Encoding utf8`;`build/check-encoding.js` 拦非法 UTF-8 与 U+FFFD。`ci.yml` 对纯文档提交不跑,编码门在独立的 `text-encoding.yml`。
 
 ### 2.3 改代码
 
@@ -69,7 +69,7 @@
 - 用 `ELECTRON_RUN_AS_NODE=1` 启动其它桌面应用并读其内部存储派生凭据密钥,超时用 `taskkill /T /F` 杀进程树;
 - 改写其它客户端(Trae / WorkBuddy / ZCode / DSH)的配置与 SQLite,留备份快照(**2026-11-12 起 Windows DPAPI 加密**,见 `app/core/src/backup_crypto.rs`;换 Windows 账户后旧快照不可解);
 - 读取并解密本机 WebView2 Cookie / 桌面端加密凭据;
-- 2026-11-28 Desktop Commander 代理(设置手动启动):经 npm 取固定版本接入远程配对,代理可访问当前用户文件与终端;进程树入 kill-on-close Job,日志只留白名单状态行。
+- 2026-11-29 Desktop Commander 代理(**默认随程序自启**,设置可关):经 npm 取固定版本接入远程配对,代理可访问当前用户文件与终端;进程树入 kill-on-close Job,日志只留白名单状态行。
 - 默认开启的每日自动签到、写注册表自启动、监听局域网的本地网关。
 
 **新增同类能力前先问用户**,禁止以「方便」为由默认打开。禁止把凭据、令牌、Cookie 写入日志/配置/导出/QA 数据 —— `app/core/src/diaglog.rs` 脱敏白名单和 `app/core/src/sync/publish.rs` 的 `crypto::seal` 是既有防线,改动先跑单测。
@@ -86,7 +86,7 @@
 
 ### 4.1 门禁清单(仓库根目录,Git Bash 可直接复制)
 
-与 `ci.yml` / `build/run-gates.ps1` 对齐;**不一致时以门禁脚本与 workflow 为准并回头修本节**,新增门禁时三处一起改。本机可直接运行 `powershell -NoProfile -ExecutionPolicy Bypass -File build/run-gates.ps1` 串行全跑。
+与 `ci.yml` / `build/run-gates.ps1` 对齐;**不一致时以门禁脚本与 workflow 为准并回头修本节**,新增门禁时三处一起改。本机直接跑 `build/run-gates.ps1` 串行全跑。
 
 ```bash
 # 零依赖静态门:带 --self-test 的先证红,再正式检查
@@ -101,6 +101,7 @@ node build/check-lock-unwrap.js --self-test && node build/check-lock-unwrap.js
 node build/verify-expiry.js
 node build/verify-qoder-expiry.js --self-test
 node build/verify-quota-plan.js
+node build/verify-commander.js --self-test && node build/verify-commander.js
 for f in app/src/*.js app/src-tauri/src/google_cloud_capture.js; do node --check "$f" || echo "FAIL $f"; done
 
 # 界面冒烟:需 jsdom(npm install jsdom --no-save --no-audit --no-fund)
@@ -163,16 +164,16 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 - 并发跑 core + src-tauri + jsdom 会资源竞争假红:**门禁须串行,结论须单独复跑仍成立**。`proxy_changes_refresh_the_client_and_direct_groups_bypass_it` 并发时可能 10035/10054,保留原始记录,`--test-threads=1` 复核后再全量确认。
 - `proxy` 夹具的 accept 连接在 Windows 可能继承非阻塞:夹具须改回阻塞并设读超时。
 - 存在 `HTTP_PROXY` 时回环夹具(如 `custom_channels_fetch_in_parallel_keep_order_and_skip_hidden`)会被代理阻塞:验证进程设 `NO_PROXY=127.0.0.1,localhost,::1`。
-- 模块级静态缓存 / 全局计数 / 进程单例在并行测试下会被同模块用例推进:做成可注入口(如 `LedgerCache::get_at`),测试只驱动注入值。
-- 2026-11-26 无头浏览器回归每次建独立 profile 并设进程超时，共用目录会残留锁并导致空 DOM 或挂起。
-- `spawnSync` 超时是防挂死护栏不是断言;CI 冷启动 `powershell.exe` 可超 10s,超时留足余量,失败输出带 `status`/`signal`/`error`/截断 `stderr`。
+- 模块级静态缓存/全局计数/进程单例在并行测试下会被同模块用例推进:做成可注入口(如 `LedgerCache::get_at`),测试只驱动注入值。
+- 2026-11-26 无头浏览器回归每次建独立 profile 并设进程超时，共用目录残留锁会致空 DOM/挂起。
+- `spawnSync` 超时是防挂死护栏不是断言;CI 冷启动可超 10s,超时留足余量,失败输出带 status/signal/error/截断 stderr。
 
 ---
 
 ## 7. 两条棘轮(不要绕过)
 
 ### 7.1 静默失败:空 catch 必须认领
-`build/check-silent-failures.js` 扫描前端空 `catch {}`/`.catch(() => {})`,须标 `/* silent: <理由> */`。落盘写操作(`set_config`/`set_pin`/`save_window_pos` 等)**不该用 silent**,按 `saveCfg()` 回滚 + `showToast`;`silent` 只用于读失败降级。
+`build/check-silent-failures.js` 扫描前端空 `catch {}`/`.catch(() => {})`,须标 `/* silent: <理由> */`。落盘写操作(set_config 等)**不该用 silent**,按 `saveCfg()` 回滚 + `showToast`;`silent` 只用于读失败降级。
 
 ### 7.2 文件规模:上限只许下调
 `build/check-file-size.js` 为超标文件钉了物理行数预算(名单与上限以脚本为准,勿用 PowerShell `Measure-Object -Line` 核对)。**清理后同步下调上限**;新功能被拦时拆新模块,确需上调须在脚本注释写理由。
@@ -190,13 +191,13 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 - 回归配固定时钟,覆盖跨午夜、周日到周一、跨月跨年、闰日、夏令时及三种布局 + 首页摘要;**勿把一周近似为固定毫秒**。
 
 ### 8.2 Codex 重置顾问
-- 2026-11-28 重置卡按账号独立遵守 429 冷却，回环测试分别统计主额度与卡库存请求，因为主额度成功不能清除附加接口的限流。
-规则以 `docs/report/codex-reset-policy-review-2026-11-14.md` 为准(旧 v3 不得覆盖)。
+- 2026-11-28 重置卡按账号独立遵守 429 冷却，回环测试分别统计主额度与卡库存请求；主额度成功不清附加接口的限流。
+规则以 `docs/report/codex-reset-policy-review-2026-11-14.md` 为准(旧 v3 不覆盖)。
 - 账号隔离同时检查存储键、前端缓存与迟到写请求的账号指纹。
 - reason code→文案用穷举 `Reason` enum 编译期防漏;前端命令失败显示「建议暂时不可用」,与后端「无法判断」区分。
 - 「今天要用」截止于本地当天 23:59:59(`AdviceInput.today_end_at`),不按 24h 近似,临近重置的省卡规则也查此截止;先判已耗尽窗口能否在期限内恢复,卡临期只提示风险。明确「现在就要」优先于 1 小时省卡偏好。
 - 周额度与 5h 分别处理,完整重置范围按套餐核对,不符手动兑换门槛不输出 NOW。卡查询失败的旧库存只展示,不据此建议用卡;跨日与读失败分别验判定。
-- 订阅到期日可留空/清空:空值按最后有效卡到期规划并逐张查卡有效期,界面明示「假设订阅持续有效」;禁止把卡到期写回订阅字段,缺日期或查询失败不构造截止。清空走 `clearSubEnd`,验持久 / 失败回滚 / 有无日期 / 跨到期重算。
+- 订阅到期日可留空/清空:空值按最后有效卡到期规划并逐张查卡有效期,界面明示「假设订阅持续有效」;禁止把卡到期写回订阅字段,缺日期或查询失败不构造截止。清空走 `clearSubEnd`,验持久/回滚/有无日期/跨到期重算。
 - 日期编辑期间的分钟重算与详情刷新须保留输入节点、焦点和草稿,回归用真实可聚焦容器。
 
 ### 8.3 签到
@@ -204,23 +205,23 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 - 直连伪接口要有「平台收紧即下线」预案(豆包 710010702 后已移除签到,复盘见 `docs/report/doubao-checkin-710010702-2026-11-14.md`);与客户端版本联动的参数禁止抓包写死(`app/core/src/doubao_client.rs` 运行时探测 + Golden 双向验证)。
 
 ### 8.4 面板布局与窗口
-- 2026-11-28 真机窗口样式断言不用 `MainWindowHandle`(tauri 托盘/热键/tao/siw 辅助窗口会抢选);`Tauri Window` 类被全部 webview 窗口共用、后台抓取窗口短暂共存,须按「标题 Grandettoken + 可见」锁定主窗口(`build/win-style.ps1`)。
+- 2026-11-28 真机窗口样式断言不用 MainWindowHandle(托盘/热键/tao/siw 辅助窗口会抢选);Tauri Window 类被全部 webview 窗口共用、后台抓取窗口短暂共存,须按「标题 Grandettoken + 可见」锁定主窗口(build/win-style.ps1)。
 - Tauri `destroy()` 异步派发:同名窗口重建须等标签释放,并使旧 session 回调失效。
 - 缩略专用名称/状态只在缩略布局生成;卡片容量按真实列表高度扣除横幅、签到条、间距计算,坏样本覆盖漏行/单列/异常卡高。
-- 尺寸与落点以 Tauri 显示器**工作区**为准;普通打开/贴边展开/解除贴边共用计算,同 DPI 跨屏停稳后复算。核验记录工作区与整屏物理矩形、窗口边界、实际 `scaleFactor`、字号倍率及底栏/列表几何位置,勿假定缩放;坏样本用整屏替代工作区。
-- 2026-11-23 网关 `.gw-tab-pane` 是 grid:隐式 auto 轨道会被账本表格的 nowrap 最小内容撑宽整个 pane(513px 容器出现 713px 卡片),单列必须钉 `minmax(0,1fr)`;横向越界用 `build/verify-gateway-layout.js` 在真机三种布局量,含超宽卡片坏样本自检。
+- 尺寸与落点以 Tauri 显示器**工作区**为准;普通打开/贴边展开/解除贴边共用计算,同 DPI 跨屏停稳后复算。核验须记录工作区/整屏矩形、窗口边界、实际 scaleFactor、字号倍率与列表几何,勿假定缩放;坏样本用整屏替代工作区。
+- 2026-11-23 网关 `.gw-tab-pane` 是 grid:隐式 auto 轨道会被账本表格的 nowrap 最小内容撑宽整个 pane,单列必须钉 `minmax(0,1fr)`;横向越界用 `build/verify-gateway-layout.js` 在真机三种布局量,含超宽卡片坏样本自检。
 
 ### 8.5 Antigravity
 - 缩略卡只用 Gemini 周窗与 5h 窗,不混入 Claude/GPT 限流。
 - 账号身份与配额走官方 `statusLine` 同一回调,禁止按 CLI 路径或额度推断;邮箱只在回调内生成指纹。
-- `-p` 不触发回调:Windows 用临时 ConPTY + 单次 `--settings`,回调用系统 PowerShell `EncodedCommand`;进程入 kill-on-close Job Object;`cmd.exe` 路径逐段 join,回归覆盖空格/`&`/`!`。
+- `-p` 不触发回调:Windows 用临时 ConPTY + 单次 `--settings`,回调用系统 PowerShell `EncodedCommand`;进程入 kill-on-close Job;`cmd.exe` 路径逐段 join,回归覆盖空格/`&`/`!`。
 - 成功与失败共用冷却,时钟用注入值测试;账号独立快照/卡片/隐藏,越过重置点留原余额并提示待刷新;断言覆盖合并、错归属、敏感字段泄露、保存失败。
 
 ### 8.6 本地网关
 - 操作状态:忙碌仅持有者释放;筛选只隐藏完整节点、诊断局部更新、重绘保留脏字段/焦点,状态与诊断分别验代际;后端刷新仅合并探测字段并核对配置/凭据版本;凭据失败要补偿,端点与配置同事务,多目标同步须汇总未完成与失败。
-- 协议:真实实现与回环测试在 `app/core/src/gateway/`,禁止另造成功宿主桩。错误先脱敏再截断;逐候选验完成,末帧先处理正文再结束,拒绝是有效输出;缓冲超限明确失败;重启等监听释放而非固定等待,失败恢复旧服务。
+- 协议:实现与回环测试都在 `app/core/src/gateway/`,禁止另造成功宿主桩。错误先脱敏再截断;逐候选验完成,末帧先处理正文再结束,拒绝是有效输出;缓冲超限明确失败;重启等监听释放而非固定等待,失败恢复旧服务。
 - 回归核对裸模型、call ID、流式索引/用量、断流/取消、共用鉴权和失败落盘。
-- 2026-11-23 OpenCode 桌面版进程名是 `opencode-cli.exe`(辅助进程 `opencode-pty.exe`),只查 `opencode.exe` 会漏判「在跑」而边跑边写;判在跑按 `Client::processes()` 全名任一命中,界面徽章显示实际命中的名字。
+- 2026-11-23 OpenCode 桌面版进程名是 opencode-cli.exe(辅助 opencode-pty.exe),只查 opencode.exe 会漏判「在跑」而边跑边写;判在跑按 Client::processes() 全名任一命中,徽章显示实际命中名。
 - 2026-11-23 接入语义对齐 magpie:在跑**不拒写**改「预览+二次确认+写后重启提示」;Claude Code 写顶层 model+分层 env、**不写 ANTHROPIC_MODEL**(它压掉 /model);Codex 托管表写过就保留(旧线程靠它打开),断开只摘 model_provider;断开/卸载按值级 stash 还原用户原值(`inject-stash.json` **只存非密钥值**);卸载钩子 NSIS PREUNINSTALL 调 `--cleanup-inject`。改这些先跑 inject 单测与 `verify-gateway-magpie.js` 哨兵。
 - 2026-11-23 **不做订阅反代/中继**(DESIGN §16):只接支持 API 配置(base_url/key/provider)的 agent;Codex 不做 ChatGPT 登录态 base_url-only 中继。台账 agent 列按入站 UA 归因,**仅展示不作鉴权**。
 - 2026-11-23 入站 UA 归因必须在**建 `DiagnosticGuard` 时**取好:流式响应的 body 由连接任务轮询,middleware 的 `task_local` 作用域已退出,`record_diag` 里再取只会拿到 `None`(agent 列对 SSE 全空)。`record_diag` 只在 `agent` 为空时回填 task-local;新增流式路径要传 agent 进 guard。
@@ -249,5 +250,6 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 - 2026-11-27 桌面包须内置公开 OAuth Client ID，避免缺少构建变量时已配对设备无法重新授权。
 
 ### 8.12 Desktop Commander 代理
-- 先建 kill-on-close Job、stdin 握手后才放行 npm,停止 drop Job 即杀整树(夹具验孙进程被杀);先放行再入 Job 会逃逸进程树。
-- 状态解析只进白名单行,工具载荷/凭据不进内存日志;前端轮询仅可见时进行,generation 防旧快照。
+- 2026-11-29 先入 kill-on-close Job 再握手，停止 drop Job 杀整树；先放行会逃逸。
+- 2026-11-29 默认自启，配置损坏跳过。钉版直启，首装建 manifest 并设看门狗；npm 无 manifest 会装空。门禁 `verify-commander.js`。
+- 2026-11-30 按钉版归一时间戳再匹配白名单，退出先读完输出，避免漏码及覆盖错误。可见页轮询并丢弃迟到快照，配对信息只在待验证时展示，不进日志。

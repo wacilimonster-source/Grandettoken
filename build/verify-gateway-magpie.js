@@ -1,4 +1,4 @@
-// 网关 Magpie 升级（路由组、SQLite 台账、8 客户端接入、可选 Prompt 脱敏）双向 jsdom 冒烟。
+// 网关用量账本、客户端接入和请求脱敏的双向 jsdom 冒烟。
 // 运行需本机或 NODE_PATH 中已安装 jsdom。
 const fs = require("fs");
 const path = require("path");
@@ -10,7 +10,7 @@ const html = fs.readFileSync(path.join(root, "app/src/index.html"), "utf8");
 let gatewayJs = fs.readFileSync(path.join(root, "app/src/gateway-view.js"), "utf8");
 const gatewayStateJs = fs.readFileSync(path.join(root, "app/src/gateway-ui-state.js"), "utf8");
 let gatewayAdvJs = fs.readFileSync(path.join(root, "app/src/gateway-advanced.js"), "utf8");
-let api = require("./lib/app-sources").apiSource();
+const api = require("./lib/app-sources").apiSource();
 
 const sentinel = process.env.MAGPIE_SENTINEL;
 const sentinels = {
@@ -26,23 +26,23 @@ const sentinels = {
   ],
   no_direct_apply: [
     "const prev = state.preview;",
-    "const prev = state.preview || { client: 'claude-code', modelId: 'group/coding', isGroup: true, items: [{ label: 'Claude Code', action: 'fake', changed: true, configured: true, files: [] }] };",
+    "const prev = state.preview || { client: 'claude-code', modelId: 'ds/deepseek-chat', items: [{ label: 'Claude Code', action: 'fake', changed: true, configured: true, files: [] }] };",
     "接入写入必须先预览预告，未预览前不出现写入按钮",
   ],
-  cmd: [
-    'invoke("gateway_save_group"',
-    'invoke("__missing_gateway_save_group__"',
-    "保存路由组调用正式命令",
+  retired_catalog: [
+    "const allLiveModels = publishedModelIds();",
+    "const allLiveModels = [...publishedModelIds(), ...(GW.groupModels || [])];",
+    "模型目录与接入下拉框只显示已上架模型",
   ],
-  header_timeout: [
-    "headerTimeoutSecs: d.headerTimeoutSecs,",
-    "headerTimeoutSecs: 0,",
-    "响应头等待上限保存并回填",
+  direct_model: [
+    "await window.GT_API.gateway.injectPreview({ client, modelId });",
+    "await window.GT_API.gateway.injectPreview({ client, modelId: 'ds/deepseek-chat' });",
+    "客户端预览使用所选完整模型 ID",
   ],
   refresh_draft: [
     "window.GatewayAdvanced?.render(box, GW, gwAdvHelpers());\n    UI.bind(box);",
     "UI.bind(box);\n    window.GatewayAdvanced?.render(box, GW, gwAdvHelpers());",
-    "刷新保留响应头等待上限的草稿与焦点",
+    "刷新保留网络与脱敏草稿及焦点",
   ],
   running_confirm: [
     'if (act === "apply-inject" && warn && !confirm(',
@@ -59,6 +59,16 @@ const sentinels = {
     '(state.drift || []).filter(() => false)',
     "漂移徽章提示配置被外部改写",
   ],
+  copy_key_btn: [
+    '<button type="button" class="btn" data-gw="copy-secret">复制密钥</button>',
+    '',
+    "接入设置只提供一处复制密钥入口且页面无明文密钥",
+  ],
+  copy_key_handler: [
+    'if (action === "copy-secret" || action === "rotate-secret") {',
+    'if (action === "rotate-secret") {',
+    "复制网关密钥调用 gateway_secret 且不轮换",
+  ],
 };
 
 function mutate(source, before, after, name) {
@@ -72,8 +82,9 @@ function mutate(source, before, after, name) {
 
 if (sentinels[sentinel]) {
   const [before, after] = sentinels[sentinel];
-  if (sentinel === "cmd") api = mutate(api, before, after, sentinel);
-  else if (sentinel === "refresh_draft") gatewayJs = mutate(gatewayJs, before, after, sentinel);
+  if (["retired_catalog", "refresh_draft", "copy_key_btn", "copy_key_handler"].includes(sentinel)) {
+    gatewayJs = mutate(gatewayJs, before, after, sentinel);
+  }
   else gatewayAdvJs = mutate(gatewayAdvJs, before, after, sentinel);
 } else if (sentinel) {
   throw new Error(`未知 Magpie 网关哨兵：${sentinel}`);
@@ -85,7 +96,7 @@ if (sentinels[sentinel]) {
       timeout: 20000,
     });
     const combined = `${probe.stdout || ""}\n${probe.stderr || ""}`;
-    if (probe.status !== 1 || (name === "cmd" ? !combined.includes("FAIL:") : !combined.includes(`FAIL: ${spec[2]}`))) {
+    if (probe.status !== 1 || !combined.includes(`FAIL: ${spec[2]}`)) {
       throw new Error(`Magpie ${name} 哨兵未触发指定 FAIL (status=${probe.status}):\n${combined}`);
     }
     console.log(`  ok   ${name} 坏样本触发指定 FAIL`);
@@ -102,7 +113,7 @@ const doc = w.document;
 const calls = [];
 const toasts = [];
 let failNextMaskSave = false;
-let failNextGroupSave = false;
+let pendingPreview = null;
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -149,16 +160,12 @@ let statusState = {
   ],
   vault: [{ id: "v1", platform: "DeepSeek", label: "DS Key", hint: "sk-1..2", apiEndpoint: "https://api.deepseek.com/v1" }],
   diagCount: 1,
-  groups: [],
   masking: undefined,
-  cooldowns: [
-    { channelId: "ch_existing", model: "deepseek-reasoner", untilTs: 2000, remainingSecs: 45, reason: "HTTP 429" },
-  ],
   endpoints: {
     openaiBaseUrl: "http://127.0.0.1:18771/v1",
     anthropicBaseUrl: "http://127.0.0.1:18771",
   },
-  groupModels: [],
+  groupModels: ["group/coding"], // 旧状态快照中的字段应被界面忽略。
 };
 
 let usageState = {
@@ -166,7 +173,6 @@ let usageState = {
   totalRequests: 10,
   okRequests: 9,
   errorRequests: 1,
-  failoverRequests: 2,
   promptTokens: 1000,
   cachedPromptTokens: 800,
   cacheCreationTokens: 100,
@@ -181,18 +187,18 @@ let usageState = {
     { key: "ch_existing", label: "ds", requests: 10, errors: 1, promptTokens: 1000, cachedPromptTokens: 800, cacheCreationTokens: 100, completionTokens: 250, reasoningTokens: 60, estimatedCostCny: 0.1234, pricedRequests: 6 },
   ],
   byModel: [
-    { key: "group/coding", label: "group/coding", requests: 10, errors: 1, promptTokens: 1000, cachedPromptTokens: 800, cacheCreationTokens: 100, completionTokens: 250, reasoningTokens: 60, estimatedCostCny: 0.1234, pricedRequests: 6 },
+    { key: "ds/deepseek-chat", label: "ds/deepseek-chat", requests: 10, errors: 1, promptTokens: 1000, cachedPromptTokens: 800, cacheCreationTokens: 100, completionTokens: 250, reasoningTokens: 60, estimatedCostCny: 0.1234, pricedRequests: 6 },
   ],
   recent: [
-    { id: 1, ts: 1795000000, channelId: "ch_existing", channelAlias: "ds", routeGroup: "group/coding", model: "group/coding", protocol: "anthropic_messages", stream: true, status: 200, latencyMs: 520, firstByteMs: 110, promptTokens: 100, cachedPromptTokens: 80, completionTokens: 25, reasoningTokens: 5, failoverCount: 1, maskedCount: 2, estimatedCostCny: 0.012, errorCode: null, agent: "codex" },
+    { id: 1, ts: 1795000000, channelId: "ch_existing", channelAlias: "ds", model: "group/coding", protocol: "anthropic_messages", stream: true, status: 200, latencyMs: 520, firstByteMs: 110, promptTokens: 100, cachedPromptTokens: 80, completionTokens: 25, reasoningTokens: 5, maskedCount: 2, estimatedCostCny: 0.012, errorCode: null, agent: "codex" },
   ],
 };
 
 let diagState = [
   {
     id: 1, timestamp: 1795000000, channelId: "ch_existing", channelAlias: "ds", source: "openai_compat",
-    model: "group/coding", upstreamModel: "deepseek-chat", routeGroup: "group/coding",
-    failoverCount: 1, maskedCount: 2, protocol: "anthropic_messages",
+    model: "ds/deepseek-chat", upstreamModel: "deepseek-chat",
+    maskedCount: 2, protocol: "anthropic_messages",
     stream: true, status: 200, latencyMs: 520, firstByteMs: 110, frameCount: 5,
     transforms: [], thinkingChars: 10, contentChars: 20, toolCallCount: 0, toolCallChars: 0,
     finishReason: "stop", promptTokens: 100, cachedPromptTokens: 80, cacheCreationTokens: 0,
@@ -211,7 +217,7 @@ const eightClients = [
   process: `${id}.exe`,
   roots: [`~/${id}`],
   files: [`~/${id}/config`],
-  models: [],
+  models: id === "opencode" ? [{ id: "group/coding", source: "gateway" }] : [],
   selected: null,
   learnedPrefix: null,
   note: "测试就绪",
@@ -237,31 +243,6 @@ function installWindow() {
         return "gw_magpie_smoke_secret_01";
       case "copy_text":
         return null;
-      case "gateway_save_group": {
-        if (failNextGroupSave) {
-          failNextGroupSave = false;
-          throw new Error("模拟路由组落盘失败");
-        }
-        const inp = args.input;
-        const gr = {
-          id: inp.id,
-          name: inp.name || inp.id,
-          strategy: inp.strategy || "order",
-          sticky: inp.sticky !== false,
-          stickyTtlSecs: inp.stickyTtlSecs || 1800,
-          cooldownSecs: inp.cooldownSecs || 60,
-          headerTimeoutSecs: inp.headerTimeoutSecs ?? 0,
-          targets: clone(inp.targets || []),
-        };
-        statusState.groups = statusState.groups.filter((g) => g.id !== gr.id);
-        statusState.groups.push(gr);
-        statusState.groupModels = statusState.groups.map((g) => `group/${g.id}`);
-        return clone(statusState);
-      }
-      case "gateway_delete_group":
-        statusState.groups = statusState.groups.filter((g) => g.id !== args.id);
-        statusState.groupModels = statusState.groups.map((g) => `group/${g.id}`);
-        return clone(statusState);
       case "gateway_set_masking":
         if (failNextMaskSave) {
           failNextMaskSave = false;
@@ -280,7 +261,10 @@ function installWindow() {
         return null;
       case "gateway_inject_clients":
         return { clients: clone(eightClients), log: clone(logState) };
-      case "gateway_inject_preview":
+      case "gateway_inject_preview": {
+        const pending = pendingPreview;
+        pendingPreview = null;
+        if (pending) await pending;
         return [{
           client: args.client,
           label: "Claude Code",
@@ -296,6 +280,7 @@ function installWindow() {
           source: args.client === "codex" ? "ChatGPT 登录" : "",
           notes: ["本地网关接入：真实上游密钥留在 Windows 凭据管理器", "DPAPI 备份"],
         }];
+      }
       case "gateway_inject_drift":
         return [{ client: "opencode", label: "OpenCode", message: "选中项仍指向网关 provider，但 provider 块被外部删除；重新写入可修复" }];
       case "gateway_inject_apply":
@@ -363,53 +348,17 @@ async function run() {
   await w.loadGateway();
   await settle();
 
-  // 1. Diagnostics extended badges
+  const tabs = [...doc.querySelectorAll("[data-gw-tab]")].map((tab) => tab.dataset.gwTab);
+  ck("网关只有渠道、接入设置、模型与联调、用量账本四个页签",
+    tabs.join(",") === "channels,connect,tools,usage" && !doc.querySelector('[data-gw-pane="groups"]'));
   doc.querySelector('[data-gw-tab="tools"]').click();
   const diagTxt = doc.querySelector(".gw-diag-list")?.textContent || "";
-  ck("诊断列表展示缓存命中率、切备与脱敏次数",
-    diagTxt.includes("缓存命中 80%") && diagTxt.includes("切备 1") && diagTxt.includes("脱敏 2"), diagTxt);
-
-  // 2. Virtual routing groups tab & CRUD
-  doc.querySelector('[data-gw-tab="groups"]').click();
-  await settle();
-  const grpPane = doc.querySelector('[data-gw-pane="groups"]');
-  ck("路由组面板展示冷却候选提示", grpPane.textContent.includes("ds/deepseek-reasoner") && grpPane.textContent.includes("HTTP 429"));
-  doc.getElementById("gwGrpId").value = "coding";
-  doc.getElementById("gwGrpName").value = "编码容灾池";
-  doc.getElementById("gwGrpStrategy").value = "expiring";
-  const wait = doc.getElementById("gwGrpHeaderTimeout");
-  ck("新建路由组时响应头等待上限默认关闭", wait?.value === "0");
-  if (wait) {
-    wait.value = "25";
-    wait.focus();
-  }
-  await w.loadGateway();
-  const refreshedWait = doc.getElementById("gwGrpHeaderTimeout");
-  ck("刷新保留响应头等待上限的草稿与焦点", refreshedWait?.value === "25" && refreshedWait === doc.activeElement);
-  doc.getElementById("gwGrpAddPick").selectedIndex = 1;
-  doc.querySelector('[data-gw-adv="add-target"]').click();
-  doc.querySelector('[data-gw-adv="save-group"]').click();
-  await settle();
-  ck("保存路由组调用正式命令", calls.some((c) => c.cmd === "gateway_save_group" && c.args.input.id === "coding" && c.args.input.strategy === "expiring"));
-  ck("保存后渲染 group/coding 卡片并重置新建表单", doc.querySelector('[data-gw-pane="groups"]').textContent.includes("group/coding") && doc.getElementById("gwGrpHeaderTimeout")?.value === "0");
-  doc.querySelector('[data-gw-adv="copy-group"][data-group-id="coding"]')?.click();
-  await settle();
-  ck("一键复制 group/<id>", calls.some((c) => c.cmd === "copy_text" && c.args.text === "group/coding"));
-  doc.querySelector('[data-gw-adv="edit-group"][data-group-id="coding"]')?.click();
-  ck("响应头等待上限保存并回填",
-    calls.some((c) => c.cmd === "gateway_save_group" && c.args.input.headerTimeoutSecs === 25 && c.args.input.targets.length === 2) &&
-    doc.getElementById("gwGrpHeaderTimeout")?.value === "25");
-  const savedGroup = statusState.groups.find((g) => g.id === "coding");
-  const editWait = doc.getElementById("gwGrpHeaderTimeout");
-  if (savedGroup && editWait) {
-    editWait.value = "40";
-    failNextGroupSave = true;
-    doc.querySelector('[data-gw-adv="save-group"]').click();
-    await settle();
-    ck("路由组保存失败时保留草稿与已保存设置并提示",
-      doc.getElementById("gwGrpHeaderTimeout")?.value === "40" && statusState.groups.find((g) => g.id === "coding") === savedGroup &&
-      toasts.some((t) => t.bad && t.msg.includes("模拟路由组落盘失败")));
-  }
+  ck("诊断列表展示缓存命中率与脱敏次数",
+    diagTxt.includes("缓存命中 80%") && diagTxt.includes("脱敏 2"), diagTxt);
+  const catalog = [...doc.querySelectorAll('[data-gw-pane="tools"] [data-gw="copy-model"]')].map((button) => button.dataset.model);
+  const targets = [...doc.getElementById("gwInjectTarget").options].map((option) => option.value);
+  const published = statusState.channels[0].models.join(",");
+  ck("模型目录与接入下拉框只显示已上架模型", catalog.join(",") === published && targets.join(",") === published);
 
   // 3. Usage ledger tab (1/7/30d, cache hit, TTFT, cost, clear)
   doc.querySelector('[data-gw-tab="usage"]').click();
@@ -419,6 +368,7 @@ async function run() {
     usagePane.textContent.includes("80.0%") &&
     usagePane.textContent.includes("120 / 420 ms") &&
     usagePane.textContent.includes("0.1234"));
+  ck("历史路由组请求仍可查看", usagePane.textContent.includes("group/coding"));
   doc.querySelector('[data-gw-adv="usage-days"][data-days="30"]').click();
   await settle();
   ck("切换 30 天时间窗重新拉取台账", calls.some((c) => c.cmd === "gateway_usage_summary" && c.args.days === 30));
@@ -427,12 +377,16 @@ async function run() {
   doc.querySelector('[data-gw-tab="connect"]').click();
   await settle();
   const connPane = doc.querySelector('[data-gw-pane="connect"]');
-  ck("接入与安全页签展示 Anthropic /v1/messages 入口与全部 8 个客户端",
-    connPane.textContent.includes("http://127.0.0.1:18771") &&
+  ck("接入设置展示协议地址、网络字段和全部 8 个客户端",
+    [...connPane.querySelectorAll(".gw-endpoint-row code")].map((code) => code.textContent).join(",") ===
+      "http://127.0.0.1:18771/v1,http://127.0.0.1:18771" &&
+    !!connPane.querySelector("#gwPort") &&
     connPane.textContent.includes("Claude Code") &&
     connPane.textContent.includes("Codex") &&
     connPane.textContent.includes("OpenCode") &&
     connPane.querySelectorAll(".gw-adv-client-row").length === 8);
+  ck("显示使用旧路由组的客户端并提示重新接入",
+    connPane.textContent.includes("旧模型 group/coding 已停用") && !connPane.textContent.includes("已接入 group/coding"));
 
   const maskCb = doc.getElementById("gwMaskEnabled");
   ck("脱敏默认关闭（初始未勾选）", !!maskCb && maskCb.checked === false);
@@ -441,8 +395,48 @@ async function run() {
   ck("接入写入必须先预览预告，未预览前不出现写入按钮",
     !connPane.querySelector('[data-gw-adv="apply-inject"]'));
 
+  // 复制网关密钥：点击时经 gateway_secret 取值写入剪贴板，密钥不内嵌 DOM
+  const copyKeyBtn = connPane.querySelector('[data-gw="copy-secret"]');
+  ck("接入设置只提供一处复制密钥入口且页面无明文密钥",
+    !!copyKeyBtn && doc.querySelectorAll('[data-gw="copy-secret"]').length === 1 &&
+      !connPane.innerHTML.includes("gw_magpie_smoke_secret_01"));
+  if (copyKeyBtn) {
+    copyKeyBtn.click();
+    await settle();
+  }
+  ck("复制网关密钥调用 gateway_secret 且不轮换",
+    calls.some((c) => c.cmd === "gateway_secret" && c.args.rotate === false));
+  ck("取到的网关密钥原样写入剪贴板",
+    calls.some((c) => c.cmd === "copy_text" && c.args.text === "gw_magpie_smoke_secret_01"));
+
+  connPane.querySelector('details[data-gw-detail="examples"]').open = true;
+  connPane.querySelector('[data-gw="copy-claude-env"]').click();
+  await settle();
+  ck("Claude Code 示例复制具体模型 ID",
+    calls.some((c) => c.cmd === "copy_text" && c.args.text.includes("ANTHROPIC_MODEL=ds/deepseek-chat")));
+
+  const editDraft = (id, value) => {
+    const field = doc.getElementById(id);
+    field.closest("details").open = true;
+    field.value = value;
+    field.focus();
+  };
+  editDraft("gwPort", "18888");
+  editDraft("gwMaskPatterns", "unsaved-fixture");
+  await w.loadGateway();
+  await settle();
+  const portDraft = doc.getElementById("gwPort");
+  const maskDraft = doc.getElementById("gwMaskPatterns");
+  ck("刷新保留网络与脱敏草稿及焦点", portDraft.value === "18888" &&
+    maskDraft.value === "unsaved-fixture" && maskDraft === doc.activeElement);
+  doc.querySelector('[data-gw-adv="refresh-clients"]').click();
+  maskDraft.focus();
+  await settle();
+  ck("重新检测客户端保留网络与脱敏表单节点", portDraft === doc.getElementById("gwPort") &&
+    maskDraft === doc.getElementById("gwMaskPatterns") && maskDraft === doc.activeElement);
+
   // Failure rollback on masking toggle
-  maskCb.checked = true;
+  doc.getElementById("gwMaskEnabled").checked = true;
   failNextMaskSave = true;
   doc.querySelector('[data-gw-adv="save-masking"]').click();
   await settle();
@@ -459,16 +453,32 @@ async function run() {
     calls.some((c) => c.cmd === "gateway_set_masking" && c.args.input.enabled === true && c.args.input.customPatterns[0] === "my-internal-secret"));
 
   // Preview + Apply + Rollback on Claude Code
-  doc.querySelector('[data-gw-adv="preview-inject"][data-client="claude-code"]').click();
+  const chooseModel = (id) => {
+    const select = doc.getElementById("gwInjectTarget");
+    select.value = id;
+    select.dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  const previewClaude = () => doc.querySelector('[data-gw-adv="preview-inject"][data-client="claude-code"]');
+  const selected = "ds/deepseek-reasoner";
+  let releasePreview;
+  pendingPreview = new Promise((resolve) => { releasePreview = resolve; });
+  previewClaude().click();
+  ck("预览生成期间按钮显示忙碌状态", previewClaude().disabled && previewClaude().textContent === "生成预览…");
+  chooseModel(selected);
+  releasePreview();
   await settle();
-  ck("点击预览后调用 gateway_inject_preview 并显示确认按钮",
-    calls.some((c) => c.cmd === "gateway_inject_preview" && c.args.client === "claude-code" && c.args.modelId === "group/coding" && c.args.isGroup === true) &&
+  ck("换模型后迟到的预览不能确认写入",
+    !doc.querySelector('[data-gw-adv="apply-inject"]'));
+  previewClaude().click();
+  await settle();
+  ck("客户端预览使用所选完整模型 ID",
+    calls.some((c) => c.cmd === "gateway_inject_preview" && c.args.client === "claude-code" && c.args.modelId === selected) &&
     !!doc.querySelector('[data-gw-adv="apply-inject"]'));
 
   doc.querySelector('[data-gw-adv="apply-inject"]').click();
   await settle();
   ck("确认写入调用 gateway_inject_apply 并生成回滚记录",
-    calls.some((c) => c.cmd === "gateway_inject_apply" && c.args.client === "claude-code" && c.args.isGroup === true) &&
+    calls.some((c) => c.cmd === "gateway_inject_apply" && c.args.client === "claude-code" && c.args.modelId === selected) &&
     !!doc.querySelector('[data-gw-adv="rollback-inject"]'));
 
   doc.querySelector('[data-gw-adv="rollback-inject"]').click();
@@ -501,15 +511,6 @@ async function run() {
     doc.querySelector('[data-gw-pane="usage"]').textContent.includes("codex"));
   doc.querySelector('[data-gw-tab="connect"]').click();
   await settle();
-
-  // Delete route group
-  doc.querySelector('[data-gw-tab="groups"]').click();
-  await settle();
-  doc.querySelector('[data-gw-adv="delete-group"][data-group-id="coding"]').click();
-  await settle();
-  ck("删除路由组调用 gateway_delete_group 并移除卡片",
-    calls.some((c) => c.cmd === "gateway_delete_group" && c.args.id === "coding") &&
-    !doc.querySelector('[data-gw-pane="groups"]').textContent.includes("group/coding"));
 
   // Clear usage
   doc.querySelector('[data-gw-tab="usage"]').click();

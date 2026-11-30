@@ -29,6 +29,9 @@ const SOFT_LIMIT = 1500;
 //   - checkin.rs 2260 → 2290、fetch.rs 5250 → 5280、providers.rs 2060 → 2095:
 //     第 6 个渠道豆包(WebSession 表项 + 逐动作 body + Cookie 分支),
 //     渠道表与统一取数/签到管线是这些文件的本职,不许再从这里长功能以外的行。
+// 2026-11-30 停用网关路由组并合并重复的接入表单后，下调前端目录预算；
+// 同日新增底栏本地服务状态条（app/src/app-services.js，独立的 3 秒轮询模块），
+// 文件总量越过旧上限；按当前总量 + 约 1% 的应急余量上调，后续清理时再收回。
 const BUDGETS = {
   "app/src/index.html": 697,
 };
@@ -39,13 +42,13 @@ const GROUP_BUDGETS = [
     label: "app/src/app*.js",
     dir: "app/src",
     pattern: /^app(?:-.+)?\.js$/,
-    limit: 8705,
+    limit: 8881,
   },
   {
     label: "app/src/**/*.js",
     dir: "app/src",
     pattern: /\.js$/,
-    limit: 13600,
+    limit: 13669,
   },
 ];
 

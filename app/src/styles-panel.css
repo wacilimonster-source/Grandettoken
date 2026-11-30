@@ -398,6 +398,32 @@ body.form-compact .ckstrip,body.form-pill .ckstrip{display:none}
 .more:focus-visible,.tabs button:focus-visible{
   outline:2px solid var(--ac);outline-offset:2px}
 
+/* ── 底栏本地服务 ──
+   单行入口:图标形状 + 颜色表示状态,悬停/聚焦显示详情浮层。 */
+.foot .svc{display:inline-flex;align-items:center;gap:calc(4px*var(--u));
+  height:calc(26px*var(--u));padding:0 calc(5px*var(--u));border:0;
+  border-radius:calc(5px*var(--u));background:none;color:var(--tx2);
+  font:inherit;font-size:inherit;line-height:inherit;cursor:pointer;
+  white-space:nowrap;flex:none}
+.foot .svc:hover,.foot .svc:focus-visible{background:var(--bg3);color:var(--tx)}
+.foot .svc:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+.svc-ico{width:calc(13px*var(--u));height:calc(13px*var(--u));flex:none}
+.foot .svc[data-tone="ok"] .svc-ico{color:var(--ok)}
+.foot .svc[data-tone="off"] .svc-ico{color:var(--tx4)}
+.foot .svc[data-tone="warn"] .svc-ico{color:var(--warn)}
+.foot .svc[data-tone="bad"] .svc-ico{color:var(--bad)}
+.foot .svc[data-tone="unknown"] .svc-ico{color:var(--tx4)}
+.svc-live{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.svc-tip{position:fixed;z-index:58;max-width:calc(220px*var(--u));
+  padding:calc(7px*var(--u)) calc(9px*var(--u));background:var(--bg3);
+  border:1px solid var(--line2);border-radius:calc(7px*var(--u));
+  box-shadow:0 6px 18px -8px rgba(0,0,0,.7);color:var(--tx2);
+  font-size:max(11px,calc(11px*var(--u)));line-height:1.45;
+  pointer-events:none;display:flex;flex-direction:column;gap:calc(1px*var(--u))}
+.svc-tip[hidden]{display:none}
+.svc-tip b{color:var(--tx);font-size:max(11.5px,calc(11.5px*var(--u)));font-weight:600}
+.svc-tip-hint{color:var(--tx3);font-size:max(10.5px,calc(10.5px*var(--u)))}
+
 /* ── 底栏 ── */
 .foot{display:flex;align-items:center;gap:calc(8px*var(--u));height:var(--foot-height);padding:0 calc(12px*var(--u));background:var(--bg2);
   border-top:1px solid var(--line);font-size:max(12px,calc(12px*var(--u)));color:var(--tx3);flex:none}
@@ -413,7 +439,7 @@ body.form-compact .ckstrip,body.form-pill .ckstrip{display:none}
   padding:calc(3px*var(--u)) calc(8px*var(--u));border-radius:calc(4px*var(--u));
   min-height:0;min-width:0;outline-offset:2px}
 .foot .promo-entry,.foot #lkUpd{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.foot .promo-entry{min-width:calc(58px*var(--u))}
+.foot .promo-entry{min-width:calc(32px*var(--u))}
 /* 预留右下角「收回」按钮的点击空间。 */
 body.dock-open .foot{padding-right:calc(44px*var(--u))}
 

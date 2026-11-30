@@ -145,12 +145,15 @@ pub(crate) async fn open_path(app: tauri::AppHandle, path: String) -> Result<(),
     .map_err(|e| format!("打开失败: {e}"))?
 }
 
-/// 只允许打开 GitHub 官方设备授权页。同步授权流程之外的 URL 一律拒绝。
+/// 只允许打开同步授权和 Gemini 代理设置中的固定官方地址。
 #[tauri::command]
 pub(crate) async fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let allowed = [
         "https://github.com/login/device",
         "https://github.com/settings/developers",
+        "https://gemini.google.com/app",
+        "https://nodejs.org/en/download/",
+        "https://support.google.com/gemini/answer/17209137?hl=en",
     ];
     if !allowed.contains(&url.as_str()) {
         return Err("不允许打开这个地址".into());

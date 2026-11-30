@@ -11,7 +11,6 @@ pub use projection::VaultMeta;
 mod ledger;
 pub mod lifecycle;
 mod refresh;
-pub mod routing;
 #[cfg(test)]
 mod tests;
 pub(crate) const CONFIG_KEY:&str="local_gateway_v1";
@@ -162,8 +161,6 @@ pub struct Settings {
     pub auth: bool,
     pub channels: Vec<Published>,
     #[serde(default)]
-    pub groups: Vec<routing::RouteGroup>,
-    #[serde(default)]
     pub masking: MaskingSettings,
     // Before the selector existed, official Agent Platform channels always stored chat_completions.
     #[serde(default)]
@@ -177,7 +174,6 @@ impl Default for Settings {
             lan: true,
             auth: true,
             channels: vec![],
-            groups: vec![],
             masking: MaskingSettings::default(),
             agent_platform_wire_initialized: true,
         }
@@ -214,7 +210,6 @@ pub struct Inner {
     pub sync_state: SyncState,
     pub sync_tasks: BTreeMap<String, (u64, bool, Option<String>)>,
     pub next_sync_id: u64,
-    pub routing: routing::RoutingRuntime,
     pub mask_store: StickyMaskStore,
 }
 
@@ -284,7 +279,6 @@ impl Gateway {
                 sync_state: SyncState::default(),
                 sync_tasks: BTreeMap::new(),
                 next_sync_id: 1,
-                routing: routing::RoutingRuntime::default(),
                 mask_store: StickyMaskStore::default(),
             })),
             clients: Arc::new(clients),
@@ -437,7 +431,6 @@ impl Gateway {
             ts: entry.timestamp,
             channel_id: entry.channel_id.clone(),
             channel_alias: entry.channel_alias.clone(),
-            route_group: entry.route_group.clone(),
             model: entry.model.clone(),
             protocol: if entry.protocol.is_empty() { "openai_chat".into() } else { entry.protocol.clone() },
             stream: entry.stream,
@@ -449,7 +442,6 @@ impl Gateway {
             cache_creation_tokens: entry.cache_creation_tokens,
             completion_tokens: entry.completion_tokens,
             reasoning_tokens: entry.reasoning_tokens,
-            failover_count: entry.failover_count,
             masked_count: entry.masked_count,
             estimated_cost_cny: entry.estimated_cost_cny,
             error_code: (entry.status >= 400).then(|| format!("http_{}", entry.status)),
@@ -469,16 +461,6 @@ impl Gateway {
         if let Some((model, msg)) = log_line {
             crate::diaglog::write_keyed("gateway", &model, &msg);
         }
-    }
-
-    pub fn update_channel_signals(&self, signals: BTreeMap<String, routing::ChannelSignal>) {
-        lock(&self.inner).routing.signals = signals;
-    }
-
-    pub fn cooldown_snapshots(&self, now: i64) -> Vec<routing::CooldownSnapshot> {
-        let mut inner = lock(&self.inner);
-        inner.routing.clear_expired(now);
-        inner.routing.snapshots(now)
     }
 
     pub fn live_channels(&self) -> Result<Vec<Published>, String> {

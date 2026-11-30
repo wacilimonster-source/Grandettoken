@@ -1,9 +1,53 @@
-/* 面板布局与缩略摘要。余额与告警口径由现有行渲染提供。 */
+/* 面板布局、渠道收起组与缩略摘要。 */
 (() => {
   const layouts = ["single", "double", "thumbnail"];
+  const foldStorageKey = "panel-folded-channels";
+  let foldedChannels = new Set();
+  let foldGroupOpen = false;
   let saving = false;
   let frame = 0;
   let calendarKey = null;
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(foldStorageKey));
+    if (Array.isArray(saved)) foldedChannels = new Set(saved.filter(id => typeof id === "string"));
+  } catch { /* silent: 没有可用的收起偏好时显示全部渠道 */ }
+
+  const isFoldedChannel = id => foldedChannels.has(id);
+  const usesFoldGroup = () => panelLayout() === "single" && foldedChannels.size > 0;
+
+  function pickFoldedChannel(id) {
+    const next = new Set(foldedChannels);
+    if (!next.delete(id)) next.add(id);
+    try {
+      localStorage.setItem(foldStorageKey, JSON.stringify([...next]));
+    } catch (error) {
+      showToast("保存收起渠道失败。" + error, true);
+      return;
+    }
+    foldedChannels = next;
+    foldGroupOpen = false;
+    render();
+  }
+
+  function setFoldGroupOpen(open = !foldGroupOpen) {
+    if (foldGroupOpen === open) return;
+    foldGroupOpen = open;
+    render();
+  }
+
+  function channelItems(channels) {
+    const card = c => ({ key: "row:" + c.id, html: renderRow(c) });
+    if (currentForm() !== "panel" || !usesFoldGroup()) return channels.map(card);
+    const folded = channels.filter(c => isFoldedChannel(c.id));
+    if (!folded.length) return channels.map(card);
+    const items = channels.filter(c => !isFoldedChannel(c.id)).map(card);
+    const label = `${foldGroupOpen ? "收起" : "展开"} ${folded.length} 个渠道`;
+    items.push({ key: "channel-fold-group", html: `<button type="button" class="btn channel-fold-group" data-act="channel-fold-group" aria-expanded="${foldGroupOpen}">
+      ${label}<svg aria-hidden="true"><use href="#i-chev"/></svg></button>` });
+    if (foldGroupOpen) items.push(...folded.map(card));
+    return items;
+  }
 
   function normalize(layout) {
     return layouts.includes(layout) ? layout : "single";
@@ -241,5 +285,6 @@
   });
   window.addEventListener("resize", schedule);
   if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(document.getElementById("list"));
-  window.PanelLayoutUI = { normalize, update, select, summary, schedule, tick, gemini, expiryDate, expiryDateHtml, weeklyReset };
+  window.PanelLayoutUI = { normalize, update, select, summary, schedule, tick, gemini, expiryDate, expiryDateHtml,
+    weeklyReset, channelItems, isFoldedChannel, usesFoldGroup, pickFoldedChannel, setFoldGroupOpen };
 })();

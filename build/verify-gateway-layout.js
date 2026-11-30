@@ -10,7 +10,7 @@
 const PORT = Number(process.argv[2] || process.env.CDP_PORT || 9222);
 const SELF = process.argv.includes('--self-test');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const TABS = ['groups', 'usage', 'connect'];
+const TABS = ['connect', 'tools', 'usage'];
 
 (async () => {
   const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();

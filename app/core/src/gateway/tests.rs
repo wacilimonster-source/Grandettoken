@@ -45,6 +45,34 @@ fn missing_settings_allow_initial_defaults() {
 }
 
 #[test]
+fn legacy_settings_keep_channels_and_drop_groups_on_save() {
+    let store = Arc::new(Mutex::new(Store::open_memory().unwrap()));
+    let legacy = json!({
+        "agentPlatformWireInitialized": true,
+        "lan": false, "auth": false, "port": 18772,
+        "masking": {"enabled": true},
+        "groups": [{"id": "coding", "targets": [{"channelId": "ch", "model": "m"}]}],
+        "channels": [{
+            "channelId": "ch", "source": "openai_compat", "noUpstreamKey": true, "alias": "fixture",
+            "baseUrl": "http://127.0.0.1:12345/v1", "host": "127.0.0.1", "models": ["m", "hidden"],
+            "allowedModels": ["m"]
+        }]
+    });
+    lock(&store).set_setting(CONFIG_KEY, &legacy.to_string()).unwrap();
+    let g = Gateway::new(store.clone()).unwrap();
+    let settings = lock(&g.inner).settings.clone();
+    assert_eq!((settings.port, settings.lan, settings.auth), (18772, false, false));
+    assert!(settings.masking.enabled);
+    assert_eq!(g.live_channels().unwrap().len(), 1);
+    assert_eq!(effective_models(&settings.channels[0]), ["m"]);
+    g.save(&settings).unwrap();
+    let saved: Value = serde_json::from_str(&lock(&store).get_setting(CONFIG_KEY).unwrap().unwrap()).unwrap();
+    assert!(saved.get("groups").is_none());
+    assert_eq!(saved["channels"][0]["allowedModels"], legacy["channels"][0]["allowedModels"]);
+    assert!(crate::gateway_proto::normalize_alias("Group").is_err());
+}
+
+#[test]
 fn vertex_default_migrates_once_and_both_choices_survive_reopening_the_database() {
     let file = std::env::temp_dir().join(format!("gw-vertex-wire-{}.db", crate::vault::new_id()));
     let open_gateway = || Gateway::new(Arc::new(Mutex::new(Store::open(&file).unwrap()))).unwrap();

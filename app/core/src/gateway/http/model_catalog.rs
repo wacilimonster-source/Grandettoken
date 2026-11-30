@@ -1,9 +1,6 @@
 use super::{anthropic::anthropic_json_error, dispatch::DispatchError, json_error};
-use crate::gateway::{
-    effective_models, lock, model_id, peer_allowed,
-    routing::{group_is_live, group_model_id},
-    Gateway,
-};
+use crate::gateway::{effective_models, model_id, peer_allowed, Gateway};
+use crate::gateway_proto::retired_model_hint;
 use axum::{
     extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -139,19 +136,12 @@ async fn read_catalog(
     })?;
     let mut catalog = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut insert = |id: String, owner| {
-        if seen.insert(id.clone()) {
-            catalog.push(Model { id, owner });
-        }
-    };
     for channel in &live {
-        for id in effective_models(channel) {
-            insert(model_id(channel, &id), channel.kind().as_str());
-        }
-    }
-    for group in &lock(&g.inner).settings.groups {
-        if group_is_live(group, &live) {
-            insert(group_model_id(&group.id), "routing_group");
+        for model in effective_models(channel) {
+            let id = model_id(channel, &model);
+            if seen.insert(id.clone()) {
+                catalog.push(Model { id, owner: channel.kind().as_str() });
+            }
         }
     }
     Ok(catalog)
@@ -192,7 +182,7 @@ pub(super) async fn get_model(
         Some(model) => Json(model.json(format)).into_response(),
         None => format.error(
             StatusCode::NOT_FOUND,
-            "模型不存在或已下架",
+            retired_model_hint(&id).unwrap_or("模型不存在或已下架"),
             Some("model_not_found"),
         ),
     }

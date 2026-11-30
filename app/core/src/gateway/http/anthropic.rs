@@ -1,6 +1,6 @@
 //! Anthropic `/v1/messages` 与 `/v1/messages/count_tokens` HTTP 入口。
 
-use super::dispatch::{execute_dispatched, DispatchedSuccess};
+use super::dispatch::{attach_upstream_header, execute_dispatched, DispatchedSuccess};
 use super::responses::{ChatSse, DiagnosticGuard};
 use crate::gateway::{peer_allowed, Gateway};
 use crate::gateway_proto::{
@@ -10,11 +10,12 @@ use crate::gateway_proto::{
     },
     error::redact_known,
     masking::SseFrameUnmasker,
+    retired_model_hint,
 };
 use axum::{
     body::{Body, Bytes},
     extract::{ConnectInfo, State},
-    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -99,6 +100,9 @@ pub(super) async fn count_tokens(
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    if let Some(message) = data.get("model").and_then(Value::as_str).and_then(retired_model_hint) {
+        return anthropic_json_error(StatusCode::NOT_FOUND, "not_found_error", message);
+    }
     let input_tokens = estimate_anthropic_input_tokens(&data);
     Json(json!({ "input_tokens": input_tokens })).into_response()
 }
@@ -145,27 +149,10 @@ pub(super) async fn messages(
             value,
             status,
             channel,
-            route_group,
-            failover_count,
         }) => match openai_to_anthropic_response(&value, &meta.requested_model, &msg_id) {
             Ok(anthropic_body) => {
                 let mut resp = (status, Json(anthropic_body)).into_response();
-                if let Ok(v) = HeaderValue::from_str(&channel.alias) {
-                    resp.headers_mut()
-                        .insert(HeaderName::from_static("x-gateway-upstream-channel"), v);
-                }
-                if let Some(rg) = route_group {
-                    if let Ok(v) = HeaderValue::from_str(&rg) {
-                        resp.headers_mut()
-                            .insert(HeaderName::from_static("x-gateway-route-group"), v);
-                    }
-                }
-                if failover_count > 0 {
-                    if let Ok(v) = HeaderValue::from_str(&failover_count.to_string()) {
-                        resp.headers_mut()
-                            .insert(HeaderName::from_static("x-gateway-failovers"), v);
-                    }
-                }
+                attach_upstream_header(resp.headers_mut(), &channel);
                 resp
             }
             Err(msg) => anthropic_json_error(StatusCode::BAD_GATEWAY, "api_error", &msg),
@@ -177,11 +164,8 @@ pub(super) async fn messages(
             include_usage,
             expected_choices,
             sensitive,
-            route_group,
-            failover_count,
             mask_reverse,
             guard,
-            ..
         }) => {
             struct AnthropicStreamState<S> {
                 stream: S,
@@ -269,25 +253,7 @@ pub(super) async fn messages(
             response
                 .headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-            if let Ok(v) = HeaderValue::from_str(&channel.alias) {
-                response
-                    .headers_mut()
-                    .insert(HeaderName::from_static("x-gateway-upstream-channel"), v);
-            }
-            if let Some(rg) = route_group {
-                if let Ok(v) = HeaderValue::from_str(&rg) {
-                    response
-                        .headers_mut()
-                        .insert(HeaderName::from_static("x-gateway-route-group"), v);
-                }
-            }
-            if failover_count > 0 {
-                if let Ok(v) = HeaderValue::from_str(&failover_count.to_string()) {
-                    response
-                        .headers_mut()
-                        .insert(HeaderName::from_static("x-gateway-failovers"), v);
-                }
-            }
+            attach_upstream_header(response.headers_mut(), &channel);
             response
         }
     }
