@@ -3,21 +3,24 @@
   Run native WebView2 CDP verification scripts serially against Grandettoken.
 
 .DESCRIPTION
-  Refuses to run if Grandettoken/tokenscope is already running (will never kill
-  a user instance). Creates a SHA-256 verified backup of *.db* and *.json files
-  directly under %APPDATA%\com.wacil.tokenscope before launching debug CDP,
-  runs the serial CDP verification suite, restores all files with byte-for-byte
-  SHA-256 verification in finally, and writes logs/summary into OutDir.
+  Requires a free CDP port and refuses to run alongside an existing app.
+  Builds the current source when -Exe is omitted. Creates a SHA-256 verified
+  backup of *.db* and *.json files directly under %APPDATA%\com.wacil.tokenscope
+  before launching debug CDP, runs the serial suite, restores the files with
+  byte-for-byte SHA-256 verification, and writes UTF-8 logs to OutDir.
 #>
 param(
+  [ValidateRange(1, 65535)]
   [int]$Port = 9222,
   [string]$Exe = '',
+  # Match a script name or wildcard substring. Use | between alternatives.
   [string]$Filter = '',
   [string]$OutDir = '',
   [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\native-debug.ps1')
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $defaultScripts = @(
@@ -58,13 +61,14 @@ function Get-ProtectedDataFiles {
   })
 }
 
-function Assert-NoRunningInstance {
-  param([scriptblock]$ProcessProbe)
-  $procs = @(& $ProcessProbe)
-  if ($procs.Count -gt 0) {
-    $desc = ($procs | ForEach-Object { "$($_.ProcessName)(pid=$($_.Id))" }) -join ', '
-    throw "Refusing to start: Grandettoken is already running ($desc). Close it manually first."
+function Remove-NativeTempDir([string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir)) { return }
+  $path = (Resolve-Path -LiteralPath $Dir).ProviderPath
+  $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+  if (-not $path.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Refusing to remove a directory outside the native check temp root: $path"
   }
+  Remove-Item -LiteralPath $path -Recurse -Force
 }
 
 function Backup-DataDir {
@@ -139,9 +143,7 @@ function Restore-DataDir {
     }
   }
 
-  if (Test-Path -LiteralPath $backupDir) {
-    Remove-Item -LiteralPath $backupDir -Recurse -Force
-  }
+  Remove-NativeTempDir -Dir $backupDir
 }
 
 function Wait-CdpTarget {
@@ -175,21 +177,22 @@ function Wait-CdpTarget {
   return $false
 }
 
-function Wait-ProcessExitByName {
-  param(
-    [string[]]$ProcessNames = @('Grandettoken', 'tokenscope'),
-    [int]$TimeoutSec = 10
-  )
-  $procs = @(Get-Process -Name $ProcessNames -ErrorAction SilentlyContinue)
-  if ($procs.Count -eq 0) { return }
-  $procs | Stop-Process -Force -ErrorAction SilentlyContinue
-  $deadline = (Get-Date).AddSeconds($TimeoutSec)
-  while ((Get-Date) -lt $deadline) {
-    $left = @(Get-Process -Name $ProcessNames -ErrorAction SilentlyContinue)
-    if ($left.Count -eq 0) { return }
-    Start-Sleep -Milliseconds 200
+function Stop-DebugProcess([int]$ProcessId, [long]$StartTicks) {
+  $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+  if ($null -eq $proc -or $proc.HasExited -or $proc.StartTime.ToUniversalTime().Ticks -ne $StartTicks) { return }
+  $proc | Stop-Process -Force
+  if (-not $proc.WaitForExit(10000)) {
+    throw 'Timed out waiting for debug app process exit before DB restore.'
   }
-  throw "Timed out waiting for debug app process exit before DB restore."
+}
+
+function Test-ScriptFilter([string]$Name, [string]$FilterPattern) {
+  if (-not $FilterPattern) { return $true }
+  foreach ($part in ($FilterPattern -split '\|')) {
+    $pattern = $part.Trim()
+    if ($pattern -and $Name -like "*$pattern*") { return $true }
+  }
+  return $false
 }
 
 function Invoke-CheckSuite {
@@ -205,16 +208,19 @@ function Invoke-CheckSuite {
 
   $results = @()
   $prevNoProxy = $env:NO_PROXY
+  $prevEncoding = [Console]::OutputEncoding
   $env:NO_PROXY = '127.0.0.1,localhost,::1'
   try {
+    # PowerShell 5.1 decodes native stdout/stderr with the console encoding.
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     foreach ($sp in $ScriptPaths) {
       $name = Split-Path -Leaf $sp
-      if ($FilterPattern -and ($name -notlike "*$FilterPattern*")) {
+      if (-not (Test-ScriptFilter -Name $name -FilterPattern $FilterPattern)) {
         $results += [PSCustomObject]@{ Script = $name; Status = 'SKIP'; ExitCode = 0; DurationMs = 0; Log = '-' }
         continue
       }
       if (-not (Test-Path -LiteralPath $sp)) {
-        $results += [PSCustomObject]@{ Script = $name; Status = 'SKIP'; ExitCode = 0; DurationMs = 0; Log = 'missing' }
+        $results += [PSCustomObject]@{ Script = $name; Status = 'FAIL'; ExitCode = 1; DurationMs = 0; Log = 'missing' }
         continue
       }
 
@@ -245,6 +251,7 @@ function Invoke-CheckSuite {
       }
     }
   } finally {
+    [Console]::OutputEncoding = $prevEncoding
     if ($null -eq $prevNoProxy) {
       Remove-Item Env:NO_PROXY -ErrorAction SilentlyContinue
     } else {
@@ -275,7 +282,7 @@ function Invoke-CheckSuite {
     Fail     = $failCnt
     Skip     = $skipCnt
     Results  = $results
-    ExitCode = $(if ($failCnt -gt 0) { 1 } else { 0 })
+    ExitCode = $(if ($failCnt -gt 0 -or $passCnt -eq 0) { 1 } else { 0 })
   }
 }
 
@@ -288,14 +295,24 @@ function Invoke-SelfTest {
     $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $unusedPort = ($listener.LocalEndpoint).Port
-    $listener.Stop()
+    try {
+      $occupied = $false
+      try { Assert-CdpPortAvailable -CdpPort $unusedPort } catch {
+        if ($_.Exception.Message -notlike "*$unusedPort is already in use*") { throw }
+        $occupied = $true
+      }
+      if (-not $occupied) { throw 'SelfTest failed: an occupied port must be rejected' }
+    } finally {
+      $listener.Stop()
+    }
+    Assert-CdpPortAvailable -CdpPort $unusedPort
     $reachable = Wait-CdpTarget -CdpPort $unusedPort -TimeoutSec 1
     if ($reachable) { throw 'SelfTest failed: Wait-CdpTarget returned true on closed port' }
-    Write-Host '  OK unreachable CDP port rejected cleanly'
+    Write-Host '  OK occupied port rejected, released port passes preflight, closed CDP endpoint times out'
 
     # 2. Running-instance guard must refuse an active process and pass when none.
     Assert-NoRunningInstance -ProcessProbe { @() }
-    $dummyProc = Start-Process -FilePath 'node' -ArgumentList '-e', 'setTimeout(() => {}, 15000)' -PassThru -WindowStyle Hidden
+    $dummyProc = Start-Process -FilePath 'node' -ArgumentList '-e', 'setTimeout(()=>{},15000)' -PassThru -WindowStyle Hidden
     try {
       $threw = $false
       try {
@@ -304,11 +321,16 @@ function Invoke-SelfTest {
         $threw = $true
       }
       if (-not $threw) { throw 'SelfTest failed: Assert-NoRunningInstance did not refuse active process' }
+      $startTicks = $dummyProc.StartTime.ToUniversalTime().Ticks
+      Stop-DebugProcess -ProcessId $dummyProc.Id -StartTicks ($startTicks + 1)
+      if ($dummyProc.HasExited) { throw 'SelfTest failed: cleanup stopped a process with different start time' }
+      Stop-DebugProcess -ProcessId $dummyProc.Id -StartTicks $startTicks
+      if (-not $dummyProc.HasExited) { throw 'SelfTest failed: cleanup did not stop its process' }
     } finally {
       Stop-Process -Id $dummyProc.Id -Force -ErrorAction SilentlyContinue
       Wait-Process -Id $dummyProc.Id -Timeout 5 -ErrorAction SilentlyContinue
     }
-    Write-Host '  OK running-instance guard refuses active process'
+    Write-Host '  OK running-instance guard and PID/start-time cleanup'
 
     # 3. Backup & SHA-256 restore handles mutation, deletion, stray files, and tamper detection.
     $simData = Join-Path $tmpRoot 'sim-data'
@@ -360,7 +382,8 @@ function Invoke-SelfTest {
     $passJs = Join-Path $tmpRoot 'verify-sim-pass.js'
     $failJs = Join-Path $tmpRoot 'verify-sim-fail.js'
     $skipJs = Join-Path $tmpRoot 'verify-sim-skip.js'
-    Write-Utf8NoBom -Path $passJs -Text "console.log('sim-pass'); process.exit(0);"
+    $nonAscii = [string][char]0x65E5 + [char]0x5FD7
+    Write-Utf8NoBom -Path $passJs -Text "console.log('$nonAscii-stdout'); console.error('$nonAscii-stderr');"
     Write-Utf8NoBom -Path $failJs -Text "console.error('sim-fail'); process.exit(1);"
     Write-Utf8NoBom -Path $skipJs -Text "process.exit(0);"
 
@@ -370,16 +393,24 @@ function Invoke-SelfTest {
       throw "SelfTest failed: pass suite returned Pass=$($r1.Pass) Fail=$($r1.Fail) Skip=$($r1.Skip) Exit=$($r1.ExitCode)"
     }
     if (-not (Test-Path -LiteralPath (Join-Path $outPass 'summary.txt'))) { throw 'SelfTest failed: missing summary.txt' }
+    $passLog = Get-Content -LiteralPath (Join-Path $outPass 'verify-sim-pass.log') -Raw -Encoding utf8
+    if (-not ($passLog.Contains("$nonAscii-stdout") -and $passLog.Contains("$nonAscii-stderr"))) {
+      throw 'SelfTest failed: Node stdout or stderr was not decoded as UTF-8'
+    }
 
     $outFail = Join-Path $tmpRoot 'out-fail'
-    $r2 = Invoke-CheckSuite -ScriptPaths @($passJs, $failJs) -CdpPort 9222 -FilterPattern '' -OutputDir $outFail
-    if ($r2.ExitCode -ne 1 -or $r2.Pass -ne 1 -or $r2.Fail -ne 1) {
+    $r2 = Invoke-CheckSuite -ScriptPaths @($passJs, $failJs, $skipJs) -CdpPort 9222 -FilterPattern 'sim-pass|sim-fail' -OutputDir $outFail
+    if ($r2.ExitCode -ne 1 -or $r2.Pass -ne 1 -or $r2.Fail -ne 1 -or $r2.Skip -ne 1) {
       throw "SelfTest failed: fail suite returned Pass=$($r2.Pass) Fail=$($r2.Fail) Exit=$($r2.ExitCode)"
     }
-    Write-Host '  OK serial runner PASS(0) and FAIL(1) exit paths'
+    $r3 = Invoke-CheckSuite -ScriptPaths @($passJs, $skipJs) -CdpPort 9222 -FilterPattern 'no-such-check' -OutputDir (Join-Path $tmpRoot 'out-skip')
+    if ($r3.ExitCode -ne 1 -or $r3.Pass -ne 0 -or $r3.Skip -ne 2) {
+      throw 'SelfTest failed: an all-skipped suite must fail'
+    }
+    Write-Host '  OK filters, PASS(0), FAIL(1), all SKIP(1), and UTF-8 stdout/stderr'
     Write-Host 'run-native-checks.ps1 SelfTest PASS'
   } finally {
-    Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-NativeTempDir -Dir $tmpRoot
   }
 }
 
@@ -388,10 +419,14 @@ if ($SelfTest) {
   exit 0
 }
 
-# Live run: refuse if Grandettoken/tokenscope is already running BEFORE touching any data or calling launch-debug.
-Assert-NoRunningInstance -ProcessProbe {
-  @(Get-Process -Name @('Grandettoken', 'tokenscope') -ErrorAction SilentlyContinue)
+if (-not ($defaultScripts | Where-Object { Test-ScriptFilter -Name $_ -FilterPattern $Filter })) {
+  throw "No native checks match -Filter '$Filter'."
 }
+Assert-CdpPortAvailable -CdpPort $Port
+Assert-NoRunningInstance
+$Exe = Resolve-NativeDebugExe -Exe $Exe
+Assert-CdpPortAvailable -CdpPort $Port
+Assert-NoRunningInstance
 
 if (-not $OutDir) {
   $OutDir = Join-Path $repoRoot ("build\qa\native-" + (Get-Date -Format 'yyyy-MM-dd'))
@@ -403,25 +438,32 @@ $manifest = Backup-DataDir -DataDir $dataDir -BackupDir $backupDir
 Write-Host ("Backed up {0} file(s) from {1} -> {2}" -f @($manifest.Entries).Count, $dataDir, $backupDir)
 
 $suiteExit = 1
+$launchMatch = $null
 try {
-  $launchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'launch-debug.ps1'), '-Port', $Port)
-  if ($Exe) {
-    $launchArgs += @('-Exe', $Exe)
+  $launchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'launch-debug.ps1'),
+    '-Port', $Port, '-Exe', $Exe)
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $launchOutput = & powershell @launchArgs
+    $launchExit = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
   }
-  & powershell @launchArgs
-  if ($LASTEXITCODE -ne 0) {
-    throw "launch-debug.ps1 failed with exit code $LASTEXITCODE"
+  $launchOutput | ForEach-Object { Write-Host $_ }
+  $launchMatch = [regex]::Match(($launchOutput -join "`n"), '(?m)^STARTED pid=(\d+) ticks=(\d+)\r?$')
+  if ($launchExit -ne 0) { throw "launch-debug.ps1 failed with exit code $launchExit" }
+  if (-not $launchMatch.Success) {
+    throw 'launch-debug.ps1 did not report the debug process.'
   }
 
   if (-not (Wait-CdpTarget -CdpPort $Port -TimeoutSec 20)) {
     throw "CDP endpoint http://127.0.0.1:$Port/json/list did not expose an app page within 20s"
   }
 
-  $appProcesses = @(Get-Process -Name @('Grandettoken', 'tokenscope') -ErrorAction SilentlyContinue)
-  if ($appProcesses.Count -ne 1) { throw "expected exactly one debug app process" }
   $previousAppPid = $env:CDP_APP_PID
   try {
-    $env:CDP_APP_PID = [string]$appProcesses[0].Id
+    $env:CDP_APP_PID = $launchMatch.Groups[1].Value
     $scriptPaths = @($defaultScripts | ForEach-Object { Join-Path $PSScriptRoot $_ })
     $run = Invoke-CheckSuite -ScriptPaths $scriptPaths -CdpPort $Port -FilterPattern $Filter -OutputDir $OutDir
     $suiteExit = $run.ExitCode
@@ -429,9 +471,14 @@ try {
     $env:CDP_APP_PID = $previousAppPid
   }
 } finally {
-  Wait-ProcessExitByName -ProcessNames @('Grandettoken', 'tokenscope') -TimeoutSec 10
-  Restore-DataDir -Manifest $manifest
-  Write-Host ("Restored & SHA-256 verified {0} file(s) back to {1}" -f @($manifest.Entries).Count, $dataDir)
+  if ($launchMatch.Success) {
+    Stop-DebugProcess -ProcessId $launchMatch.Groups[1].Value -StartTicks $launchMatch.Groups[2].Value
+    Assert-NoRunningInstance
+    Restore-DataDir -Manifest $manifest
+    Write-Host ("Restored & SHA-256 verified {0} file(s) back to {1}" -f @($manifest.Entries).Count, $dataDir)
+  } else {
+    Remove-NativeTempDir -Dir $backupDir
+  }
 }
 
 exit $suiteExit

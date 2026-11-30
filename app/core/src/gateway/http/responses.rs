@@ -198,6 +198,11 @@ impl ChatSse {
         self
     }
 
+    pub fn with_unmasking(mut self, reverse: BTreeMap<String, String>) -> Self {
+        self.chat = self.chat.with_unmasking(reverse);
+        self
+    }
+
     pub fn push_bytes(&mut self, bytes: &[u8]) -> Vec<String> {
         let frames = match &mut self.upstream {
             UpstreamSse::Chat => return self.chat.push_bytes(bytes),

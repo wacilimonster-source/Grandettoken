@@ -13,7 +13,7 @@ pub fn from_chat_request(
         .as_array()
         .is_some_and(|values| values.iter().any(|value| value != "text"))
     {
-        return Err("Vertex 原生模式支持文本回复".into());
+        return Err("Vertex 原生模式仅支持文本回复".into());
     }
     let choices = candidate_count(body)?;
     // The native streaming method only supports one candidate per request.
@@ -273,6 +273,8 @@ fn convert_messages(messages: &[Value]) -> Result<(Vec<Value>, Vec<Value>), Stri
                     let args = call
                         .pointer("/function/arguments")
                         .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
                         .unwrap_or("{}");
                     let args: Value =
                         serde_json::from_str(args).map_err(|_| "工具参数须为 JSON 对象")?;

@@ -49,6 +49,10 @@ fn vertex_request_preserves_explicit_thinking_and_reports_unsupported_input() {
     multiple["n"] = json!(2);
     assert!(convert(&mut multiple).unwrap_err().contains("n 须为 1"));
 
+    let mut audio = body.clone();
+    audio["modalities"] = json!(["text", "audio"]);
+    assert_eq!(convert(&mut audio).unwrap_err(), "Vertex 原生模式仅支持文本回复");
+
     let mut remote = body.clone();
     remote["messages"][0]["content"][1]["image_url"]["url"] =
         json!("https://example.com/image.png");
@@ -66,6 +70,25 @@ fn vertex_request_preserves_explicit_thinking_and_reports_unsupported_input() {
         json!({"thinkingLevel":"LOW","includeThoughts":false})
     );
     assert_eq!(body["generationConfig"]["stopSequences"], json!(["---"]));
+}
+
+#[test]
+fn vertex_accepts_blank_arguments_for_parameterless_tools() {
+    for arguments in ["", " \n\t ", "{}", "[]", "{"] {
+        let mut body = json!({"messages":[
+            {"role":"user","content":"Get the current time"},
+            {"role":"assistant","tool_calls":[{"id":"call_time","type":"function",
+                "function":{"name":"clock","arguments":arguments}}]},
+            {"role":"tool","tool_call_id":"call_time","content":"noon"}
+        ]});
+        let result = convert(&mut body);
+        if matches!(arguments, "[]" | "{") {
+            assert_eq!(result.unwrap_err(), "工具参数须为 JSON 对象");
+        } else {
+            result.unwrap();
+            assert_eq!(body["contents"][1]["parts"][0]["functionCall"]["args"], json!({}));
+        }
+    }
 }
 
 #[test]

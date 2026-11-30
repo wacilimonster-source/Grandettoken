@@ -7,7 +7,7 @@ use super::{
 };
 use crate::gateway::{lock, Gateway, Published};
 use crate::gateway_proto::{
-    masking::{derive_session_hash, mask_openai_request, unmask_openai_response, SessionMaskMap, SseFrameUnmasker},
+    masking::{derive_session_hash, mask_openai_request, unmask_openai_response, SessionMaskMap},
     retired_model_hint,
     stream::extract_usage_details,
     thinking::{normalize_non_stream_response, summarize_non_stream_tools},
@@ -287,7 +287,6 @@ pub(super) async fn handle_openai_chat(
             struct OpenAiStreamState<S> {
                 stream: S,
                 normalizer: ChatSse,
-                unmasker: SseFrameUnmasker,
                 pending: VecDeque<String>,
                 finished: bool,
                 sensitive: Vec<String>,
@@ -303,8 +302,8 @@ pub(super) async fn handle_openai_chat(
                     include_usage,
                 )
                 .with_expected_choices(expected_choices)
-                .with_sensitive_values(sensitive.clone()),
-                unmasker: SseFrameUnmasker::new(mask_reverse),
+                .with_sensitive_values(sensitive.clone())
+                .with_unmasking(mask_reverse),
                 pending: VecDeque::new(),
                 finished: false,
                 sensitive,
@@ -321,9 +320,7 @@ pub(super) async fn handle_openai_chat(
                     }
                     let transport_error = match st.stream.next().await {
                         Some(Ok(chunk)) => {
-                            for frame in st.normalizer.push_bytes(&chunk) {
-                                st.pending.push_back(st.unmasker.process_sse_frame(&frame));
-                            }
+                            st.pending.extend(st.normalizer.push_bytes(&chunk));
                             st.guard.observe(st.normalizer.stats(), !chunk.is_empty());
                             if !st.normalizer.is_terminal() {
                                 continue;
@@ -337,9 +334,7 @@ pub(super) async fn handle_openai_chat(
                         None => None,
                     };
                     st.finished = true;
-                    for frame in st.normalizer.finish() {
-                        st.pending.push_back(st.unmasker.process_sse_frame(&frame));
-                    }
+                    st.pending.extend(st.normalizer.finish());
                     let stats = st.normalizer.stats();
                     let error = transport_error.or_else(|| {
                         stats.saw_error.then(|| {

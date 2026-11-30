@@ -56,6 +56,7 @@ enum UpstreamBehavior {
     AnthropicSseRich,
     EchoMaskedJson,
     SplitMaskedSse,
+    MaskedToolTail(&'static str),
 }
 
 async fn spawn_upstream(
@@ -161,6 +162,20 @@ async fn spawn_upstream(
                             Body::from_stream(futures::stream::iter(chunks)),
                         )
                             .into_response()
+                    }
+                    UpstreamBehavior::MaskedToolTail(ending) => {
+                        let first = json!({
+                            "id":"cmpl_tail","object":"chat.completion.chunk","created":123,
+                            "choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_echo",
+                                "type":"function","function":{"name":"echo","arguments":"{\"value\":\"[MASKED_"}}]}}]
+                        });
+                        let second = json!({
+                            "id":"cmpl_tail","choices":[{"index":0,"delta":{"tool_calls":[
+                                {"index":0,"function":{"arguments":"KEY_01] ["}}
+                            ]}}]
+                        });
+                        let frames = format!("data: {first}\n\ndata: {second}\n\n{ending}");
+                        ([(header::CONTENT_TYPE, "text/event-stream")], frames).into_response()
                     }
                 }
             }
@@ -544,6 +559,62 @@ async fn sticky_prompt_masking_default_off_enabled_sticky_and_cross_chunk_sse_un
     assert!(summary.recent.iter().all(|r| r.masked_count >= 1));
     let ledger_dump = serde_json::to_string(&summary).unwrap();
     assert!(!ledger_dump.contains(MASK_SECRET));
+}
+
+#[tokio::test]
+async fn masking_flushes_tool_arguments_before_finish_done_or_eof() {
+    const DONE: &str = "data: [DONE]\n\n";
+    let fixture = MultiUpstreamFixture::new(
+        UpstreamBehavior::MaskedToolTail(concat!(
+            "data: {\"id\":\"cmpl_tail\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        )),
+        UpstreamBehavior::MaskedToolTail(DONE),
+        false,
+        MaskingSettings { enabled: true, ..MaskingSettings::default() },
+    ).await;
+    let expected = format!("{{\"value\":\"{MASK_SECRET} [");
+    for (model, incomplete) in [("primary/m-a", false), ("backup/m-b", true)] {
+        let body = fixture.client.post(format!("{}/v1/chat/completions", fixture.base_url))
+            .json(&json!({"model":model,"stream":true,"messages":[{"role":"user","content":MASK_SECRET}]}))
+            .send().await.unwrap().text().await.unwrap();
+        assert!(body.ends_with(DONE));
+        let mut arguments = String::new();
+        let mut terminal = false;
+        for frame in body.split("\n\n").filter_map(|f| f.strip_prefix("data: ")) {
+            if frame == "[DONE]" { continue; }
+            let frame: Value = serde_json::from_str(frame).unwrap();
+            if let Some(part) = frame.pointer("/choices/0/delta/tool_calls/0/function/arguments").and_then(Value::as_str) {
+                assert!(!terminal, "tool arguments arrived after the terminal frame");
+                arguments.push_str(part);
+            }
+            if frame.pointer("/error/code").is_some() {
+                assert!(incomplete);
+                assert_eq!(frame["error"]["code"], "incomplete_stream");
+                terminal = true;
+            } else if frame.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("tool_calls") {
+                assert!(!incomplete);
+                terminal = true;
+            }
+        }
+        assert!(terminal);
+        assert_eq!(arguments, expected, "{model}");
+    }
+
+    let eof = MultiUpstreamFixture::new(
+        UpstreamBehavior::MaskedToolTail(""), UpstreamBehavior::ChatWithUsage,
+        false, MaskingSettings { enabled: true, ..MaskingSettings::default() },
+    ).await;
+    let body = eof.client.post(format!("{}/v1/messages", eof.base_url))
+        .json(&json!({"model":"primary/m-a","stream":true,"max_tokens":100,
+            "messages":[{"role":"user","content":MASK_SECRET}]}))
+        .send().await.unwrap().text().await.unwrap();
+    let error_at = body.find("event: error").expect("EOF without finish_reason must fail");
+    let arguments: String = body[..error_at].lines().filter_map(|line| {
+        let value: Value = serde_json::from_str(line.strip_prefix("data: ")?).ok()?;
+        value.pointer("/delta/partial_json")?.as_str().map(str::to_owned)
+    }).collect();
+    assert_eq!(arguments, expected);
 }
 
 /// 7C：入站 User-Agent 归因必须落到**流式**请求的台账行上。

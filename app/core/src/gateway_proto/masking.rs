@@ -8,7 +8,7 @@
 
 use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -166,32 +166,31 @@ fn is_token_body_byte(b: u8) -> bool {
 }
 
 fn mask_pem_blocks(input: &str, map: &mut SessionMaskMap, count: &mut usize) -> String {
+    const BEGIN: &str = "-----BEGIN ";
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
-    while let Some(start) = rest.find("-----BEGIN ") {
-        let after_begin = &rest[start..];
-        let Some(header_end) = after_begin.find("-----") else {
-            break;
-        };
-        let header_line_end = header_end + 5;
-        let _ = header_line_end;
-        if let Some(end_marker) = after_begin.find("-----END ") {
-            let after_end = &after_begin[end_marker..];
-            if let Some(close_dashes) = after_end[9..].find("-----") {
-                let total_len = end_marker + 9 + close_dashes + 5;
-                let block = &after_begin[..total_len];
-                if block.contains("PRIVATE KEY") || block.contains("CERTIFICATE") {
-                    out.push_str(&rest[..start]);
-                    let ph = map.placeholder_for("PEM", block);
-                    out.push_str(&ph);
-                    *count += 1;
-                    rest = &after_begin[total_len..];
-                    continue;
-                }
+    while let Some((before, after_begin)) = rest.split_once(BEGIN) {
+        out.push_str(before);
+        // A later BEGIN belongs to a separate block, even if this example has no footer.
+        let boundary = after_begin.find(BEGIN).unwrap_or(after_begin.len());
+        let candidate = &after_begin[..boundary];
+        if let Some((label, body)) = candidate.split_once("-----").filter(|(label, _)| {
+            !label.contains(['\r', '\n'])
+                && (label.contains("PRIVATE KEY") || label.contains("CERTIFICATE"))
+        }) {
+            let end_marker = format!("-----END {label}-----");
+            if let Some(end) = body.find(&end_marker) {
+                let end = label.len() + 5 + end + end_marker.len();
+                let block = &rest[before.len()..before.len() + BEGIN.len() + end];
+                out.push_str(&map.placeholder_for("PEM", block));
+                *count += 1;
+                rest = &after_begin[end..];
+                continue;
             }
         }
-        out.push_str(&rest[..start + 11]);
-        rest = &rest[start + 11..];
+        out.push_str(BEGIN);
+        out.push_str(candidate);
+        rest = &after_begin[boundary..];
     }
     out.push_str(rest);
     out
@@ -527,135 +526,127 @@ pub fn unmask_openai_response(data: &mut Value, reverse: &BTreeMap<String, Strin
 }
 
 /// 跨 SSE 分片的流式反脱敏器，避免 `[MASKED_KEY_01]` 被拆成两帧导致漏还原。
-#[derive(Debug, Clone, Default)]
-pub struct SseFrameUnmasker {
+#[derive(Default)]
+pub(crate) struct SseFrameUnmasker {
     reverse: BTreeMap<String, String>,
-    buffers: BTreeMap<String, String>,
+    buffers: BTreeMap<u64, ChoiceTails>,
+}
+
+#[derive(Default)]
+struct ChoiceTails {
+    text: BTreeMap<&'static str, String>,
+    tools: BTreeMap<u64, String>,
+}
+
+fn tool_index(call: &Value) -> u64 {
+    call.get("index").and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn append_tail(field: &mut Value, tail: String) {
+    if let Value::String(text) = field {
+        text.push_str(&tail);
+    } else {
+        *field = Value::String(tail);
+    }
+}
+
+impl ChoiceTails {
+    fn append_to(self, delta: &mut Map<String, Value>) {
+        for (field, tail) in self.text.into_iter().filter(|(_, tail)| !tail.is_empty()) {
+            append_tail(delta.entry(field).or_insert(Value::Null), tail);
+        }
+        if self.tools.values().all(String::is_empty) {
+            return;
+        }
+        let calls = delta.entry("tool_calls").or_insert(Value::Null);
+        if !calls.is_array() {
+            *calls = Value::Array(Vec::new());
+        }
+        if let Value::Array(calls) = calls {
+            for (index, tail) in self.tools.into_iter().filter(|(_, tail)| !tail.is_empty()) {
+                if let Some(call) = calls.iter_mut().rev().find(|call| {
+                    call.is_object() && tool_index(call) == index
+                }) {
+                    let function = &mut call["function"];
+                    if !function.is_object() {
+                        *function = json!({});
+                    }
+                    append_tail(&mut function["arguments"], tail);
+                } else {
+                    calls.push(json!({"index": index, "function": {"arguments": tail}}));
+                }
+            }
+        }
+    }
+}
+
+fn unmask_piece(tail: &mut String, piece: &str, reverse: &BTreeMap<String, String>) -> String {
+    let mut text = std::mem::take(tail);
+    text.push_str(piece);
+    let start = text.len().saturating_sub(MAX_TAIL_HOLD_BYTES);
+    if let Some(pos) = text.as_bytes()[start..].iter().rposition(|&byte| byte == b'[') {
+        let cut = start + pos;
+        let suffix = &text[cut..];
+        if reverse.keys().any(|token| token.len() > suffix.len() && token.starts_with(suffix)) {
+            *tail = text.split_off(cut);
+        }
+    }
+    unmask_text(&text, reverse)
 }
 
 impl SseFrameUnmasker {
-    pub fn new(reverse: BTreeMap<String, String>) -> Self {
-        Self {
-            reverse,
-            buffers: BTreeMap::new(),
-        }
+    pub(crate) fn new(reverse: BTreeMap<String, String>) -> Self {
+        Self { reverse, buffers: BTreeMap::new() }
     }
 
-    pub fn is_active(&self) -> bool {
-        !self.reverse.is_empty()
-    }
-
-    fn push_field(&mut self, key: &str, piece: &str) -> String {
+    fn unmask_delta(&mut self, idx: u64, delta: &mut Map<String, Value>) {
         if self.reverse.is_empty() {
-            return piece.to_string();
+            return;
         }
-        let buf = self.buffers.entry(key.to_string()).or_default();
-        buf.push_str(piece);
-        for (ph, secret) in &self.reverse {
-            if buf.contains(ph) {
-                *buf = buf.replace(ph, secret);
+        let tails = self.buffers.entry(idx).or_default();
+        for field in ["reasoning_content", "content", "refusal"] {
+            if let Some(Value::String(piece)) = delta.get_mut(field) {
+                *piece = unmask_piece(tails.text.entry(field).or_default(), piece, &self.reverse);
             }
         }
-        let search_from = buf.len().saturating_sub(MAX_TAIL_HOLD_BYTES);
-        let mut start = search_from;
-        while start > 0 && !buf.is_char_boundary(start) {
-            start -= 1;
-        }
-        if let Some(rel) = buf[start..].rfind('[') {
-            let cut = start + rel;
-            let tail = &buf[cut..];
-            if !tail.contains(']')
-                && ("[MASKED_".starts_with(tail) || tail.starts_with("[MASKED_"))
-            {
-                let emit = buf[..cut].to_string();
-                let remain = tail.to_string();
-                *buf = remain;
-                return emit;
+        if let Some(Value::Array(calls)) = delta.get_mut("tool_calls") {
+            for call in calls {
+                let index = tool_index(call);
+                if let Some(Value::String(piece)) = call.pointer_mut("/function/arguments") {
+                    *piece = unmask_piece(tails.tools.entry(index).or_default(), piece, &self.reverse);
+                }
             }
         }
-        std::mem::take(buf)
     }
 
-    fn take_field(&mut self, key: &str) -> String {
-        let mut s = self.buffers.remove(key).unwrap_or_default();
-        for (ph, secret) in &self.reverse {
-            if s.contains(ph) {
-                s = s.replace(ph, secret);
-            }
-        }
-        s
+    fn take_tails(&mut self, idx: u64) -> Option<ChoiceTails> {
+        self.buffers.remove(&idx).filter(|tails| {
+            tails.text.values().chain(tails.tools.values()).any(|s| !s.is_empty())
+        })
     }
 
-    /// 处理一条已经规范化的 OpenAI SSE 帧（`data: {...}\n\n` 或 `data: [DONE]\n\n`）。
-    pub fn process_sse_frame(&mut self, frame: &str) -> String {
-        if !self.is_active() {
-            return frame.to_string();
+    pub(crate) fn rewrite_choice(&mut self, idx: u64, choice: &mut Map<String, Value>, finished: bool) {
+        if let Some(Value::Object(delta)) = choice.get_mut("delta") {
+            self.unmask_delta(idx, delta);
         }
-        let Some(payload) = frame.strip_prefix("data: ") else {
-            return frame.to_string();
-        };
-        let trimmed = payload.trim();
-        if trimmed == "[DONE]" {
-            return frame.to_string();
-        }
-        let Ok(mut val) = serde_json::from_str::<Value>(trimmed) else {
-            return frame.to_string();
-        };
-        let Some(choices) = val.get_mut("choices").and_then(Value::as_array_mut) else {
-            return frame.to_string();
-        };
-        for ch in choices {
-            let idx = ch.get("index").and_then(Value::as_u64).unwrap_or(0);
-            let finished = ch
-                .get("finish_reason")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty());
-            if let Some(delta) = ch.get_mut("delta").and_then(Value::as_object_mut) {
-                for field in ["reasoning_content", "content", "refusal"] {
-                    let buf_key = format!("{idx}:{field}");
-                    if let Some(Value::String(s)) = delta.get_mut(field) {
-                        let out = self.push_field(&buf_key, s);
-                        *s = if finished {
-                            format!("{out}{}", self.take_field(&buf_key))
-                        } else {
-                            out
-                        };
-                    } else if finished {
-                        let tail = self.take_field(&buf_key);
-                        if !tail.is_empty() {
-                            delta.insert(field.into(), Value::String(tail));
-                        }
-                    }
+        if finished {
+            if let Some(tails) = self.take_tails(idx) {
+                let delta = choice.entry("delta").or_insert(Value::Null);
+                if !delta.is_object() {
+                    *delta = json!({});
                 }
-                if let Some(Value::Array(calls)) = delta.get_mut("tool_calls") {
-                    for call in calls {
-                        let t_idx = call.get("index").and_then(Value::as_u64).unwrap_or(0);
-                        let buf_key = format!("{idx}:tool:{t_idx}");
-                        if let Some(Value::String(args)) = call.pointer_mut("/function/arguments") {
-                            let out = self.push_field(&buf_key, args);
-                            *args = if finished {
-                                format!("{out}{}", self.take_field(&buf_key))
-                            } else {
-                                out
-                            };
-                        }
-                    }
-                }
-            } else if finished {
-                // 如果 finish_reason 同帧没有 delta，确保先收集的尾部挂在 delta 中发出去。
-                let mut patch = serde_json::Map::new();
-                for field in ["reasoning_content", "content", "refusal"] {
-                    let tail = self.take_field(&format!("{idx}:{field}"));
-                    if !tail.is_empty() {
-                        patch.insert(field.into(), Value::String(tail));
-                    }
-                }
-                if !patch.is_empty() {
-                    ch["delta"] = Value::Object(patch);
+                if let Value::Object(delta) = delta {
+                    tails.append_to(delta);
                 }
             }
         }
-        format!("data: {val}\n\n")
+    }
+
+    pub(crate) fn flush_delta(&mut self, idx: u64, delta: &mut Map<String, Value>) {
+        self.unmask_delta(idx, delta);
+        if let Some(tails) = self.take_tails(idx) {
+            tails.append_to(delta);
+        }
     }
 }
 
@@ -663,6 +654,43 @@ impl SseFrameUnmasker {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pem_masking_preserves_unclosed_examples_and_masks_complete_blocks() {
+        let before = "示例 -----BEGIN 还未写完整\n保留这段正文\n-----BEGIN PRIVATE KEY-----\n没有对应的结束行\n";
+        let key = "-----BEGIN EC PRIVATE KEY-----\r\nfixture-key\r\n-----END EC PRIVATE KEY-----";
+        let cert = "-----BEGIN CERTIFICATE-----\nfixture-cert\n-----END CERTIFICATE-----";
+        let mut count = 0;
+        let mut map = SessionMaskMap::default();
+        let masked = mask_pem_blocks(&format!("{before}{key} 中间 {cert} 结尾"), &mut map, &mut count);
+        assert_eq!(masked, format!("{before}[MASKED_PEM_01] 中间 [MASKED_PEM_02] 结尾"));
+        assert_eq!(count, 2);
+        assert_eq!(map.reverse["[MASKED_PEM_01]"], key);
+        assert_eq!(map.reverse["[MASKED_PEM_02]"], cert);
+    }
+
+    #[test]
+    fn tool_tails_follow_their_choice_and_tool_indices() {
+        let mut unmasker = SseFrameUnmasker::new(BTreeMap::from([
+            ("[MASKED_CUSTOM_01]".to_string(), "fixture".to_string()),
+        ]));
+        let mut first = json!({"delta":{"tool_calls":[
+            {"index":2,"function":{"arguments":"["}},
+            {"index":10,"function":{"arguments":"[MASKED_"}}
+        ]}});
+        let mut other = json!({"delta":{"content":"按原样保留 ["}});
+        unmasker.rewrite_choice(1, first.as_object_mut().unwrap(), false);
+        unmasker.rewrite_choice(0, other.as_object_mut().unwrap(), false);
+        let mut finish = json!({"delta":{"tool_calls":[{"index":10,"function":{"name":"fixture_tool"}}]}});
+        unmasker.rewrite_choice(1, finish.as_object_mut().unwrap(), true);
+        assert_eq!(finish["delta"]["tool_calls"], json!([
+            {"index":10,"function":{"name":"fixture_tool","arguments":"[MASKED_"}},
+            {"index":2,"function":{"arguments":"["}}
+        ]));
+        let mut other_finish = Map::new();
+        unmasker.rewrite_choice(0, &mut other_finish, true);
+        assert_eq!(other_finish["delta"]["content"], "[");
+    }
 
     #[test]
     fn masking_is_disabled_by_default() {
@@ -712,18 +740,14 @@ mod tests {
 
         // 模拟流式 SSE 将占位符切分在两个帧里
         let mut unmasker = SseFrameUnmasker::new(map.reverse.clone());
-        let f1 = unmasker.process_sse_frame("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"key is [MASKED_\"}}]}\n\n");
-        let f2 = unmasker.process_sse_frame("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"KEY_01] done\"}}]}\n\n");
-        let f3 = unmasker.process_sse_frame("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n");
-        let v1: Value = serde_json::from_str(f1.strip_prefix("data: ").unwrap().trim()).unwrap();
-        let v2: Value = serde_json::from_str(f2.strip_prefix("data: ").unwrap().trim()).unwrap();
-        let v3: Value = serde_json::from_str(f3.strip_prefix("data: ").unwrap().trim()).unwrap();
-        let combined = format!(
-            "{}{}{}",
-            v1["choices"][0]["delta"]["content"].as_str().unwrap_or(""),
-            v2["choices"][0]["delta"]["content"].as_str().unwrap_or(""),
-            v3["choices"][0]["delta"]["content"].as_str().unwrap_or(""),
-        );
-        assert_eq!(combined, "key is sk-proj-abcdef12345678 done");
+        let mut f1 = json!({"delta":{"content":"key is [MASKED_"}});
+        let mut f2 = json!({"delta":{"content":"KEY_01] done"}});
+        let mut f3 = json!({"delta":{}});
+        unmasker.rewrite_choice(0, f1.as_object_mut().unwrap(), false);
+        unmasker.rewrite_choice(0, f2.as_object_mut().unwrap(), false);
+        unmasker.rewrite_choice(0, f3.as_object_mut().unwrap(), true);
+        assert_eq!(f1["delta"]["content"], "key is ");
+        assert_eq!(f2["delta"]["content"], "sk-proj-abcdef12345678 done");
+        assert_eq!(f3["delta"], json!({}));
     }
 }

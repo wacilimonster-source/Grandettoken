@@ -114,10 +114,9 @@ fn make_job(child: &Child) -> std::io::Result<OwnedHandle> {
 }
 fn observe(stream: PipeReader, state: Arc<Mutex<Info>>) -> JoinHandle<()> {
     thread::spawn(move || {
-        let mut next_code = false;
         for raw in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
             let Ok(mut info) = state.lock() else { break };
-            info.observe_line(&String::from_utf8_lossy(&raw), &mut next_code);
+            info.observe_line(&String::from_utf8_lossy(&raw));
         }
     })
 }

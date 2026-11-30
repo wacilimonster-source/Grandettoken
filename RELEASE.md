@@ -64,6 +64,7 @@ cd app/src-tauri && cargo fetch --locked && cd ../..
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File build/run-native-checks.ps1
    ```
+   默认构建并验收当前源码。复测指定二进制可传 `-Exe`，调试端口可用 `-Port` 指定。
 3. 提交并推送 `main`(发版提交正文须至少 40 字符且含 20 个以上中文字符,原样写入 `latest.json.notes` 和 Release 正文):
    ```bash
    git add -A && git commit -m "release: vX.Y.Z - 一句话亮点" -m "- 本版变更一" -m "- 本版变更二"

@@ -9,7 +9,6 @@ use crate::gateway_proto::{
         openai_to_anthropic_response, AnthropicSseTranslator,
     },
     error::redact_known,
-    masking::SseFrameUnmasker,
     retired_model_hint,
 };
 use axum::{
@@ -175,7 +174,6 @@ pub(super) async fn messages(
             struct AnthropicStreamState<S> {
                 stream: S,
                 normalizer: ChatSse,
-                unmasker: SseFrameUnmasker,
                 translator: AnthropicSseTranslator,
                 pending: VecDeque<String>,
                 finished: bool,
@@ -192,8 +190,8 @@ pub(super) async fn messages(
                     include_usage,
                 )
                 .with_expected_choices(expected_choices)
-                .with_sensitive_values(sensitive.clone()),
-                unmasker: SseFrameUnmasker::new(mask_reverse),
+                .with_sensitive_values(sensitive.clone())
+                .with_unmasking(mask_reverse),
                 translator: AnthropicSseTranslator::new(&requested_model, &msg_id),
                 pending: VecDeque::new(),
                 finished: false,
@@ -212,10 +210,7 @@ pub(super) async fn messages(
                     let transport_error = match st.stream.next().await {
                         Some(Ok(chunk)) => {
                             for oai_frame in st.normalizer.push_bytes(&chunk) {
-                                let unmasked = st.unmasker.process_sse_frame(&oai_frame);
-                                for anth_frame in st.translator.push_openai_frame(&unmasked) {
-                                    st.pending.push_back(anth_frame);
-                                }
+                                st.pending.extend(st.translator.push_openai_frame(&oai_frame));
                             }
                             st.guard.observe(st.normalizer.stats(), !chunk.is_empty());
                             if !st.normalizer.is_terminal() {
@@ -228,14 +223,9 @@ pub(super) async fn messages(
                     };
                     st.finished = true;
                     for oai_frame in st.normalizer.finish() {
-                        let unmasked = st.unmasker.process_sse_frame(&oai_frame);
-                        for anth_frame in st.translator.push_openai_frame(&unmasked) {
-                            st.pending.push_back(anth_frame);
-                        }
+                        st.pending.extend(st.translator.push_openai_frame(&oai_frame));
                     }
-                    for anth_frame in st.translator.finish() {
-                        st.pending.push_back(anth_frame);
-                    }
+                    st.pending.extend(st.translator.finish());
                     let stats = st.normalizer.stats();
                     let error = transport_error.or_else(|| {
                         stats.saw_error.then(|| {

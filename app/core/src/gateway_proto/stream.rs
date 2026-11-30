@@ -9,6 +9,7 @@
 //! - 在 `[DONE]` 或 EOF 前刷新 `<think>` 状态机残余缓冲。
 
 use super::error::{openai_error_value, redact_error_strings, redact_known, sanitize_upstream_error};
+use super::masking::SseFrameUnmasker;
 use super::thinking::{count_tool_calls, normalize_stream_delta, ThinkTagSplitter};
 use super::ThinkingMode;
 use serde_json::{json, Value};
@@ -284,6 +285,7 @@ pub struct SseStreamNormalizer {
     lines: SseLineReader,
     events: SseEventBuffer,
     splitters: BTreeMap<u64, ThinkTagSplitter>,
+    unmasker: SseFrameUnmasker,
     choice_finished: BTreeMap<u64, bool>,
     expected_choices: Option<u64>,
     sensitive_values: Vec<String>,
@@ -302,6 +304,7 @@ impl SseStreamNormalizer {
             lines: SseLineReader::default(),
             events: SseEventBuffer::default(),
             splitters: BTreeMap::new(),
+            unmasker: SseFrameUnmasker::default(),
             choice_finished: BTreeMap::new(),
             expected_choices: None,
             sensitive_values: Vec::new(),
@@ -322,6 +325,11 @@ impl SseStreamNormalizer {
     /// 请求凭据只用于错误与非 SSE 摘要清洗，正常模型增量不受影响。
     pub fn with_sensitive_values(mut self, values: Vec<String>) -> Self {
         self.sensitive_values = values;
+        self
+    }
+
+    pub(crate) fn with_unmasking(mut self, reverse: BTreeMap<String, String>) -> Self {
+        self.unmasker = SseFrameUnmasker::new(reverse);
         self
     }
 
@@ -375,7 +383,7 @@ impl SseStreamNormalizer {
         self.stats.reasoning_tokens = usage.reasoning_tokens.or(self.stats.reasoning_tokens);
     }
 
-    /// 上游结束（EOF），刷新尾部事件、思维链状态机，并在必要时补 `[DONE]` 或断流错误帧。
+    /// 上游结束（EOF），刷新事件和增量缓冲，并在必要时补 `[DONE]` 或断流错误帧。
     pub fn finish(&mut self) -> Vec<String> {
         let mut out = Vec::new();
         if self.done_emitted {
@@ -431,6 +439,7 @@ impl SseStreamNormalizer {
 
     fn check_buffer_limit(&mut self, out: &mut Vec<String>) {
         if !self.done_emitted && (self.lines.limit_exceeded() || self.events.limit_exceeded()) {
+            self.flush_splitters(out);
             self.stats.saw_error = true;
             self.stats.completed_cleanly = false;
             self.stats.diagnostic_note = Some("上游 SSE 单行或单事件超过 8 MiB 缓冲限制".into());
@@ -572,6 +581,7 @@ impl SseStreamNormalizer {
                 self.choice_finished.entry(idx).or_insert(false);
                 let finish = choice_obj.get("finish_reason").and_then(Value::as_str)
                     .filter(|s| !s.is_empty()).map(str::to_owned);
+                let finished = finish.is_some();
                 if !choice_obj.contains_key("delta")
                     && choice_obj.get("message").is_some_and(Value::is_object)
                 {
@@ -615,6 +625,7 @@ impl SseStreamNormalizer {
                     self.choice_finished.insert(idx, true);
                     self.stats.finish_reason = Some(fr);
                 }
+                self.unmasker.rewrite_choice(idx, choice_obj, finished);
             }
         }
 
@@ -624,9 +635,6 @@ impl SseStreamNormalizer {
     fn flush_splitters(&mut self, out: &mut Vec<String>) {
         for (&idx, splitter) in &mut self.splitters {
             let tail = splitter.finish();
-            if tail.thinking.is_empty() && tail.content.is_empty() {
-                continue;
-            }
             let mut delta = serde_json::Map::new();
             if !tail.thinking.is_empty() {
                 self.stats.thinking_chars += tail.thinking.chars().count();
@@ -635,6 +643,11 @@ impl SseStreamNormalizer {
             if !tail.content.is_empty() {
                 self.stats.content_chars += tail.content.chars().count();
                 delta.insert("content".into(), Value::String(tail.content));
+            }
+            // Errors can close client content blocks, so send buffered deltas before them.
+            self.unmasker.flush_delta(idx, &mut delta);
+            if delta.is_empty() {
+                continue;
             }
             let chunk = json!({
                 "id": self.template_id.clone().unwrap_or_else(|| "chatcmpl-gw".into()),

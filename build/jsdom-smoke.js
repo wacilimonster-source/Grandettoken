@@ -2650,6 +2650,40 @@ w.localStorage.setItem(promoCacheKey, JSON.stringify({
     }
   }
 
+  {
+    const source = fs.readFileSync(path.join(SRC, "app-services.js"), "utf8");
+    for (const [event, initialVisibility, expectedCalls] of [
+      ["window-hidden", true, 0],
+      ["window-shown", false, 1],
+      [null, false, 0],
+      [null, true, 1],
+    ]) {
+      const services = new JSDOM('<body class="form-panel"></body>', {
+        runScripts: "outside-only", pretendToBeVisual: true,
+      }).window;
+      let resolveVisibility;
+      const reading = new Promise(resolve => { resolveVisibility = resolve; });
+      const listeners = new Map();
+      let calls = 0;
+      services.appWindow = { isVisible: () => reading };
+      services.listen = async (name, listener) => { listeners.set(name, listener); };
+      services.GT_API = { services: { status: async () => { calls++; return {}; } } };
+      try {
+        services.eval(source);
+        if (event) listeners.get(event)();
+        resolveVisibility(initialVisibility);
+        await new Promise(setImmediate);
+        R.push({
+          name: event ? `底栏初始化采用最新的 ${event} 事件` : `底栏初始化采用窗口可见性 ${initialVisibility}`,
+          ok: calls === expectedCalls,
+          extra: `状态查询次数 ${calls}，预期 ${expectedCalls}`,
+        });
+      } finally {
+        services.close();
+      }
+    }
+  }
+
   await require("./thumbnail-regression.js")({ w, R, data: DATA, src: SRC });
   await require("./antigravity-account-regression.js")({ w, R, data: DATA });
   await require("./window-work-area-regression.js")({ w, R });

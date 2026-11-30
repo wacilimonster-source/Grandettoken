@@ -193,21 +193,21 @@
   window.addEventListener("resize", hideTip);
   window.addEventListener("scroll", hideTip, true);
   if (typeof listen === "function") {
-    listen("window-hidden", () => { windowVisible = false; syncVisibility(); }).catch(() => {
+    listen("window-hidden", () => { windowVisible = false; finishVisibilityInit(); }).catch(() => {
       /* silent: 窗口显隐事件订阅失败时仍按 document.visibilityState 轮询 */
     });
-    listen("window-shown", () => { windowVisible = true; syncVisibility(); }).catch(() => {
+    listen("window-shown", () => { windowVisible = true; finishVisibilityInit(); }).catch(() => {
       /* silent: 窗口显隐事件订阅失败时仍按 document.visibilityState 轮询 */
     });
   }
   window.GT_SERVICES = { refresh };
-  const finishVisibilityInit = () => {
+  function finishVisibilityInit() {
     visibilityReady = true;
     syncVisibility();
-  };
+  }
   if (typeof appWindow !== "undefined" && typeof appWindow.isVisible === "function") {
     appWindow.isVisible()
-      .then((isVisible) => { windowVisible = isVisible !== false; })
+      .then((isVisible) => { if (!visibilityReady) windowVisible = isVisible !== false; })
       .catch(() => { /* silent: 读不到窗口可见性时沿用显隐事件与 document.hidden */ })
       .finally(finishVisibilityInit);
   } else {

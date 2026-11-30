@@ -1,40 +1,19 @@
 # Launch the app with WebView2 remote debugging enabled, so cdp-probe.js can
 # inspect the live DOM. ASCII-only.
 param(
-  # Empty = auto-pick: the bundler renames the binary to mainBinaryName
-  # (Grandettoken.exe), a plain `cargo build` leaves tokenscope.exe - accept both.
+  # Empty = build the current source. Pass -Exe to test a specific binary.
   [string]$Exe = "",
+  [ValidateRange(1, 65535)]
   [int]$Port = 9222,
   [int]$WaitSec = 15
 )
 
 $ErrorActionPreference = 'Stop'
-$releaseDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'app\src-tauri\target\release'
-
-if (-not $Exe) {
-  # Pick the NEWEST of the two possible outputs: `cargo build` only updates
-  # tokenscope.exe, while `cargo tauri build` (re)names Grandettoken.exe - the
-  # other one is then a STALE copy, and launching it runs old code silently.
-  # Sort on the FILE's timestamp, not on the path string: `Join-Path` emits strings, and
-  # Sort-Object on a missing property silently keeps the array order, which made this
-  # whole branch a no-op that always picked Grandettoken.exe (report G-3).
-  # Wrap in @() and index on Count: with exactly ONE match PowerShell collapses the
-  # pipeline to a plain string, and $cands[0] then returns its FIRST CHARACTER -
-  # $Exe became "G", Test-Path failed and the script threw "no app binary found"
-  # even though the exe was right there (hit when only Grandettoken.exe exists).
-  $cands = @(@('Grandettoken.exe', 'tokenscope.exe') |
-    ForEach-Object { Join-Path $releaseDir $_ } |
-    Where-Object { Test-Path $_ } |
-    Sort-Object { (Get-Item $_).LastWriteTime } -Descending)
-  if ($cands.Count) { $Exe = $cands[0] }
-}
-if (-not $Exe -or -not (Test-Path $Exe)) {
-  throw "no app binary found in $releaseDir (build first: build.ps1 build)"
-}
-Write-Host "binary: $Exe ($((Get-Item $Exe).LastWriteTime))"
-
-Get-Process -Name @('Grandettoken', 'tokenscope') -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
-Start-Sleep -Seconds 2
+. (Join-Path $PSScriptRoot 'lib\native-debug.ps1')
+Assert-CdpPortAvailable -CdpPort $Port
+Assert-NoRunningInstance
+$Exe = Resolve-NativeDebugExe -Exe $Exe
+Write-Host "binary: $Exe ($((Get-Item -LiteralPath $Exe).LastWriteTime))"
 
 # Append, don't overwrite: the variable may already carry other WebView2 switches.
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ("--remote-debugging-port=$Port " + $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS).Trim()
@@ -62,13 +41,16 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $outLog = Join-Path $logDir 'stdout.log'
 $errLog = Join-Path $logDir 'stderr.log'
 
+Assert-CdpPortAvailable -CdpPort $Port
+Assert-NoRunningInstance
 $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+Write-Output "STARTED pid=$($p.Id) ticks=$($p.StartTime.ToUniversalTime().Ticks)"
 Start-Sleep -Seconds $WaitSec
 
 if ($p.HasExited) {
   Write-Output "EXITED code=$($p.ExitCode)"
   Write-Output "stderr: $errLog"
-  Get-Content $errLog -EA SilentlyContinue | Select-Object -Last 20
+  Get-Content -LiteralPath $errLog -Encoding utf8 -EA SilentlyContinue | Select-Object -Last 20
   exit 1
 }
 
