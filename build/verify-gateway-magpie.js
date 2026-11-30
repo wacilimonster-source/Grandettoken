@@ -34,6 +34,16 @@ const sentinels = {
     'invoke("__missing_gateway_save_group__"',
     "保存路由组调用正式命令",
   ],
+  header_timeout: [
+    "headerTimeoutSecs: d.headerTimeoutSecs,",
+    "headerTimeoutSecs: 0,",
+    "响应头等待上限保存并回填",
+  ],
+  refresh_draft: [
+    "window.GatewayAdvanced?.render(box, GW, gwAdvHelpers());\n    UI.bind(box);",
+    "UI.bind(box);\n    window.GatewayAdvanced?.render(box, GW, gwAdvHelpers());",
+    "刷新保留响应头等待上限的草稿与焦点",
+  ],
   running_confirm: [
     'if (act === "apply-inject" && warn && !confirm(',
     'if (false && act === "apply-inject" && warn && !confirm(',
@@ -63,6 +73,7 @@ function mutate(source, before, after, name) {
 if (sentinels[sentinel]) {
   const [before, after] = sentinels[sentinel];
   if (sentinel === "cmd") api = mutate(api, before, after, sentinel);
+  else if (sentinel === "refresh_draft") gatewayJs = mutate(gatewayJs, before, after, sentinel);
   else gatewayAdvJs = mutate(gatewayAdvJs, before, after, sentinel);
 } else if (sentinel) {
   throw new Error(`未知 Magpie 网关哨兵：${sentinel}`);
@@ -91,6 +102,7 @@ const doc = w.document;
 const calls = [];
 const toasts = [];
 let failNextMaskSave = false;
+let failNextGroupSave = false;
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -226,6 +238,10 @@ function installWindow() {
       case "copy_text":
         return null;
       case "gateway_save_group": {
+        if (failNextGroupSave) {
+          failNextGroupSave = false;
+          throw new Error("模拟路由组落盘失败");
+        }
         const inp = args.input;
         const gr = {
           id: inp.id,
@@ -234,6 +250,7 @@ function installWindow() {
           sticky: inp.sticky !== false,
           stickyTtlSecs: inp.stickyTtlSecs || 1800,
           cooldownSecs: inp.cooldownSecs || 60,
+          headerTimeoutSecs: inp.headerTimeoutSecs ?? 0,
           targets: clone(inp.targets || []),
         };
         statusState.groups = statusState.groups.filter((g) => g.id !== gr.id);
@@ -360,13 +377,39 @@ async function run() {
   doc.getElementById("gwGrpId").value = "coding";
   doc.getElementById("gwGrpName").value = "编码容灾池";
   doc.getElementById("gwGrpStrategy").value = "expiring";
+  const wait = doc.getElementById("gwGrpHeaderTimeout");
+  ck("新建路由组时响应头等待上限默认关闭", wait?.value === "0");
+  if (wait) {
+    wait.value = "25";
+    wait.focus();
+  }
+  await w.loadGateway();
+  const refreshedWait = doc.getElementById("gwGrpHeaderTimeout");
+  ck("刷新保留响应头等待上限的草稿与焦点", refreshedWait?.value === "25" && refreshedWait === doc.activeElement);
+  doc.getElementById("gwGrpAddPick").selectedIndex = 1;
+  doc.querySelector('[data-gw-adv="add-target"]').click();
   doc.querySelector('[data-gw-adv="save-group"]').click();
   await settle();
   ck("保存路由组调用正式命令", calls.some((c) => c.cmd === "gateway_save_group" && c.args.input.id === "coding" && c.args.input.strategy === "expiring"));
-  ck("保存后渲染 group/coding 卡片", doc.querySelector('[data-gw-pane="groups"]').textContent.includes("group/coding"));
+  ck("保存后渲染 group/coding 卡片并重置新建表单", doc.querySelector('[data-gw-pane="groups"]').textContent.includes("group/coding") && doc.getElementById("gwGrpHeaderTimeout")?.value === "0");
   doc.querySelector('[data-gw-adv="copy-group"][data-group-id="coding"]')?.click();
   await settle();
   ck("一键复制 group/<id>", calls.some((c) => c.cmd === "copy_text" && c.args.text === "group/coding"));
+  doc.querySelector('[data-gw-adv="edit-group"][data-group-id="coding"]')?.click();
+  ck("响应头等待上限保存并回填",
+    calls.some((c) => c.cmd === "gateway_save_group" && c.args.input.headerTimeoutSecs === 25 && c.args.input.targets.length === 2) &&
+    doc.getElementById("gwGrpHeaderTimeout")?.value === "25");
+  const savedGroup = statusState.groups.find((g) => g.id === "coding");
+  const editWait = doc.getElementById("gwGrpHeaderTimeout");
+  if (savedGroup && editWait) {
+    editWait.value = "40";
+    failNextGroupSave = true;
+    doc.querySelector('[data-gw-adv="save-group"]').click();
+    await settle();
+    ck("路由组保存失败时保留草稿与已保存设置并提示",
+      doc.getElementById("gwGrpHeaderTimeout")?.value === "40" && statusState.groups.find((g) => g.id === "coding") === savedGroup &&
+      toasts.some((t) => t.bad && t.msg.includes("模拟路由组落盘失败")));
+  }
 
   // 3. Usage ledger tab (1/7/30d, cache hit, TTFT, cost, clear)
   doc.querySelector('[data-gw-tab="usage"]').click();

@@ -5,7 +5,7 @@
 //! 200 = 该密钥/项目可用，404 = 不存在或无权，其余按「未知」保留，避免瞬时故障误删模型。
 
 use super::*;
-use crate::gateway_proto::sources::AGENT_PLATFORM_PRESET_MODELS;
+use crate::gateway_proto::sources::{vertex_models_root, AGENT_PLATFORM_PRESET_MODELS};
 
 /// Agent Platform 用 `countTokens` 探测内置候选模型的可用性：
 /// 单请求 5s、并发 8、整轮 12s 封顶，网络异常时尽快退回内置全量清单。
@@ -18,35 +18,6 @@ pub(super) enum AgentProbeState {
     Available,
     Missing,
     Unknown,
-}
-
-/// 从官方 Vertex OpenAI 兼容 Base URL 推导 `publishers/google/models` 前缀。
-///
-/// 只接受 `https://[LOCATION-]aiplatform.googleapis.com/v1/projects/{p}/locations/{l}/endpoints/openapi`；
-/// 自建/转售端点结构不同，走 `/models` 或内置清单，不能拿项目路径去拼 countTokens。
-pub(super) fn agent_platform_probe_root(base_url: &str) -> Option<String> {
-    let url = reqwest::Url::parse(base_url).ok()?;
-    let host = url.host_str()?.to_ascii_lowercase();
-    if host != "aiplatform.googleapis.com" && !host.ends_with("-aiplatform.googleapis.com") {
-        return None;
-    }
-    let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
-    if segments.len() != 7
-        || segments[1] != "projects"
-        || segments[3] != "locations"
-        || segments[5] != "endpoints"
-        || segments[6] != "openapi"
-    {
-        return None;
-    }
-    Some(format!(
-        "{}://{}/{}/projects/{}/locations/{}/publishers/google/models",
-        url.scheme(),
-        host,
-        segments[0],
-        segments[2],
-        segments[4]
-    ))
 }
 
 /// 用 `countTokens` 校验内置候选模型。返回顺序与传入清单一致。
@@ -134,7 +105,7 @@ pub(super) async fn fetch_agent_platform_models(
         ..full_catalog()
     };
 
-    if let Some(root) = agent_platform_probe_root(base_url) {
+    if let Some(root) = vertex_models_root(base_url) {
         let states = probe_agent_platform_models(client, &root, &hdrs, AGENT_PLATFORM_PRESET_MODELS).await;
         let available = states
             .iter()

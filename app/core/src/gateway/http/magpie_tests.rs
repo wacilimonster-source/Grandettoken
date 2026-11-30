@@ -58,6 +58,8 @@ enum UpstreamBehavior {
     Fail503Json,
     AnthropicJsonRich,
     AnthropicSseRich,
+    SlowHeaders,
+    SlowSseBody,
     EchoMaskedJson,
     SplitMaskedSse,
 }
@@ -109,19 +111,24 @@ async fn spawn_upstream(
                         Json(json!({ "error": { "message": "service unavailable" } })),
                     )
                         .into_response(),
-                    UpstreamBehavior::AlwaysOkWithCache => Json(json!({
-                        "id": "chatcmpl_b_ok",
-                        "object": "chat.completion",
-                        "model": body["model"],
-                        "choices": [{"index": 0, "message": {"role": "assistant", "content": "backup ok"}, "finish_reason": "stop"}],
-                        "usage": {
-                            "prompt_tokens": 100,
-                            "completion_tokens": 20,
-                            "total_tokens": 120,
-                            "prompt_tokens_details": { "cached_tokens": 80 },
-                            "completion_tokens_details": { "reasoning_tokens": 5 }
+                    UpstreamBehavior::AlwaysOkWithCache | UpstreamBehavior::SlowHeaders => {
+                        if matches!(behavior, UpstreamBehavior::SlowHeaders) {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
                         }
-                    })).into_response(),
+                        Json(json!({
+                            "id": "chatcmpl_b_ok",
+                            "object": "chat.completion",
+                            "model": body["model"],
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": "backup ok"}, "finish_reason": "stop"}],
+                            "usage": {
+                                "prompt_tokens": 100,
+                                "completion_tokens": 20,
+                                "total_tokens": 120,
+                                "prompt_tokens_details": { "cached_tokens": 80 },
+                                "completion_tokens_details": { "reasoning_tokens": 5 }
+                            }
+                        })).into_response()
+                    }
                     UpstreamBehavior::AnthropicJsonRich => Json(json!({
                         "id": "chatcmpl_anth_json",
                         "object": "chat.completion",
@@ -147,7 +154,7 @@ async fn spawn_upstream(
                             "prompt_tokens_details": { "cached_tokens": 90 }
                         }
                     })).into_response(),
-                    UpstreamBehavior::AnthropicSseRich => {
+                    UpstreamBehavior::AnthropicSseRich | UpstreamBehavior::SlowSseBody => {
                         let frames = concat!(
                             "data: {\"id\":\"cmpl_1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Thinking...\"}}]}\n\n",
                             "data: {\"id\":\"cmpl_1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Answer: \"}}]}\n\n",
@@ -155,11 +162,15 @@ async fn spawn_upstream(
                             "data: {\"id\":\"cmpl_1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"42}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":40}}}\n\n",
                             "data: [DONE]\n\n"
                         );
-                        (
-                            [(header::CONTENT_TYPE, "text/event-stream")],
-                            frames.to_string(),
-                        )
-                            .into_response()
+                        let body = if matches!(behavior, UpstreamBehavior::SlowSseBody) {
+                            Body::from_stream(futures::stream::once(async {
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                Ok::<_, std::io::Error>(Bytes::from_static(frames.as_bytes()))
+                            }))
+                        } else {
+                            Body::from(frames)
+                        };
+                        ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
                     }
                     UpstreamBehavior::EchoMaskedJson => {
                         let user_msg = body["messages"]
@@ -321,6 +332,7 @@ fn order_group(id: &str) -> RouteGroup {
         sticky: false,
         sticky_ttl_secs: 1800,
         cooldown_secs: 60,
+        header_timeout_secs: 0,
         targets: vec![
             RouteTarget {
                 channel_id: "ch_primary".into(),
@@ -422,6 +434,55 @@ async fn group_pre_first_byte_failover_sets_cooldown_headers_and_ledger() {
 }
 
 #[tokio::test]
+async fn group_limits_header_wait_for_candidates_with_fallback() {
+    let mut group = order_group("coding");
+    group.header_timeout_secs = 1;
+    let f = MultiUpstreamFixture::new(
+        UpstreamBehavior::SlowHeaders,
+        UpstreamBehavior::SlowHeaders,
+        group,
+        false,
+        MaskingSettings::default(),
+    )
+    .await;
+    let resp = f.client.post(format!("{}/v1/chat/completions", f.base_url))
+        .json(&json!({"model":"group/coding","messages":[{"role":"user","content":"hi"}]}))
+        .send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "last candidate must retain normal timeout");
+    assert_eq!(resp.headers()["x-gateway-upstream-channel"], "backup");
+    assert_eq!(resp.headers()["x-gateway-failovers"], "1");
+    assert_eq!(resp.json::<Value>().await.unwrap()["choices"][0]["message"]["content"], "backup ok");
+    assert_eq!(f.primary_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(f.backup_hits.load(Ordering::SeqCst), 1);
+    let cooldowns = f.g.cooldown_snapshots(now_unix());
+    assert_eq!(cooldowns.len(), 1);
+    assert_eq!(cooldowns[0].channel_id, "ch_primary");
+    assert!(cooldowns[0].reason.contains("响应头"));
+}
+
+#[tokio::test]
+async fn group_header_timeout_does_not_abort_a_stream_after_headers() {
+    let mut group = order_group("coding");
+    group.header_timeout_secs = 1;
+    let f = MultiUpstreamFixture::new(
+        UpstreamBehavior::SlowSseBody,
+        UpstreamBehavior::AnthropicSseRich,
+        group,
+        false,
+        MaskingSettings::default(),
+    )
+    .await;
+    let response = f.client.post(format!("{}/v1/chat/completions", f.base_url))
+        .json(&json!({"model":"group/coding","stream":true,"messages":[{"role":"user","content":"hi"}]}))
+        .send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-gateway-upstream-channel"], "primary");
+    let body = response.text().await.unwrap();
+    assert!(body.contains("Answer: ") && body.contains("data: [DONE]"), "{body}");
+    assert_eq!(f.backup_hits.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn group_400_bad_request_does_not_failover() {
     let f = MultiUpstreamFixture::new(
         UpstreamBehavior::Always400,
@@ -465,6 +526,7 @@ async fn sticky_session_pins_same_upstream_across_turns() {
         sticky: true,
         sticky_ttl_secs: 1800,
         cooldown_secs: 60,
+        header_timeout_secs: 0,
         targets: vec![
             RouteTarget {
                 channel_id: "ch_primary".into(),

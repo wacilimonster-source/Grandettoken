@@ -10,6 +10,7 @@ use crate::gateway::{
     routing::{
         compute_cooldown_secs, derive_session_hash, group_model_id, is_failover_status,
         select_candidates, snapshot_vault_platforms, ResolvedCandidate, RouteGroup,
+        MAX_ROUTE_HEADER_TIMEOUT_SECS,
     },
     Gateway, Published,
 };
@@ -28,7 +29,7 @@ use futures::StreamExt;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub(super) struct DispatchError {
@@ -245,6 +246,10 @@ pub(super) async fn execute_dispatched(
     let mut guard = DiagnosticGuard::new(g, &candidates[0].channel, requested_model, stream, started);
 
     let total_candidates = candidates.len();
+    let header_timeout = group_opt.as_ref()
+        .map(|group| group.header_timeout_secs.min(MAX_ROUTE_HEADER_TIMEOUT_SECS))
+        .filter(|&secs| secs > 0)
+        .map(Duration::from_secs);
     let mut last_err: Option<DispatchError> = None;
 
     for (idx, cand) in candidates.iter().enumerate() {
@@ -263,7 +268,8 @@ pub(super) async fn execute_dispatched(
             std::mem::take(&mut data)
         };
 
-        match send_upstream_with_repair(g, &cand.channel, &cand.upstream_model, attempt_body).await {
+        let wait = header_timeout.filter(|_| idx + 1 < total_candidates);
+        match send_upstream_with_repair(g, &cand.channel, &cand.upstream_model, attempt_body, wait).await {
             UpstreamReady::Err {
                 status,
                 message,
@@ -277,11 +283,16 @@ pub(super) async fn execute_dispatched(
                 if can_failover {
                     if let Some(ref grp) = group_opt {
                         let secs = compute_cooldown_secs(grp, status, retry_after.as_ref());
+                        let reason = if code.as_deref() == Some("route_header_timeout") {
+                            message.clone()
+                        } else {
+                            format!("HTTP {}", status.as_u16())
+                        };
                         lock(&g.inner).routing.set_cooldown(
                             &cand.channel.channel_id,
                             &cand.upstream_model,
                             now_unix() + secs as i64,
-                            format!("HTTP {}", status.as_u16()),
+                            reason,
                         );
                     }
                     last_err = Some(DispatchError {
@@ -310,7 +321,7 @@ pub(super) async fn execute_dispatched(
                     &message,
                 );
                 guard.disarm();
-                let err_type = if code.as_deref() == Some("responses_conversion") {
+                let err_type = if matches!(code.as_deref(), Some("responses_conversion" | "vertex_conversion")) {
                     "invalid_request_error"
                 } else {
                     "upstream_error"

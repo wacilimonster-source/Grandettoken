@@ -2,7 +2,7 @@
 use axum::body::Body;
 use axum::{
     body::Bytes,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -11,8 +11,12 @@ use axum::{
 mod anthropic;
 mod dispatch;
 mod responses;
+mod upstream;
 mod agent_ua;
 mod agent_models;
+mod model_catalog;
+#[cfg(test)]
+mod vertex_tests;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -26,21 +30,16 @@ use std::{
 };
 use crate::gateway_proto::{
     error::{openai_error_value, parse_upstream_error_summary, redact_known, redact_secrets},
-    request::{apply_400_repairs, prepare_upstream_body, repairable_params_on_400},
+    request::{apply_400_repairs, repairable_params_on_400},
     sources::{
         build_upstream_headers, host_of_url, GEMINI_AISTUDIO_MODELS_URL,
     },
-    responses::from_chat_request,
     stream::{extract_usage_details, StreamStats},
     thinking::{normalize_non_stream_response, summarize_non_stream_tools},
     GatewaySourceKind, OpenAiWire,
 };
 
-use crate::gateway::{
-    effective_models, lock, model_id, peer_allowed,
-    routing::{group_is_live, group_model_id},
-    Gateway, Published,
-};
+use crate::gateway::{lock, model_id, peer_allowed, Gateway, Published};
 
 const MAX_GEMINI_MODEL_PAGES: usize = 5;
 const MODELS_TIMEOUT_SECS: u64 = 25;
@@ -138,14 +137,14 @@ pub struct ChatTestResult {
 pub fn build_router(g: Gateway) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
-        .route("/v1/models", get(list_models))
-        .route("/v1/models/{*id}", get(get_model))
+        .route("/v1/models", get(model_catalog::list_models))
+        .route("/v1/models/{*id}", get(model_catalog::get_model))
         .route("/v1/chat/completions", post(chat))
         .route("/v1/messages", post(anthropic::messages))
         .route("/v1/messages/count_tokens", post(anthropic::count_tokens))
         // 兼容未在 custom_url 末尾填写 `/v1` 的客户端（例如直接填 http://host:18771）
-        .route("/models", get(list_models))
-        .route("/models/{*id}", get(get_model))
+        .route("/models", get(model_catalog::list_models))
+        .route("/models/{*id}", get(model_catalog::get_model))
         .route("/chat/completions", post(chat))
         .route("/messages", post(anthropic::messages))
         .route("/messages/count_tokens", post(anthropic::count_tokens))
@@ -183,101 +182,6 @@ async fn healthz(
         return json_error(StatusCode::FORBIDDEN, "仅允许本机或局域网访问", "gateway_error", None, None);
     }
     Json(json!({ "ok": true, "running": true })).into_response()
-}
-
-async fn list_models(
-    State(g): State<Gateway>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-) -> Response {
-    let settings = g.access_settings();
-    if !peer_allowed(peer, &settings) {
-        return json_error(StatusCode::FORBIDDEN, "仅允许本机或局域网访问", "gateway_error", None, None);
-    }
-    if !g.is_authorized(&headers, &settings).await {
-        return json_error(StatusCode::UNAUTHORIZED, "网关密钥无效", "gateway_error", None, None);
-    }
-    let mut seen = BTreeSet::new();
-    let mut data: Vec<Value> = Vec::new();
-    let live = match g.live_channels() {
-        Ok(v) => v,
-        Err(e) => return dispatch::DispatchError::vault(e).into_openai_response(),
-    };
-    for c in &live {
-        let kind = c.kind();
-        for id in effective_models(c) {
-            let full = model_id(c, &id);
-            if seen.insert(full.clone()) {
-                data.push(json!({
-                    "id": full,
-                    "object": "model",
-                    "owned_by": kind.as_str(),
-                }));
-            }
-        }
-    }
-    for gr in &lock(&g.inner).settings.groups {
-        if group_is_live(gr, &live) {
-            let full = group_model_id(&gr.id);
-            if seen.insert(full.clone()) {
-                data.push(json!({
-                    "id": full,
-                    "object": "model",
-                    "owned_by": "routing_group",
-                }));
-            }
-        }
-    }
-    Json(json!({ "object": "list", "data": data })).into_response()
-}
-
-async fn get_model(
-    State(g): State<Gateway>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Path(target): Path<String>,
-) -> Response {
-    let settings = g.access_settings();
-    if !peer_allowed(peer, &settings) {
-        return json_error(StatusCode::FORBIDDEN, "仅允许本机或局域网访问", "gateway_error", None, None);
-    }
-    if !g.is_authorized(&headers, &settings).await {
-        return json_error(StatusCode::UNAUTHORIZED, "网关密钥无效", "gateway_error", None, None);
-    }
-    let live = match g.live_channels() {
-        Ok(v) => v,
-        Err(e) => return dispatch::DispatchError::vault(e).into_openai_response(),
-    };
-    for c in &live {
-        for id in effective_models(c) {
-            let full = model_id(c, &id);
-            if full == target {
-                return Json(json!({
-                    "id": full,
-                    "object": "model",
-                    "owned_by": c.kind().as_str(),
-                }))
-                .into_response();
-            }
-        }
-    }
-    for gr in &lock(&g.inner).settings.groups {
-        if group_is_live(gr, &live) && group_model_id(&gr.id) == target {
-            return Json(json!({
-                "id": target,
-                "object": "model",
-                "owned_by": "routing_group",
-            }))
-            .into_response();
-        }
-    }
-    json_error(
-        StatusCode::NOT_FOUND,
-        "模型不存在或已下架",
-        "invalid_request_error",
-        Some("model_not_found"),
-        Some("model"),
-    )
 }
 
 async fn chat(
@@ -377,6 +281,7 @@ async fn send_upstream_with_repair(
     channel: &Published,
     upstream_model: &str,
     mut data: Value,
+    header_timeout: Option<Duration>,
 ) -> UpstreamReady {
     let kind = channel.kind();
     let api_key = match load_upstream_key(g, channel).await {
@@ -422,26 +327,17 @@ async fn send_upstream_with_repair(
     let include_usage = data.pointer("/stream_options/include_usage") == Some(&Value::Bool(true));
     let expected_choices = data.get("n").and_then(Value::as_u64);
     let wire = channel.wire;
-    let mut transforms = match wire {
-        OpenAiWire::ChatCompletions => prepare_upstream_body(
-            kind, &channel.base_url, upstream_model, channel.thought_policy, &mut data,
-        ).transforms,
-        OpenAiWire::Responses => match from_chat_request(&data) {
-            Ok((converted, transforms)) => {
-                data = converted;
-                transforms
-            }
-            Err(message) => return UpstreamReady::Err {
-                status: StatusCode::BAD_REQUEST,
-                message: redact_known(&message, &sensitive),
-                code: Some("responses_conversion".into()),
-                retry_after: None,
-                transforms: vec![],
-            },
+    let (url, mut transforms) = match upstream::prepare_request(channel, upstream_model, requested_stream, &mut data) {
+        Ok(prepared) => prepared,
+        Err(message) => return UpstreamReady::Err {
+            status: StatusCode::BAD_REQUEST,
+            message: redact_known(&message, &sensitive),
+            code: Some(if wire == OpenAiWire::VertexNative { "vertex_conversion" } else { "responses_conversion" }.into()),
+            retry_after: None,
+            transforms: vec![],
         },
     };
 
-    let url = format!("{}{}", channel.base_url.trim_end_matches('/'), wire.endpoint());
     let mut repairs = 0u8;
     loop {
         let req = match apply_headers(client.post(&url).timeout(Duration::from_secs(CHAT_TIMEOUT_SECS)), &hdrs) {
@@ -456,7 +352,23 @@ async fn send_upstream_with_repair(
                 };
             }
         };
-        let upstream = match req.send().await {
+        let send = req.send();
+        // RequestBuilder::timeout 会继续限制响应体读取，切备限时只等响应头。
+        let result = if let Some(wait) = header_timeout {
+            match tokio::time::timeout(wait, send).await {
+                Ok(result) => result,
+                Err(_) => return UpstreamReady::Err {
+                    status: StatusCode::GATEWAY_TIMEOUT,
+                    message: format!("等待上游响应头超过 {} 秒", wait.as_secs()),
+                    code: Some("route_header_timeout".into()),
+                    retry_after: None,
+                    transforms,
+                },
+            }
+        } else {
+            send.await
+        };
+        let upstream = match result {
             Ok(r) => r,
             Err(e) => {
                 let (status, code, msg) = classify_upstream_send_error(e.is_timeout(), &e.to_string());
@@ -491,10 +403,8 @@ async fn send_upstream_with_repair(
             },
         };
         if status == StatusCode::BAD_REQUEST && repairs < 1 {
-            if let Some(mut params) = repairable_params_on_400(kind, &err_body) {
-                if wire == OpenAiWire::Responses {
-                    params.retain(|p| matches!(p.as_str(), "temperature" | "top_p"));
-                }
+            if let Some(params) = repairable_params_on_400(kind, &err_body) {
+                let params = upstream::repair_paths(wire, params, &transforms);
                 let removed = apply_400_repairs(&mut data, &params);
                 if !removed.is_empty() {
                     for r in removed {
@@ -632,7 +542,7 @@ async fn execute_inference_http(
     let started = Instant::now();
     let stream = data.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let mut guard = responses::DiagnosticGuard::new(g, &channel, requested_model, stream, started);
-    match send_upstream_with_repair(g, &channel, upstream_model, data).await {
+    match send_upstream_with_repair(g, &channel, upstream_model, data, None).await {
         UpstreamReady::Err {
             status,
             message,
@@ -947,7 +857,7 @@ pub async fn run_test_chat(
         body["stream_options"] = json!({"include_usage":true});
     }
 
-    match send_upstream_with_repair(g, &channel, &upstream_model, body).await {
+    match send_upstream_with_repair(g, &channel, &upstream_model, body, None).await {
         UpstreamReady::Err {
             status,
             message,

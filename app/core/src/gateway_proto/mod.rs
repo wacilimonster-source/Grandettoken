@@ -16,38 +16,58 @@ pub mod responses;
 pub mod sources;
 pub mod stream;
 pub mod thinking;
+pub(crate) mod vertex;
 
 use serde::{Deserialize, Serialize};
 
-/// OpenAI 兼容渠道的上游请求协议。旧渠道默认沿用聊天补全。
+/// 网关接收 Chat Completions 请求时可选择的上游协议。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum OpenAiWire {
     #[default]
     ChatCompletions,
     Responses,
+    VertexNative,
 }
 
 impl OpenAiWire {
-    pub fn validate_source(self, source: GatewaySourceKind) -> Result<(), String> {
-        if self == Self::Responses && source != GatewaySourceKind::OpenAiCompat {
-            return Err("Responses 协议仅适用于 OpenAI 兼容渠道".into());
+    pub fn default_for_channel(source: GatewaySourceKind, base_url: &str) -> Self {
+        if source == GatewaySourceKind::AgentPlatform && sources::vertex_models_root(base_url).is_some() {
+            Self::VertexNative
+        } else {
+            Self::ChatCompletions
         }
-        Ok(())
     }
 
-    pub fn endpoint(self) -> &'static str {
+    pub fn validate_channel(self, source: GatewaySourceKind, base_url: &str) -> Result<(), String> {
         match self {
-            Self::ChatCompletions => "/chat/completions",
-            Self::Responses => "/responses",
+            Self::Responses if source != GatewaySourceKind::OpenAiCompat => {
+                Err("Responses 协议仅适用于 OpenAI 兼容渠道".into())
+            }
+            Self::VertexNative if source != GatewaySourceKind::AgentPlatform => {
+                Err("Vertex 原生协议仅适用于 Agent Platform 渠道".into())
+            }
+            Self::VertexNative if sources::vertex_models_root(base_url).is_none() => {
+                Err("Vertex 原生协议需要官方项目的 /endpoints/openapi 地址，自定义地址请选择 OpenAI 兼容".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn request_url(self, base_url: &str, model: &str, stream: bool) -> Result<String, String> {
+        let base_url = base_url.trim_end_matches('/');
+        match self {
+            Self::ChatCompletions => Ok(format!("{base_url}/chat/completions")),
+            Self::Responses => Ok(format!("{base_url}/responses")),
+            Self::VertexNative => vertex::request_url(base_url, model, stream),
         }
     }
 
     pub fn base_url_input(self, url: &str) -> &str {
         let url = url.trim().trim_end_matches('/');
         let authority_and_path = url.split_once("://").map_or(url, |(_, rest)| rest);
-        if self == Self::Responses && authority_and_path.ends_with(self.endpoint()) {
-            return url.strip_suffix(self.endpoint()).unwrap_or(url);
+        if self == Self::Responses && authority_and_path.ends_with("/responses") {
+            return url.strip_suffix("/responses").unwrap_or(url);
         }
         url
     }

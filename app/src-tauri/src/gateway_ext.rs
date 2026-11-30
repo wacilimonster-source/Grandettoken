@@ -6,7 +6,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use tauri::{Manager, State};
 use tokenscope_core::fetch::now_ts;
-use tokenscope_core::gateway::routing::{RouteGroup, RouteTarget, RoutingStrategy};
+use tokenscope_core::gateway::routing::{
+    RouteGroup, RouteTarget, RoutingStrategy, MAX_ROUTE_HEADER_TIMEOUT_SECS,
+};
 use tokenscope_core::gateway::{effective_models, lock};
 use tokenscope_core::gateway_proto::{masking::MaskingSettings, normalize_alias};
 use tokenscope_core::inject::{self, GatewayInjectSpec};
@@ -37,6 +39,8 @@ pub struct RouteGroupInput {
     #[serde(default = "default_cooldown_secs")]
     pub cooldown_secs: u64,
     #[serde(default)]
+    pub header_timeout_secs: Option<u64>,
+    #[serde(default)]
     pub targets: Vec<RouteTarget>,
 }
 
@@ -56,6 +60,9 @@ pub async fn gateway_save_group(
     let strategy = RoutingStrategy::parse(&input.strategy);
     let sticky_ttl_secs = input.sticky_ttl_secs.clamp(60, 86_400);
     let cooldown_secs = input.cooldown_secs.clamp(5, 600);
+    if input.header_timeout_secs.is_some_and(|secs| secs > MAX_ROUTE_HEADER_TIMEOUT_SECS) {
+        return Err(format!("响应头等待上限须在 0–{MAX_ROUTE_HEADER_TIMEOUT_SECS} 秒之间"));
+    }
     let targets: Vec<RouteTarget> = input
         .targets
         .into_iter()
@@ -85,6 +92,8 @@ pub async fn gateway_save_group(
                 return Err(format!("渠道「{}」未开放模型 {}", ch.alias, t.model));
             }
         }
+        let mut next = inner.settings.clone();
+        let existing = next.groups.iter().position(|gr| gr.id.eq_ignore_ascii_case(&id));
         let group = RouteGroup {
             id: id.clone(),
             name,
@@ -92,14 +101,12 @@ pub async fn gateway_save_group(
             sticky: input.sticky,
             sticky_ttl_secs,
             cooldown_secs,
+            header_timeout_secs: input.header_timeout_secs
+                .or_else(|| existing.map(|pos| next.groups[pos].header_timeout_secs))
+                .unwrap_or_default(),
             targets,
         };
-        let mut next = inner.settings.clone();
-        if let Some(pos) = next
-            .groups
-            .iter()
-            .position(|gr| gr.id.eq_ignore_ascii_case(&id))
-        {
+        if let Some(pos) = existing {
             next.groups[pos] = group;
         } else {
             next.groups.push(group);

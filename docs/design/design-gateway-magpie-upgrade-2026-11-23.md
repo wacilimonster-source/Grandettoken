@@ -53,6 +53,7 @@ pub struct RouteGroup {
     pub sticky: bool,            // 默认 true
     pub sticky_ttl_secs: u64,    // 默认 1800 (30分钟)
     pub cooldown_secs: u64,      // 默认 60
+    pub header_timeout_secs: u64, // 有候补时限制等待上游响应头，0 表示关闭
     pub targets: Vec<RouteTarget>,
 }
 ```
@@ -82,6 +83,7 @@ pub struct RouteGroup {
 - **可容灾切换条件（仅在向下游写出任何字节之前）**：
   - 上游 HTTP 状态码：`429`、`408`、`500..=599`、`401`、`403`、`404`；
   - 内部准备/传输失败：`missing_upstream_key`、`proxy_init_failed`、`upstream_unreachable`、`upstream_timeout`、`gateway_protocol`（非流式返回非法 JSON 或内含 `error` 字段）。
+  - 路由组启用「响应头等待上限」且还有下一候选时，每次出站请求收到 HTTP 响应头前适用此限时，到期按 `504` 进入原有切备与冷却。响应头到达后按原有规则读取响应体。旧路由组缺省为 `0`。
 - **不可盲切条件**：
   - `400` 客户端入参错误（已经过单次 `apply_400_repairs` 仍报 400）或 `responses_conversion` 失败——直接将错误返给下游。
   - **一旦进入 SSE 流式响应构建阶段（已确定 HTTP 200 且准备下发流）**：不再切备，避免两段不同模型的输出拼接到同一条流里。

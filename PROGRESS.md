@@ -1039,3 +1039,10 @@
 - 根因：Vertex OpenAI 兼容端点不提供 `/models`，`publishers.google.models.list` 仅接受 OAuth；API Key 请求 `/models` 为 404、`models.list` 为 401，官方 express mode API 也没有 list 方法，旧实现只能硬编码预置模型。排查与实测记录见 `docs/report/agent-platform-models-2026-11-28.md`。
 - 前端上架抽屉的手动模型提示同步为「已内置 Agent Platform 全量 Gemini 模型清单」。
 - 验证：core `cargo test --locked`（733 passed / 10 ignored + sync_fixtures 6 passed）、双端 `cargo check --all-targets --locked`、全量门禁串行通过；真实 Agent Platform 项目刷新得到 13 个模型、无未知项。三处版本号同步 0.3.82。
+
+## 2026-11-30 v0.3.83 Agent Platform 上游协议切换
+
+- 官方项目新增 Vertex 原生模式并作为新建与首次升级的默认值。可切换 OpenAI 兼容，两种选择都随渠道保存。原生请求使用 `streamGenerateContent` 或 `generateContent`，SillyTavern 继续走本地 Chat Completions。
+- 路由组可选响应头等待上限。有候补时在上游响应头到来前按限时触发切备，老配置默认关闭。
+- 对外模型目录支持 OpenAI 和 Anthropic 格式，并接收 PocketTavern Agent Platform 源使用的 `x-goog-api-key`。
+- 两条协议经本地网关通过 Hydrogen 约 97k token 实测。性能、数据库升级和持久化回归见 `docs/report/agent-platform-latency-2026-11-30.md`，覆盖升级验收见 D8。

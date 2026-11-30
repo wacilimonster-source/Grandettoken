@@ -23,6 +23,8 @@ const newSentinels = {
   runtime: ["view", "if (runtimeWrite) await refreshGatewayData(true);", "if (false) await refreshGatewayData(true);", "G09 重启失败校准已停止状态"],
   commit: ["state", "if (current && current.revision === field.revision)", "if (current)", "G14 保存只清本次版本"],
   sync: ["state", "if (revision < syncRevision) return false;", "if (false) return false;", "G15 旧同步事件不覆盖新状态"],
+  vertex_wire: ["view", 'if (!vertex && kind !== "openai_compat") return "";', 'if (kind !== "openai_compat") return "";', "选择 Agent Platform 上游时提供原生协议切换"],
+  vertex_default: ["view", 'wire === alternate || (vertex && wire !== "chat_completions")', "wire === alternate", "新增 Agent Platform 渠道默认 Vertex 原生"],
 };
 function mutate(source, before, after, name) {
   const index = source.indexOf(before);
@@ -46,8 +48,8 @@ if (newSentinels[sentinel]) {
   const marker = '${GW_TAB === "tools" ? "" : "hidden"}';
   gatewayJs = mutate(gatewayJs, marker, "", "tabs");
 } else if (process.env.GATEWAY_SENTINEL === "wire") {
-  const marker = 'wire: byId("gwNewWire")?.value,';
-  gatewayJs = mutate(gatewayJs, marker, 'wire: "chat_completions",', "wire");
+  const marker = 'source: GW_KIND,\n            wire: byId("gwNewWire")?.value,';
+  gatewayJs = mutate(gatewayJs, marker, 'source: GW_KIND,\n            wire: "chat_completions",', "wire");
 } else if (!process.argv.includes("--behavior-only")) {
   const probeCmd = spawnSync(process.execPath, [__filename], {
     env: { ...process.env, GATEWAY_SENTINEL: "cmd" },
@@ -694,6 +696,11 @@ async function run() {
     baseUrlVal.includes("aiplatform.googleapis.com") && baseUrlVal.endsWith("/endpoints/openapi"),
     baseUrlVal
   );
+  const vertexWire = doc.getElementById("gwNewWire");
+  const vertexOptions = [...(vertexWire?.options || [])].map((option) => option.value);
+  const canChooseVertex = ["chat_completions", "vertex_native"].every((wire) => vertexOptions.includes(wire));
+  ck("选择 Agent Platform 上游时提供原生协议切换", canChooseVertex);
+  ck("新增 Agent Platform 渠道默认 Vertex 原生", vertexWire?.value === "vertex_native");
 
   // 8. 上架新渠道后检查参数 + 保留已有渠道详情展开态
   doc.getElementById("gwVault").value = "v2";
@@ -712,6 +719,24 @@ async function run() {
   const detAfter = doc.querySelector('details[data-gw-detail="ch-ch_existing"]');
   ck("刷新重绘后保留已打开的渠道详情", !!detAfter && detAfter.open === true);
   ck("上架重绘后恢复上架和停止按钮", !doc.querySelector('[data-gw="publish"]').disabled && !doc.querySelector('[data-gw="stop"]').disabled);
+  const vertexCard = () => doc.querySelector('[data-gw-card="ch_new"]');
+  ck("上架 Agent Platform 保存并回显 Vertex 原生", pubCall?.args.input.wire === "vertex_native" &&
+    vertexCard()?.querySelector("[data-gw-wire]")?.value === "vertex_native");
+  if (canChooseVertex && vertexCard()?.querySelector("[data-gw-wire]")) {
+    for (const wire of ["chat_completions", "vertex_native"]) {
+      const select = vertexCard().querySelector("[data-gw-wire]");
+      select.value = wire;
+      select.dispatchEvent(new w.Event("change"));
+      vertexCard().querySelector('[data-gw="save-channel"]').click();
+      await new Promise((resolve) => setImmediate(resolve));
+      const update = calls.filter((c) => c.cmd === "gateway_update_channel").at(-1)?.args.input;
+      await w.loadGateway();
+      ck(`同一个 Agent Platform 渠道可保存并切换到 ${wire}`, update?.channelId === "ch_new" &&
+        update.wire === wire && update.baseUrl === baseUrlVal &&
+        vertexCard()?.querySelector("[data-gw-wire]")?.value === wire &&
+        statusState.channels.find((channel) => channel.channelId === "ch_new")?.models.includes("vertex1/google/gemini-3.8-flash"));
+    }
+  }
 
   // 9. 切换到「模型与联调」页签并运行在线测试验证思维链折叠展示
   doc.querySelector('[data-gw-tab="tools"]').click();

@@ -4,6 +4,7 @@ use crate::gateway_proto::{
     responses::{to_chat_completion, ResponsesChatStream},
     stream::{SseStreamNormalizer, StreamStats},
     strip_paste_artifacts, OpenAiWire, ThinkingMode,
+    vertex::{self, VertexChatStream},
 };
 use super::{Gateway, Published};
 use std::{collections::BTreeMap, time::Instant};
@@ -162,7 +163,13 @@ impl Drop for DiagnosticGuard {
 
 pub(super) struct ChatSse {
     chat: SseStreamNormalizer,
-    responses: Option<ResponsesChatStream>,
+    upstream: UpstreamSse,
+}
+
+enum UpstreamSse {
+    Chat,
+    Responses(ResponsesChatStream),
+    Vertex(VertexChatStream),
 }
 
 impl ChatSse {
@@ -174,8 +181,11 @@ impl ChatSse {
     ) -> Self {
         Self {
             chat: SseStreamNormalizer::new(model, thinking_mode),
-            responses: (wire == OpenAiWire::Responses)
-                .then(|| ResponsesChatStream::new(model, include_usage)),
+            upstream: match wire {
+                OpenAiWire::ChatCompletions => UpstreamSse::Chat,
+                OpenAiWire::Responses => UpstreamSse::Responses(ResponsesChatStream::new(model, include_usage)),
+                OpenAiWire::VertexNative => UpstreamSse::Vertex(VertexChatStream::new(model, include_usage)),
+            },
         }
     }
 
@@ -186,38 +196,46 @@ impl ChatSse {
 
     pub fn with_sensitive_values(mut self, sensitive: Vec<String>) -> Self {
         self.chat = self.chat.with_sensitive_values(sensitive.clone());
-        self.responses = self.responses.map(|s| s.with_sensitive_values(sensitive));
+        if let UpstreamSse::Responses(stream) = self.upstream {
+            self.upstream = UpstreamSse::Responses(stream.with_sensitive_values(sensitive));
+        }
         self
     }
 
     pub fn push_bytes(&mut self, bytes: &[u8]) -> Vec<String> {
-        if let Some(responses) = self.responses.as_mut() {
-            return responses
-                .push_bytes(bytes)
-                .into_iter()
-                .flat_map(|frame| self.chat.push_value(frame))
-                .collect();
-        }
-        self.chat.push_bytes(bytes)
+        let frames = match &mut self.upstream {
+            UpstreamSse::Chat => return self.chat.push_bytes(bytes),
+            UpstreamSse::Responses(responses) => responses.push_bytes(bytes),
+            UpstreamSse::Vertex(vertex) => {
+                let frames = vertex.push_bytes(bytes);
+                if let Some(usage) = vertex.usage() { self.chat.observe_usage(&usage); }
+                frames
+            }
+        };
+        frames.into_iter().flat_map(|frame| self.chat.push_value(frame)).collect()
     }
 
     pub fn finish(&mut self) -> Vec<String> {
-        let mut frames = Vec::new();
-        if let Some(responses) = self.responses.as_mut() {
-            for frame in responses.finish() {
-                frames.extend(self.chat.push_value(frame));
+        let decoded = match &mut self.upstream {
+            UpstreamSse::Chat => return self.chat.finish(),
+            UpstreamSse::Responses(responses) => responses.finish(),
+            UpstreamSse::Vertex(vertex) => {
+                let frames = vertex.finish();
+                if let Some(usage) = vertex.usage() { self.chat.observe_usage(&usage); }
+                frames
             }
-        }
+        };
+        let mut frames: Vec<_> = decoded.into_iter().flat_map(|frame| self.chat.push_value(frame)).collect();
         frames.extend(self.chat.finish());
         frames
     }
 
     pub fn is_terminal(&self) -> bool {
-        self.chat.is_terminal()
-            || self
-                .responses
-                .as_ref()
-                .is_some_and(ResponsesChatStream::is_terminal)
+        self.chat.is_terminal() || match &self.upstream {
+            UpstreamSse::Chat => false,
+            UpstreamSse::Responses(responses) => responses.is_terminal(),
+            UpstreamSse::Vertex(vertex) => vertex.is_terminal(),
+        }
     }
 
     pub fn stats(&self) -> &StreamStats {
@@ -271,6 +289,7 @@ pub(super) async fn read_chat_json(
     }
     let value = match wire {
         OpenAiWire::ChatCompletions => value,
+        OpenAiWire::VertexNative => vertex::to_chat_completion(&value, model)?,
         OpenAiWire::Responses => {
             // Failure conversion may quote upstream text; redact before its own short summary.
             if matches!(value["status"].as_str(), Some("failed" | "cancelled")) {

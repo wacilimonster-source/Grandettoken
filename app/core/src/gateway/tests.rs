@@ -44,6 +44,53 @@ fn missing_settings_allow_initial_defaults() {
     assert!(lock(&g.inner).settings.channels.is_empty());
 }
 
+#[test]
+fn vertex_default_migrates_once_and_both_choices_survive_reopening_the_database() {
+    let file = std::env::temp_dir().join(format!("gw-vertex-wire-{}.db", crate::vault::new_id()));
+    let open_gateway = || Gateway::new(Arc::new(Mutex::new(Store::open(&file).unwrap()))).unwrap();
+    let legacy = json!({"channels":[
+        {"alias":"official","source":"agent_platform","wire":"chat_completions",
+         "models":["google/gemini-4-hydrogen"],"allowedModels":["google/gemini-4-hydrogen"]},
+        {"alias":"third_party","source":"agent_platform","baseUrl":"https://proxy.example/v1"},
+        {"alias":"openai","source":"openai_compat","wire":"responses","baseUrl":"https://proxy.example/v1"}
+    ]});
+    Store::open(&file).unwrap().set_setting(CONFIG_KEY, &legacy.to_string()).unwrap();
+
+    let modes = |g: &Gateway| lock(&g.inner).settings.channels.iter().map(|ch| ch.wire).collect::<Vec<_>>();
+    let current = |wire| [wire, OpenAiWire::ChatCompletions, OpenAiWire::Responses];
+    {
+        let g = open_gateway();
+        assert_eq!(modes(&g), current(OpenAiWire::VertexNative));
+        let raw = lock(&g.store).get_setting(CONFIG_KEY).unwrap().unwrap();
+        let saved: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(saved["agentPlatformWireInitialized"], true);
+        assert_eq!(saved["channels"][0]["wire"], "vertex_native");
+        assert_eq!(saved["channels"][0]["allowedModels"], legacy["channels"][0]["allowedModels"]);
+
+        let db = rusqlite::Connection::open(&file).unwrap();
+        db.execute_batch("CREATE TRIGGER reject_wire BEFORE INSERT ON settings WHEN NEW.key='local_gateway_v1' BEGIN SELECT RAISE(FAIL,'synthetic wire save failure'); END;").unwrap();
+        {
+            let mut inner = lock(&g.inner);
+            let mut next = inner.settings.clone();
+            next.channels[0].wire = OpenAiWire::ChatCompletions;
+            assert!(g.commit_settings(&mut inner, next).unwrap_err().contains("synthetic wire save failure"));
+        }
+        assert_eq!(modes(&g), current(OpenAiWire::VertexNative));
+        assert_eq!(lock(&g.store).get_setting(CONFIG_KEY).unwrap().as_deref(), Some(raw.as_str()));
+        db.execute_batch("DROP TRIGGER reject_wire").unwrap();
+    }
+    for (before, after) in [(OpenAiWire::VertexNative, OpenAiWire::ChatCompletions), (OpenAiWire::ChatCompletions, OpenAiWire::VertexNative)] {
+        let g = open_gateway();
+        assert_eq!(modes(&g), current(before));
+        let mut inner = lock(&g.inner);
+        let mut next = inner.settings.clone();
+        next.channels[0].wire = after;
+        g.commit_settings(&mut inner, next).unwrap();
+    }
+    assert_eq!(modes(&open_gateway()), current(OpenAiWire::VertexNative));
+    std::fs::remove_file(&file).unwrap();
+}
+
 fn edit_fixture_channel() -> Published {
     serde_json::from_value(json!({
         "channelId":"edit", "vaultId":"v", "source":"openai_compat", "template":"custom",

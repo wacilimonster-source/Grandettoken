@@ -121,8 +121,12 @@ consumption(t0,t1) = Σ max(0, remaining[i-1] - remaining[i])
 并在高级选项中填写模型 ID（例如 `gpt-6.1-sol`）。Responses 渠道填写手动模型后使用这份清单，可直接保存。
 点击「测连通」或「模型与联调」可实际验证请求，联调可能消耗上游额度。
 
+Agent Platform 官方项目默认使用 **Vertex 原生**，已有官方渠道升级时自动采用该默认值。在「配置与模型」的「上游 API 协议」中可切换 **OpenAI 兼容**或 **Vertex 原生**，点击「保存渠道配置」后所选协议会跨重启保留。自定义中转地址使用 OpenAI 兼容。Vertex 原生从官方 `/endpoints/openapi` 地址定位项目，流式走 `streamGenerateContent`，非流式走 `generateContent`。SillyTavern 继续使用下方的本地地址和原模型 ID。
+原生流式请求每次生成一个候选，图片使用 base64 data URL。函数工具续轮需要客户端在消息历史里保留 `extra_content.google.thought_signature`。后置的 system 或 developer 消息在原生对话中作为用户消息保留原来的插入位置。
+
 客户端使用 OpenAI Chat Completions（`POST /v1/chat/completions`），Base URL 填
 `http://127.0.0.1:18771/v1`，密钥使用界面复制的**网关密钥**，模型填完整 ID，例如 `ar/gpt-6.1-sol`。
+支持模型发现的客户端可用 `GET /v1/models` 拉取已启用的模型，例如 `agent/google/gemini-4-hydrogen`。OpenAI SDK 和自定义源使用 Bearer，带 `anthropic-version` 的客户端读取 Anthropic 格式，网关也接受 PocketTavern Agent Platform 源发送的 `x-goog-api-key`。三种请求头使用同一个网关密钥。手机连接时，在网关开启局域网监听并填写电脑的局域网地址。
 网关为 Responses 上游双向转换多轮消息、JSON、SSE 和函数工具调用。Responses 渠道支持单个候选输出，
 会跳过没有直接对应字段的 `stop`、`top_k`、惩罚参数、`seed` 和 `logit_bias`，可在诊断中查看。
 后续请求根据客户端提交的 Chat 消息历史重建上下文，Responses 特有的加密推理状态不在这份历史中。
@@ -131,7 +135,9 @@ consumption(t0,t1) = Σ max(0, remaining[i-1] - remaining[i])
 
 进阶能力（对标 Magpie 本地网关最佳实践）：
 - **虚拟路由组与预首字切备（`group/<id>`）**：支持 `order`（顺序优先）、`rotate`（轮询）、`expiring`（优先消耗 7 天内临期积分与 DeepSeek 北京时间谷时渠道）与 `pace`（优先剩余额度比例最高渠道），同一会话按 SHA-256 摘要（仅驻留内存，不留明文）保持 Sticky 上游命中与 Prompt Cache 前缀稳定；上游在首字节前返回 429/5xx/超时时按 `Retry-After`（上限 600s、无头默认按组冷却）自动冷却并无缝切换到下一候选。
+  路由组可设「响应头等待上限」，有候补时，到期仍未收到上游 HTTP 响应头就取消等待并切换。填 `0` 关闭该限时。已发出的请求仍可能产生上游用量。
 - **Anthropic Messages 双协议入口**：同步暴露 `/v1/messages` 与 `/v1/messages/count_tokens`，可将 Claude Code 等客户端请求双向转译至 OpenAI Chat / Responses 渠道或虚拟路由组。
+  当前 Codex 的自定义 provider 使用入站 Responses API，现有通用模型目录和 Chat、Messages 入口分别供支持这些协议的客户端使用。
 - **本地 SQLite 用量与缓存账本（`gateway_usage_log`）**：统计 1/7/30 天请求数、缓存命中率、P50/P95 首字耗时、切备次数与按 4SAPI 公开价目表估算费用（保留 90 天，仅记元数据、绝不落库 Prompt/响应/密钥正文，可一键清空）。
 - **客户端「通过本地网关接入」与可选 Prompt 脱敏**：模型页与网关「接入与安全」支持向 `Trae` / `WorkBuddy` / `WorkBuddy AI` / `ZCode` / `DeepSeek Harness` / `Claude Code` / `Codex` / `OpenCode` 仅写入 `127.0.0.1` 回环地址与本地网关令牌，真实上游 API Key 始终留在 Windows 凭据管理器中；请求前 Sticky Prompt 脱敏**默认关闭**。
 

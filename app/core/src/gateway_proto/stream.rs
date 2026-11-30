@@ -366,6 +366,15 @@ impl SseStreamNormalizer {
         self.done_emitted
     }
 
+    pub(crate) fn observe_usage(&mut self, usage: &Value) {
+        let usage = extract_usage_details(usage);
+        self.stats.prompt_tokens = usage.prompt_tokens.or(self.stats.prompt_tokens);
+        self.stats.cached_prompt_tokens = usage.cached_prompt_tokens.or(self.stats.cached_prompt_tokens);
+        self.stats.cache_creation_tokens = usage.cache_creation_tokens.or(self.stats.cache_creation_tokens);
+        self.stats.completion_tokens = usage.completion_tokens.or(self.stats.completion_tokens);
+        self.stats.reasoning_tokens = usage.reasoning_tokens.or(self.stats.reasoning_tokens);
+    }
+
     /// 上游结束（EOF），刷新尾部事件、思维链状态机，并在必要时补 `[DONE]` 或断流错误帧。
     pub fn finish(&mut self) -> Vec<String> {
         let mut out = Vec::new();
@@ -546,22 +555,7 @@ impl SseStreamNormalizer {
         root.insert("model".into(), Value::String(self.requested_model.clone()));
 
         if let Some(usage) = root.get("usage") {
-            let d = extract_usage_details(usage);
-            if let Some(p) = d.prompt_tokens {
-                self.stats.prompt_tokens = Some(p);
-            }
-            if let Some(cp) = d.cached_prompt_tokens {
-                self.stats.cached_prompt_tokens = Some(cp);
-            }
-            if let Some(cc) = d.cache_creation_tokens {
-                self.stats.cache_creation_tokens = Some(cc);
-            }
-            if let Some(c) = d.completion_tokens {
-                self.stats.completion_tokens = Some(c);
-            }
-            if let Some(r) = d.reasoning_tokens {
-                self.stats.reasoning_tokens = Some(r);
-            }
+            self.observe_usage(usage);
         }
 
         if root.get("choices").is_none() && root.get("candidates").is_some() {

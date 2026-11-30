@@ -13,13 +13,21 @@ fn digest(token: &str) -> TokenDigest {
 impl Gateway {
     pub(super) fn access_settings(&self) -> Settings {
         let inner = lock(&self.inner);
-        Settings { lan: inner.settings.lan, auth: inner.settings.auth, ..Settings::default() }
+        Settings {
+            lan: inner.settings.lan,
+            auth: inner.settings.auth,
+            ..Settings::default()
+        }
     }
 
     pub async fn is_authorized(&self, headers: &HeaderMap, settings: &Settings) -> bool {
         let mut needs_read = false;
         let allowed = check(headers, settings, || {
-            let cached = self.access_token_sha256.try_lock().ok().and_then(|guard| *guard);
+            let cached = self
+                .access_token_sha256
+                .try_lock()
+                .ok()
+                .and_then(|guard| *guard);
             needs_read = cached.is_none();
             cached
         });
@@ -33,7 +41,10 @@ impl Gateway {
                 *cached = read_digest(gateway.access.as_ref());
             }
             *cached
-        }).await.ok().flatten();
+        })
+        .await
+        .ok()
+        .flatten();
         check(headers, settings, || expected)
     }
 
@@ -109,28 +120,37 @@ fn check(
         };
         return matches!(host, "127.0.0.1" | "localhost" | "::1");
     }
-    let provided = headers
+    let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| {
             let (scheme, token) = s.trim().split_once(' ')?;
             scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
-        })
-        .or_else(|| {
-            headers
-                .get("x-api-key")
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-        })
-        .unwrap_or("");
-    if provided.is_empty() {
+        });
+    let mut provided = bearer
+        .into_iter()
+        .chain(
+            ["x-api-key", "x-goog-api-key"]
+                .into_iter()
+                .filter_map(|name| {
+                    headers
+                        .get(name)
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::trim)
+                }),
+        )
+        .filter(|value| !value.is_empty())
+        .peekable();
+    if provided.peek().is_none() {
         return false;
     }
     expected().is_some_and(|expected| {
-        digest(provided)
-            .into_iter()
-            .zip(expected)
-            .fold(0, |diff, (x, y)| diff | (x ^ y))
-            == 0
+        provided.any(|token| {
+            digest(token)
+                .into_iter()
+                .zip(expected)
+                .fold(0, |diff, (x, y)| diff | (x ^ y))
+                == 0
+        })
     })
 }

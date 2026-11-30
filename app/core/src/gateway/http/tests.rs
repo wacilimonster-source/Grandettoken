@@ -1,14 +1,14 @@
 use super::*;
-use super::agent_models::{agent_platform_probe_root, probe_agent_platform_models, AgentProbeState};
-use crate::gateway_proto::sources::AGENT_PLATFORM_PRESET_MODELS;
+use super::agent_models::{probe_agent_platform_models, AgentProbeState};
+use crate::gateway_proto::sources::{vertex_models_root, AGENT_PLATFORM_PRESET_MODELS};
 use crate::{store::{Store, VaultItem}, vault::transaction::CredentialStore};
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
-const UPSTREAM_KEY: &str = "opaque-upstream-fixture-value";
+pub(super) const UPSTREAM_KEY: &str = "opaque-upstream-fixture-value";
 const HEADER_KEY: &str = "opaque-header-fixture-value";
 
-struct FixtureCredentials;
+pub(super) struct FixtureCredentials;
 impl CredentialStore for FixtureCredentials {
     fn get(&self, _: &str) -> Result<Option<String>, String> { Ok(Some(UPSTREAM_KEY.into())) }
     fn set(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
@@ -433,16 +433,16 @@ async fn agent_platform_gemini_sends_safety_off_and_repairs_400_without_dropping
 fn agent_platform_probe_root_only_derives_from_official_vertex_urls() {
     let global = "https://aiplatform.googleapis.com/v1/projects/project-11ce9e7c-f85d-4842-951/locations/global/endpoints/openapi";
     assert_eq!(
-        agent_platform_probe_root(global).unwrap(),
+        vertex_models_root(global).unwrap(),
         "https://aiplatform.googleapis.com/v1/projects/project-11ce9e7c-f85d-4842-951/locations/global/publishers/google/models"
     );
     let regional = "https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/endpoints/openapi";
     assert_eq!(
-        agent_platform_probe_root(regional).unwrap(),
+        vertex_models_root(regional).unwrap(),
         "https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/publishers/google/models"
     );
-    assert!(agent_platform_probe_root("https://example.com/v1/projects/p/locations/global/endpoints/openapi").is_none());
-    assert!(agent_platform_probe_root("https://generativelanguage.googleapis.com/v1beta/openai").is_none());
+    assert!(vertex_models_root("https://example.com/v1/projects/p/locations/global/endpoints/openapi").is_none());
+    assert!(vertex_models_root("https://generativelanguage.googleapis.com/v1beta/openai").is_none());
 }
 
 #[tokio::test]

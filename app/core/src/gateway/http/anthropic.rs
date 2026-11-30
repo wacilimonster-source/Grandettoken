@@ -22,7 +22,7 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 use std::{collections::VecDeque, net::SocketAddr};
 
-fn anthropic_json_error(status: StatusCode, err_type: &str, message: &str) -> Response {
+pub(super) fn anthropic_json_error(status: StatusCode, err_type: &str, message: &str) -> Response {
     (status, Json(anthropic_error_value(err_type, message))).into_response()
 }
 

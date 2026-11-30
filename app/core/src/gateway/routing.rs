@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 pub const DEFAULT_STICKY_TTL_SECS: u64 = 1800;
 pub const DEFAULT_COOLDOWN_SECS: u64 = 60;
+pub const MAX_ROUTE_HEADER_TIMEOUT_SECS: u64 = 150;
 const MAX_STICKY_BINDINGS: usize = 512;
 
 fn default_sticky() -> bool {
@@ -63,6 +64,8 @@ pub struct RouteGroup {
     pub sticky_ttl_secs: u64,
     #[serde(default = "default_cooldown_secs")]
     pub cooldown_secs: u64,
+    #[serde(default)]
+    pub header_timeout_secs: u64,
     #[serde(default)]
     pub targets: Vec<RouteTarget>,
 }
@@ -526,6 +529,7 @@ mod tests {
             sticky: true,
             sticky_ttl_secs: 600,
             cooldown_secs: 60,
+            header_timeout_secs: 0,
             targets: vec![
                 RouteTarget { channel_id: "ch_a".into(), model: "m1".into() },
                 RouteTarget { channel_id: "ch_b".into(), model: "m2".into() },
@@ -569,6 +573,7 @@ mod tests {
             sticky: false,
             sticky_ttl_secs: 600,
             cooldown_secs: 60,
+            header_timeout_secs: 0,
             targets: vec![
                 RouteTarget { channel_id: "ch_c".into(), model: "m1".into() },
                 RouteTarget { channel_id: "ch_ds".into(), model: "deepseek-chat".into() },

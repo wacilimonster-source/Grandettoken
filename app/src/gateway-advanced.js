@@ -100,13 +100,13 @@
       sticky: true,
       stickyTtlSecs: 1800,
       cooldownSecs: 60,
+      headerTimeoutSecs: 0,
       targets: cands.length ? [{ channelId: cands[0].channelId, model: cands[0].model }] : [],
     };
   }
 
   function ensureDraft(gw) {
-    if (!state.groupDraft) state.groupDraft = defaultGroupDraft(gw);
-    return state.groupDraft;
+    return state.groupDraft ??= defaultGroupDraft(gw);
   }
 
   function normalizeMasking(raw) {
@@ -114,19 +114,16 @@
   }
 
   function syncDraftFromDom(box) {
-    if (!state.groupDraft) return;
+    const draft = state.groupDraft;
     const idEl = box.querySelector("#gwGrpId");
-    const nameEl = box.querySelector("#gwGrpName");
-    const strEl = box.querySelector("#gwGrpStrategy");
-    const stickyEl = box.querySelector("#gwGrpSticky");
-    const ttlEl = box.querySelector("#gwGrpStickyTtl");
-    const cdEl = box.querySelector("#gwGrpCooldown");
-    if (idEl && !idEl.readOnly) state.groupDraft.id = idEl.value;
-    if (nameEl) state.groupDraft.name = nameEl.value;
-    if (strEl) state.groupDraft.strategy = strEl.value;
-    if (stickyEl) state.groupDraft.sticky = stickyEl.checked;
-    if (ttlEl) state.groupDraft.stickyTtlSecs = Number(ttlEl.value) || 1800;
-    if (cdEl) state.groupDraft.cooldownSecs = Number(cdEl.value) || 60;
+    if (!draft || !idEl) return;
+    if (!idEl.readOnly) draft.id = idEl.value;
+    draft.name = box.querySelector("#gwGrpName").value;
+    draft.strategy = box.querySelector("#gwGrpStrategy").value;
+    draft.sticky = box.querySelector("#gwGrpSticky").checked;
+    draft.stickyTtlSecs = Number(box.querySelector("#gwGrpStickyTtl").value) || 1800;
+    draft.cooldownSecs = Number(box.querySelector("#gwGrpCooldown").value) || 60;
+    draft.headerTimeoutSecs = Number(box.querySelector("#gwGrpHeaderTimeout").value);
   }
 
   function renderGroupsPane(box, gw) {
@@ -219,6 +216,7 @@
           </label>
           <label><span>粘性 TTL（秒，60~86400）</span><input class="inp" id="gwGrpStickyTtl" type="number" min="60" max="86400" value="${escHtml(draft.stickyTtlSecs)}"></label>
           <label><span>默认冷却时间（秒，5~600）</span><input class="inp" id="gwGrpCooldown" type="number" min="5" max="600" value="${escHtml(draft.cooldownSecs)}"></label>
+          <label title="有候补时，超过这个时间仍未收到上游响应头便切换"><span>响应头等待上限（秒，0 关闭）</span><input class="inp" id="gwGrpHeaderTimeout" type="number" min="0" max="150" value="${escHtml(draft.headerTimeoutSecs)}"></label>
           <label class="gw-adv-check"><input type="checkbox" id="gwGrpSticky" ${draft.sticky ? "checked" : ""}><span>同会话 Sticky 粘性命中同一上游</span></label>
         </div>
         <div class="gw-adv-targets">
@@ -522,6 +520,7 @@ ANTHROPIC_MODEL=${escHtml((gw.groupModels || [])[0] || "alias/model")}</pre>
       const gw = state.latestGw;
 
       try {
+        const submitted = act.startsWith("save-") ? lastHelpers.ui.submitted(box, btn.closest(".gw-card-box")) : null;
         if (act === "copy-group") {
           const gid = btn.dataset.groupId || "";
           await window.GT_API.desktop.copyText({ text: `group/${gid}` });
@@ -554,6 +553,7 @@ ANTHROPIC_MODEL=${escHtml((gw.groupModels || [])[0] || "alias/model")}</pre>
             sticky: gr.sticky !== false,
             stickyTtlSecs: gr.stickyTtlSecs || 1800,
             cooldownSecs: gr.cooldownSecs || 60,
+            headerTimeoutSecs: gr.headerTimeoutSecs ?? 0,
             targets: (gr.targets || []).map((t) => ({ channelId: t.channelId, model: t.model })),
           };
           renderGroupsPane(box, gw);
@@ -596,9 +596,11 @@ ANTHROPIC_MODEL=${escHtml((gw.groupModels || [])[0] || "alias/model")}</pre>
             sticky: !!d.sticky,
             stickyTtlSecs: Number(d.stickyTtlSecs) || 1800,
             cooldownSecs: Number(d.cooldownSecs) || 60,
+            headerTimeoutSecs: d.headerTimeoutSecs,
             targets: d.targets,
           };
           const next = await lastHelpers.writeGateway(() => window.GT_API.gateway.saveGroup({ input }));
+          lastHelpers.ui.commit(box, submitted);
           state.groupDraft = defaultGroupDraft(next);
           lastHelpers.applyStatus(next);
           notify(`路由组 group/${input.id} 已保存`);
@@ -695,6 +697,7 @@ ANTHROPIC_MODEL=${escHtml((gw.groupModels || [])[0] || "alias/model")}</pre>
           };
           try {
             const next = await lastHelpers.writeGateway(() => window.GT_API.gateway.setMasking({ input: nextMask }));
+            lastHelpers.ui.commit(box, submitted);
             lastHelpers.applyStatus(next);
             notify(nextMask.enabled ? "已开启请求前 Sticky Prompt 脱敏" : "Prompt 脱敏已关闭");
           } catch (err) {

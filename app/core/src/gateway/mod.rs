@@ -165,6 +165,9 @@ pub struct Settings {
     pub groups: Vec<routing::RouteGroup>,
     #[serde(default)]
     pub masking: MaskingSettings,
+    // Before the selector existed, official Agent Platform channels always stored chat_completions.
+    #[serde(default)]
+    agent_platform_wire_initialized: bool,
 }
 
 impl Default for Settings {
@@ -176,6 +179,7 @@ impl Default for Settings {
             channels: vec![],
             groups: vec![],
             masking: MaskingSettings::default(),
+            agent_platform_wire_initialized: true,
         }
     }
 }
@@ -242,6 +246,7 @@ impl Gateway {
             Some(raw) => serde_json::from_str(&raw).map_err(|_| "本地网关配置损坏，已保留原记录；请恢复配置后重启".to_string())?,
             None => Settings::default(),
         };
+        let initialize_agent_wire = !std::mem::replace(&mut settings.agent_platform_wire_initialized, true);
         let mut migrated = false;
         let mut removed_headers = false;
         for (i, ch) in settings.channels.iter_mut().enumerate() {
@@ -251,6 +256,12 @@ impl Gateway {
                 migrated = true;
             }
             if ch.normalize_in_place(&format!("legacy_{i}")) {
+                migrated = true;
+            }
+            if initialize_agent_wire && ch.wire == OpenAiWire::ChatCompletions
+                && OpenAiWire::default_for_channel(ch.kind(), &ch.base_url) == OpenAiWire::VertexNative
+            {
+                ch.wire = OpenAiWire::VertexNative;
                 migrated = true;
             }
         }

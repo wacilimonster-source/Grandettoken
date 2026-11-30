@@ -8,6 +8,33 @@ use std::collections::BTreeMap;
 pub const AGENT_PLATFORM_DEFAULT_BASE_URL: &str =
     "https://aiplatform.googleapis.com/v1/projects/project-11ce9e7c-f85d-4842-951/locations/global/endpoints/openapi";
 
+/// 官方 Vertex 兼容地址与原生模型方法共享项目、区域和 API 版本。
+pub(crate) fn vertex_models_root(base_url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(base_url).ok()?;
+    let segments: Vec<_> = url.path().trim_matches('/').split('/').collect();
+    let [version, "projects", project, "locations", location, "endpoints", "openapi"] =
+        segments.as_slice()
+    else {
+        return None;
+    };
+    let host = url.host_str()?;
+    let official = url.scheme() == "https" && url.port().is_none()
+        && (host == "aiplatform.googleapis.com"
+            || host.strip_suffix("-aiplatform.googleapis.com") == Some(*location));
+    #[cfg(test)]
+    // The wire integration fixture uses the real HTTP listener without a live Google key.
+    let official = official || (url.scheme() == "http" && host == "127.0.0.1");
+    let valid_segment = |value: &str| !value.is_empty()
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !official || !matches!(*version, "v1" | "v1beta1")
+        || !valid_segment(project) || !valid_segment(location)
+        || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+    {
+        return None;
+    }
+    Some(format!("{}/{version}/projects/{project}/locations/{location}/publishers/google/models", url.origin().ascii_serialization()))
+}
+
 /// Agent Platform 内置 Gemini 对话模型清单（2026-11-28 官方目录）。
 ///
 /// Vertex OpenAI 兼容端点不提供 `/models`；`publishers.google.models.list` 只接受 OAuth，

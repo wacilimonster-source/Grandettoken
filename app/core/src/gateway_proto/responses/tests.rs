@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 #[test]
 fn defaults_and_base_url_keep_chat_compatibility() {
     let url = "https://example.com/gateway/v1/responses/";
-    assert_eq!(OpenAiWire::default().endpoint(), "/chat/completions");
+    assert_eq!(OpenAiWire::default().request_url("https://example.invalid/v1", "m", false).unwrap(),
+        "https://example.invalid/v1/chat/completions");
     assert_eq!(
         OpenAiWire::Responses.base_url_input(url),
         "https://example.com/gateway/v1"

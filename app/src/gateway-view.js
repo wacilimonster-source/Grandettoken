@@ -113,9 +113,13 @@
     return { cls: "is-openai", text: "OpenAI 兼容" };
   }
 
-  function wireOptions(wire) {
-    return `<option value="chat_completions">Chat Completions</option>
-      <option value="responses" ${wire === "responses" ? "selected" : ""}>Responses</option>`;
+  function wireField(kind, wire, attrs) {
+    const vertex = kind === "agent_platform";
+    if (!vertex && kind !== "openai_compat") return "";
+    const [alternate, label] = vertex ? ["vertex_native", "Vertex 原生"] : ["responses", "Responses"];
+    return `<label class="gw-add-field gw-span-2"><span>上游 API 协议</span>
+      <select class="sel" ${attrs}><option value="chat_completions">${vertex ? "OpenAI 兼容" : "Chat Completions"}</option>
+      <option value="${alternate}" ${wire === alternate || (vertex && wire !== "chat_completions") ? "selected" : ""}>${label}</option></select></label>`;
   }
 
   function exampleModel() {
@@ -261,7 +265,7 @@
     if (!aliasEl) return null;
     return {
       kind: GW_KIND,
-      wire: byId("gwNewWire")?.value || "chat_completions",
+      wire: byId("gwNewWire")?.value,
       template: tplEl ? tplEl.value : "",
       vaultId: vaultEl ? vaultEl.value : "",
       baseUrl: urlEl ? urlEl.value : "",
@@ -297,7 +301,7 @@
           <div class="gw-title-wrap">
             <b>${escHtml(c.label || c.alias)}</b>
             <span class="gw-badge ${badge.cls}">${escHtml(badge.text)}</span>
-            ${isResponses ? '<span class="gw-badge is-openai">Responses</span>' : ""}
+            ${isResponses || c.wire === "vertex_native" ? `<span class="gw-badge is-openai">${isResponses ? "Responses" : "Vertex 原生"}</span>` : ""}
             <span class="gw-count ${statusCls}">${escHtml(statusText)}</span>
           </div>
         </div>
@@ -330,10 +334,7 @@
               <span>上游 Base URL</span>
               <input class="inp" data-gw-baseurl="${escHtml(id)}" value="${escHtml(c.baseUrl)}">
             </label>
-            ${c.source === "openai_compat" ? `<label class="gw-add-field gw-span-2">
-              <span>上游 API 协议</span>
-              <select class="sel" data-gw-wire>${wireOptions(c.wire)}</select>
-            </label>` : ""}
+            ${wireField(c.source, c.wire, "data-gw-wire")}
             ${
               c.noUpstreamKey
                 ? `<div class="gw-add-field gw-span-2"><span>鉴权模式</span><div class="gw-readonly-chip">免上游密钥（不附带 Authorization）</div></div>`
@@ -457,11 +458,8 @@
             <input class="inp" id="gwAlias" value="${escHtml(draft?.alias ?? (kind === "agent_platform" ? "agent" : kind === "gemini_aistudio" ? "gemini" : ""))}" placeholder="例如 main / agent" maxlength="32">
           </label>
 
-          ${kind === "openai_compat" ? `<label class="gw-add-field gw-span-2">
-            <span>上游 API 协议</span>
-            <select class="sel" id="gwNewWire">${wireOptions(draft?.wire)}</select>
-          </label>
-          <p class="gw-inline-note gw-span-2" id="gwResponsesHint" ${draft?.wire === "responses" ? "" : "hidden"}>客户端继续使用 Chat Completions。上游没有 /models 时，请在高级选项中填写模型 ID。</p>` : ""}
+          ${wireField(kind, draft?.wire, 'id="gwNewWire"')}
+          ${kind === "openai_compat" ? `<p class="gw-inline-note gw-span-2" id="gwResponsesHint" ${draft?.wire === "responses" ? "" : "hidden"}>客户端继续使用 Chat Completions。上游没有 /models 时，请在高级选项中填写模型 ID。</p>` : ""}
 
           <details class="gw-subdetails gw-span-2" data-gw-detail="add-adv">
             <summary>高级选项 <span>${kind === "openai_compat" ? "快捷模板 · 免密钥 · " : ""}思维链策略 · 手动补充模型</span></summary>
@@ -762,20 +760,19 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
       <div class="gw-tab-pane" data-gw-pane="connect" ${GW_TAB === "connect" ? "" : "hidden"}></div>
     </div>`;
 
+    window.GatewayAdvanced?.render(box, GW, gwAdvHelpers());
     UI.bind(box);
     restoreOpenState(box, snap);
     UI.restore(box, uiSnap);
     syncGatewayButtons(box);
     wireRenderedEvents(box, channels, vault);
     renderSyncStatus();
-    window.GatewayAdvanced?.render(box, GW, gwAdvHelpers());
   }
 
   function gwAdvHelpers() {
     return {
       esc: escHtml,
       notify,
-      byId,
       writeGateway,
       applyStatus(status) {
         if (!status) return;
@@ -829,7 +826,8 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
       };
     }
     const wire = byId("gwNewWire");
-    if (wire) {
+    if (wire && !wire.value) wire.value = (wire.querySelector("[selected]") || wire.options[0]).value;
+    if (wire && byId("gwResponsesHint")) {
       wire.onchange = () => {
         const isResponses = wire.value === "responses";
         byId("gwResponsesHint").hidden = !isResponses;
@@ -970,12 +968,15 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
       }
 
       const tab = e.target.closest("[data-gw-kind]");
-      if (tab && !GW_BUSY) {
+      if (tab && !GW_BUSY && tab.dataset.gwKind !== GW_KIND) {
         GW_KIND = tab.dataset.gwKind;
         const snap = snapshotOpenState(box);
         const draft = captureAddDraft();
+        const uiSnap = UI.snapshot(box);
+        uiSnap.dirty.delete("gwNewWire");
         if (draft) {
           draft.kind = GW_KIND;
+          draft.wire = undefined;
           if (GW_KIND === "agent_platform") {
             draft.baseUrl = GW?.agentPlatformDefaults?.baseUrl || "";
             if (!draft.alias || draft.alias === "gemini") draft.alias = "agent";
@@ -988,7 +989,7 @@ OPENAI_API_KEY=&lt;点击复制网关密钥&gt;
             if (draft.alias === "agent" || draft.alias === "gemini") draft.alias = "";
           }
         }
-        renderGateway(snap, draft);
+        renderGateway(snap, draft, uiSnap);
         return;
       }
 

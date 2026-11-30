@@ -312,16 +312,17 @@ pub async fn gateway_publish(
         let existing = inner.settings.channels.iter().find(|c| c.channel_id == channel_id).cloned();
         (existing, inner.config_revision)
     };
-    let wire = input.wire.or_else(|| existing.as_ref().map(|c| c.wire)).unwrap_or_default();
+    let selected_wire = input.wire.or_else(|| existing.as_ref().map(|c| c.wire));
     let (kind, template, base_url) = resolve_source_defaults(
         &input.source,
         input.template.as_deref().unwrap_or(""),
-        wire.base_url_input(input.base_url.as_deref().unwrap_or("")),
+        selected_wire.unwrap_or_default().base_url_input(input.base_url.as_deref().unwrap_or("")),
     )?;
+    let wire = selected_wire.unwrap_or_else(|| OpenAiWire::default_for_channel(kind, &base_url));
     if no_upstream_key && kind != GatewaySourceKind::OpenAiCompat {
         return Err("仅 OpenAI 兼容端点支持免上游密钥模式".into());
     }
-    wire.validate_source(kind)?;
+    wire.validate_channel(kind, &base_url)?;
     {
         let inner = lock(&g.inner);
         check_alias_unique(&inner.settings.channels, &channel_id, &alias)?;
@@ -467,7 +468,6 @@ pub async fn gateway_update_channel(
         }
     }
     if let Some(wire) = input.wire {
-        wire.validate_source(channel.kind())?;
         channel.wire = wire;
     }
     if input.template.is_some() || input.base_url.is_some() || input.wire.is_some() {
@@ -481,6 +481,7 @@ pub async fn gateway_update_channel(
         channel.base_url = next_url;
         channel.host = host_of_url(&channel.base_url);
     }
+    channel.wire.validate_channel(channel.kind(), &channel.base_url)?;
     if let Some(proxy) = input.system_proxy {
         channel.system_proxy = proxy;
     }
@@ -588,7 +589,11 @@ pub async fn gateway_test_channel(
             "Reply with OK only.".into(),
             false,
             false,
-            (channel.kind() == GatewaySourceKind::AgentPlatform).then(|| "none".into()),
+            match channel.wire {
+                OpenAiWire::VertexNative => Some("low".into()),
+                _ if channel.kind() == GatewaySourceKind::AgentPlatform => Some("none".into()),
+                _ => None,
+            },
         )
         .await;
         return Ok(json!({
