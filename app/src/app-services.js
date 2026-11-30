@@ -43,6 +43,7 @@
   let generation = 0;
   let visible = false;
   let windowVisible = true;
+  let visibilityReady = false;
   let failures = 0;
   let signature = "";
   let tipFor = null;
@@ -151,6 +152,7 @@
   }
 
   function syncVisibility() {
+    if (!visibilityReady) return;
     const next = document.body.classList.contains("form-panel")
       && !document.body.classList.contains("docked")
       && windowVisible
@@ -199,5 +201,16 @@
     });
   }
   window.GT_SERVICES = { refresh };
-  syncVisibility();
+  const finishVisibilityInit = () => {
+    visibilityReady = true;
+    syncVisibility();
+  };
+  if (typeof appWindow !== "undefined" && typeof appWindow.isVisible === "function") {
+    appWindow.isVisible()
+      .then((isVisible) => { windowVisible = isVisible !== false; })
+      .catch(() => { /* silent: 读不到窗口可见性时沿用显隐事件与 document.hidden */ })
+      .finally(finishVisibilityInit);
+  } else {
+    finishVisibilityInit();
+  }
 })();

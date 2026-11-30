@@ -57,7 +57,8 @@
     element("Guide").hidden = !online;
     element("Node").hidden = !needsNode;
     setText(element("Log"), info?.logs?.join("\n") || "暂无运行记录");
-    setText(toggle, active ? "停止代理" : retryLabels[phase] || "启动代理");
+    const operationLabel = operation === "launching" ? "启动中…" : operation === "stopping" ? "停止中…" : "";
+    setText(toggle, operationLabel || (active ? "停止代理" : retryLabels[phase] || "启动代理"));
     toggle.classList.toggle("p", !online && !pairing && !needsNode && !active);
     toggle.disabled = !!operation || !info;
     if (visible && box.contains(focused) && focused.closest("[hidden]")) status.focus({ preventScroll: true });

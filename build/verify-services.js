@@ -81,7 +81,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     const focus = JSON.parse(await evalJs(`(() => {
       const b = document.getElementById("svcGateway");
-      b.focus();
+      b.focus({ preventScroll: true });
+      // CDP 启动的后台窗口不一定派发原生 focus 事件；显式补一次以验证键盘路径。
+      b.dispatchEvent(new FocusEvent("focus"));
       return JSON.stringify({
         hidden: document.getElementById("svcTip").hidden,
         meta: document.getElementById("svcTipMeta").textContent

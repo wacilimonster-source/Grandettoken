@@ -41,8 +41,13 @@ impl Run {
         drop(job);
         let exit = child.wait().map_err(|e| format!("无法确认代理已退出。{e}"));
         // Drain the closed job's output before deciding why it stopped.
-        reader.join().map_err(|_| "无法读取代理的退出状态")?;
-        exit
+        // 观察线程异常不能丢掉真实退出码；把退出码写进错误里，便于用户排查。
+        let drained = reader.join();
+        match exit {
+            Ok(status) if drained.is_ok() => Ok(status),
+            Ok(status) => Err(format!("无法读取代理的运行输出；进程已退出（{status}）")),
+            Err(e) => Err(e),
+        }
     }
 }
 impl Session {
@@ -62,7 +67,13 @@ impl Session {
         info.active = false;
         match exit {
             Ok(Some(exit)) if !stopped_by_user => info.exited(exit),
-            Ok(_) => info.mark(Phase::Stopped, "代理已停止"),
+            Ok(Some(_)) => info.mark(Phase::Stopped, "代理已停止"),
+            // 没有运行中的进程时，用户点「停止」不应抹掉刚记录的具体失败原因。
+            Ok(None) => {
+                if !matches!(info.phase(), Phase::NeedsNode | Phase::Failed) {
+                    info.mark(Phase::Stopped, "代理已停止");
+                }
+            }
             Err(e) => {
                 info.mark(Phase::Failed, &e);
                 return Err(e);
@@ -113,17 +124,29 @@ fn observe(stream: PipeReader, state: Arc<Mutex<Info>>) -> JoinHandle<()> {
 #[tauri::command]
 pub(crate) fn commander_status(state: State<Commander>) -> Result<Info, String> {
     let mut s = state.0.lock().map_err(|e| e.to_string())?;
-    s.refresh()?;
+    let refresh_error = s.refresh().err();
     let mut info = s.info.lock().map_err(|e| e.to_string())?.clone();
     info.elapsed = s.started.map_or(0, |t| t.elapsed().as_secs());
+    if let Some(error) = refresh_error {
+        // 进程已退出等失败路径会先把 Info 标成 Failed；此时把快照交给界面，
+        // 比只显示“读取失败”更能保留真实原因。其它刷新异常照常报错。
+        if !matches!(info.phase(), Phase::Failed | Phase::NeedsNode) {
+            return Err(error);
+        }
+    }
     Ok(info)
 }
 
 /// 底栏轮询只取阶段，不序列化日志、配对码和验证地址。
 pub(crate) fn runtime_phase(state: &State<'_, Commander>) -> Result<&'static str, String> {
     let mut s = state.0.lock().map_err(|e| e.to_string())?;
-    s.refresh()?;
+    let refresh_error = s.refresh().err();
     let info = s.info.lock().map_err(|e| e.to_string())?;
+    if let Some(error) = refresh_error {
+        if !matches!(info.phase(), Phase::Failed | Phase::NeedsNode) {
+            return Err(error);
+        }
+    }
     Ok(info.runtime_phase())
 }
 #[tauri::command]
@@ -210,6 +233,8 @@ fn start_job(mut command: Command, info: Arc<Mutex<Info>>) -> Result<Run, String
 #[tauri::command]
 pub(crate) fn commander_stop(state: State<Commander>) -> Result<(), String> {
     let mut s = state.0.lock().map_err(|e| e.to_string())?;
+    // 先结算已退出的子进程：否则“异常退出后 1.5 秒内点停止”会把失败原因覆盖成已停止。
+    s.refresh()?;
     s.finish(true)
 }
 #[tauri::command]
@@ -231,6 +256,21 @@ mod tests {
     use windows_sys::Win32::System::Threading::{
         OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
     };
+
+    #[test]
+    fn stopping_without_a_process_preserves_the_failure_phase() {
+        let mut session = Session::default();
+        session
+            .info
+            .lock()
+            .map_err(|e| e.to_string())
+            .unwrap()
+            .mark(Phase::Failed, "模拟失败");
+        session.finish(true).unwrap();
+        let info = session.info.lock().map_err(|e| e.to_string()).unwrap();
+        assert_eq!(info.phase(), Phase::Failed);
+        assert!(!info.active);
+    }
 
     #[test]
     fn process_exit_drains_the_final_failure() -> Result<(), Box<dyn std::error::Error>> {

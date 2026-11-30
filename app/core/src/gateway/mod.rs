@@ -470,6 +470,20 @@ impl Gateway {
             .cloned().collect())
     }
 
+    /// 某个完整模型 ID 是否仍由已上架且密钥可用的渠道提供。
+    /// 兼容 v0.3.73 之前可能存在的 alias=group 渠道；旧 group/<id> 路由组 ID
+    /// 只有在没有对应渠道模型时才会命中“已停用”提示。
+    pub fn has_published_model(&self, requested: &str) -> bool {
+        let Ok(vault) = self.vault_index() else { return false; };
+        let inner = lock(&self.inner);
+        inner.settings.channels.iter().any(|channel| {
+            channel.live_with(&vault)
+                && effective_models(channel)
+                    .iter()
+                    .any(|model| model_id(channel, model) == requested)
+        })
+    }
+
 }
 
 struct NativeAccess;

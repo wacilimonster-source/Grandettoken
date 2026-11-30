@@ -288,7 +288,6 @@ pub async fn gateway_publish(
     input: PublishChannelInput,
 ) -> Result<Value, String> {
     let g = get_gateway(&app)?;
-    let alias = normalize_alias(&input.alias)?;
     let no_upstream_key = input.no_upstream_key.unwrap_or(false);
     let channel_id = match input.channel_id.filter(|s| !s.trim().is_empty()) {
         Some(id) => id,
@@ -298,6 +297,15 @@ pub async fn gateway_publish(
         let inner = lock(&g.inner);
         let existing = inner.settings.channels.iter().find(|c| c.channel_id == channel_id).cloned();
         (existing, inner.config_revision)
+    };
+    // v0.3.73 之前可能已有 alias=group 的渠道；允许它原样重新上架，
+    // 但新建渠道或其它渠道改别名仍会被 normalize_alias 拒绝。
+    let alias = if input.alias.trim().eq_ignore_ascii_case("group")
+        && existing.as_ref().is_some_and(|c| c.alias.eq_ignore_ascii_case("group"))
+    {
+        existing.as_ref().map(|c| c.alias.clone()).unwrap_or_default()
+    } else {
+        normalize_alias(&input.alias)?
     };
     let selected_wire = input.wire.or_else(|| existing.as_ref().map(|c| c.wire));
     let (kind, template, base_url) = resolve_source_defaults(
@@ -428,7 +436,15 @@ pub async fn gateway_update_channel(
     };
 
     if let Some(ref alias_raw) = input.alias {
-        let alias = normalize_alias(alias_raw)?;
+        // v0.3.73 之前可能已有 alias=group 的渠道；允许它原样保存，
+        // 但禁止把其它渠道改成保留别名，也禁止新建 group 别名。
+        let alias = if alias_raw.trim().eq_ignore_ascii_case("group")
+            && channel.alias.eq_ignore_ascii_case("group")
+        {
+            channel.alias.clone()
+        } else {
+            normalize_alias(alias_raw)?
+        };
         let inner = lock(&g.inner);
         check_alias_unique(&inner.settings.channels, &channel.channel_id, &alias)?;
         channel.alias = alias;

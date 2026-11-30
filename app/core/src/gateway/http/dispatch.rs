@@ -89,13 +89,10 @@ pub(super) fn attach_upstream_header(headers: &mut HeaderMap, channel: &Publishe
 }
 
 fn resolve_model(g: &Gateway, requested_model: &str) -> Result<(Published, String), DispatchError> {
-    if let Some(message) = retired_model_hint(requested_model) {
-        return Err(DispatchError::model_not_found(message));
-    }
     let vault = g.vault_index().map_err(DispatchError::vault)?;
     let lookup = |id: &str| -> Result<Option<(Published, String)>, DispatchError> {
         let Some((alias, model)) = id.split_once('/') else { return Ok(None); };
-        if model.is_empty() || retired_model_hint(id).is_some() {
+        if model.is_empty() {
             return Ok(None);
         }
         let inner = lock(&g.inner);
@@ -125,6 +122,9 @@ fn resolve_model(g: &Gateway, requested_model: &str) -> Result<(Published, Strin
         if let Some(model) = lookup(&stand_in)? {
             return Ok(model);
         }
+    }
+    if let Some(message) = retired_model_hint(requested_model) {
+        return Err(DispatchError::model_not_found(message));
     }
     Err(DispatchError::model_not_found("模型不存在、已下架或密钥已更新，请刷新模型列表"))
 }

@@ -73,6 +73,22 @@ fn legacy_settings_keep_channels_and_drop_groups_on_save() {
 }
 
 #[test]
+fn legacy_group_alias_channel_remains_addressable() {
+    let store = Arc::new(Mutex::new(Store::open_memory().unwrap()));
+    let legacy = json!({
+        "channels": [{
+            "channelId": "ch", "source": "openai_compat", "noUpstreamKey": true, "alias": "group",
+            "baseUrl": "http://127.0.0.1:12345/v1", "host": "127.0.0.1",
+            "models": ["m"], "allowedModels": ["m"]
+        }]
+    });
+    lock(&store).set_setting(CONFIG_KEY, &legacy.to_string()).unwrap();
+    let g = Gateway::new(store).unwrap();
+    assert!(g.has_published_model("group/m"));
+    assert!(!g.has_published_model("group/other"));
+}
+
+#[test]
 fn vertex_default_migrates_once_and_both_choices_survive_reopening_the_database() {
     let file = std::env::temp_dir().join(format!("gw-vertex-wire-{}.db", crate::vault::new_id()));
     let open_gateway = || Gateway::new(Arc::new(Mutex::new(Store::open(&file).unwrap()))).unwrap();

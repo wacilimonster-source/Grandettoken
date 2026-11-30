@@ -68,6 +68,10 @@ impl Info {
         self.phase.as_str()
     }
 
+    pub(super) fn phase(&self) -> Phase {
+        self.phase
+    }
+
     pub(super) fn mark(&mut self, phase: Phase, message: &str) {
         self.code = None;
         self.verify = None;

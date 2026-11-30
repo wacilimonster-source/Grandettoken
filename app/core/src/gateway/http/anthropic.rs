@@ -100,8 +100,13 @@ pub(super) async fn count_tokens(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    if let Some(message) = data.get("model").and_then(Value::as_str).and_then(retired_model_hint) {
-        return anthropic_json_error(StatusCode::NOT_FOUND, "not_found_error", message);
+    if let Some(model) = data.get("model").and_then(Value::as_str) {
+        if let Some(message) = retired_model_hint(model) {
+            // 兼容 v0.3.73 之前可能存在的 alias=group 渠道；只有不是已发布模型时才按旧路由组拒绝。
+            if !g.has_published_model(model) {
+                return anthropic_json_error(StatusCode::NOT_FOUND, "not_found_error", message);
+            }
+        }
     }
     let input_tokens = estimate_anthropic_input_tokens(&data);
     Json(json!({ "input_tokens": input_tokens })).into_response()

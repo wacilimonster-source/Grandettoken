@@ -1056,3 +1056,10 @@
 - 更新检查底栏入口文案缩短为「新版本」，版本号进悬停提示；「AI 优惠」入口改为「优惠」。
 - 验证：`build/run-gates.ps1` 串行全绿（core 738 + 同步夹具 6、双端 cargo check 零 warning、jsdom 370 项、网关/Commander/静态门与凭据扫描）；`run-native-checks.ps1 -Port 9231` 10/10 通过（含新增 `verify-services.js`：单行底栏、图标状态、悬停详情、点击进 Gemini 页）。候选 release 构建 `tokenscope.exe` 为本条目所用二进制。
 - 三处版本号同步 0.3.84。
+
+## 2026-11-30 v0.3.85 代码审查修复
+
+- 网关兼容 v0.3.73 之前创建的 `alias=group` 渠道：模型解析先查已发布渠道，Anthropic 计费估算与客户端接入按已发布模型放行；旧 `group/<id>` 路由组 ID 仍返回停用提示。允许旧渠道原样保存，仍禁止新建或把其它渠道改成 `group` 别名。
+- Commander：停止前先结算已退出的进程，避免把失败覆盖成「已停止」；观察线程异常保留真实退出码；`commander_status` / `runtime_phase` 在刷新失败但已进入失败阶段时返回失败快照；启动/停止中按钮显示「启动中… / 停止中…」。
+- 底栏服务状态：应用隐藏启动时先读取 `appWindow.isVisible()` 再启动 3 秒轮询，避免托盘态无意义请求。
+- 验证：`build/run-gates.ps1` 全绿（core 739 + 同步夹具 6、jsdom 370、双端 cargo check、静态门与凭据扫描）；`cargo test --locked commander` 6/6；`run-native-checks.ps1 -Port 9231` 10/10（含 `verify-services.js`）。三处版本号同步 0.3.85。

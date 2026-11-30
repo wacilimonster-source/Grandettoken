@@ -84,7 +84,10 @@ async fn resolve_gateway_spec(
         return Err("请选择要接入的网关模型".into());
     }
     if let Some(message) = retired_model_hint(clean_model) {
-        return Err(message.into());
+        // 兼容 v0.3.73 之前创建的 alias=group 渠道；旧路由组 ID 仍未发布，继续拒绝。
+        if !g.has_published_model(clean_model) {
+            return Err(message.into());
+        }
     }
     let port = lock(&g.inner).settings.port;
     let token = g.access_secret(false).await?;

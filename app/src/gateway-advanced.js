@@ -150,7 +150,9 @@
     const clientsHtml = clients.length
       ? clients.map((c) => {
           const gwModels = (c.models || []).filter((m) => m.source === "gateway");
-          const retired = gwModels.filter((m) => m.id.toLowerCase().startsWith("group/"));
+          const groupAlias = (state.latestGw?.channels || [])
+            .some((ch) => String(ch.alias || "").toLowerCase() === "group");
+          const retired = groupAlias ? [] : gwModels.filter((m) => m.id.toLowerCase().startsWith("group/"));
           const active = gwModels.filter((m) => !retired.includes(m));
           return `<div class="gw-adv-client-row">
             <div class="gw-adv-client-info">
