@@ -38,7 +38,10 @@
     commander: { title: "Gemini 本机代理", meta: "正在读取状态" },
     gateway: { title: "本地模型网关", meta: "正在读取状态" },
   };
-  const POLL_MS = 3000;
+  const POLL_ACTIVE_MS = 3000;
+  const POLL_STEADY_MS = 30000;
+  const TRANSITIONAL = new Set(["starting", "preparing", "connecting", "pairing", "reconnecting"]);
+  let pollMs = POLL_ACTIVE_MS;
   let timer = 0;
   let generation = 0;
   let visible = false;
@@ -128,7 +131,7 @@
   function schedule() {
     clearTimeout(timer);
     if (!visible) return;
-    timer = setTimeout(refresh, POLL_MS);
+    timer = setTimeout(refresh, pollMs);
   }
 
   async function refresh() {
@@ -138,11 +141,13 @@
       const snapshot = await window.GT_API.services.status();
       if (id !== generation) return;
       failures = 0;
+      pollMs = TRANSITIONAL.has(snapshot?.commander?.phase) ? POLL_ACTIVE_MS : POLL_STEADY_MS;
       render(snapshot);
     } catch {
       /* silent: 底栏状态是只读提示，读取失败降级为「状态未知」，不打断用户 */
       if (id !== generation) return;
       failures++;
+      pollMs = POLL_STEADY_MS;
       if (failures >= 2 || !signature) {
         render({ commander: { phase: "unavailable" }, gateway: { unavailable: true } });
       }
@@ -198,6 +203,9 @@
     });
     listen("window-shown", () => { windowVisible = true; finishVisibilityInit(); }).catch(() => {
       /* silent: 窗口显隐事件订阅失败时仍按 document.visibilityState 轮询 */
+    });
+    listen("service-status-changed", () => { if (visible) refresh(); }).catch(() => {
+      /* silent: 推送订阅失败时由低频兜底轮询同步 */
     });
   }
   window.GT_SERVICES = { refresh };

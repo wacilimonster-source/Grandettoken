@@ -53,12 +53,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const [layout, wantWcls] of [['single', 'sm'], ['double', 'lg'], ['thumbnail', 'sm']]) {
       await evalJs(`(async()=>{CFG.panelLayout='${layout}';updateLayoutUI();render();await applyForm('panel',false,true);})()`, true);
       await sleep(900);
-      const [wantW, wantH] = await evalJs(`(async()=>{
-        const nominal=formSize('panel');
-        const mon=await T.window.currentMonitor(), sf=await appWindow.scaleFactor();
-        return [Math.min(nominal[0],Math.floor(mon.workArea.size.width/sf)),
-          Math.min(nominal[1],Math.floor(mon.workArea.size.height/sf))];
-      })()`, true);
+      // 期望值直接取生产函数:它会扣掉原生外框(阴影/边框)后再按工作区夹取,
+      // 手写 Math.min(workArea/sf) 会漏掉外框,在 150% 缩放下必假红。
+      const [wantW, wantH] = await evalJs(`(async()=>formSize('panel', await monitorInfo()))()`, true);
       const s = JSON.parse(await evalJs(`(()=>{const btn=document.querySelector('.tbar').getBoundingClientRect();
         const foot=document.querySelector('.foot').getBoundingClientRect();
         return JSON.stringify({w:innerWidth,h:innerHeight,dw:document.body.dataset.w,

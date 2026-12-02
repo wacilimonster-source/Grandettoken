@@ -177,6 +177,17 @@
       : "");
   }
 
+  // 免费版没有周额度与重置卡，顾问无从判断；直接把卡片里的付费假设收起来。
+  function freeNote(c) {
+    const mw = (c.windows || []).find((w) => w.main) || (c.windows || [])[0];
+    const at = mw && Date.parse(mw.resetsAt);
+    const reset = Number.isFinite(at) ? `，下次重置 ${fmtTime(at / 1000)}` : "";
+    return `<div class="sec codex-free" data-codex-free>
+      <div class="sec-h"><span>ChatGPT 免费版</span><b>无周额度 · 无重置卡</b></div>
+      <div class="fn-note">实时套餐是 free：只有${esc(mw ? mw.label : "月")}额度窗${esc(reset)}。周额度、5 小时窗和重置卡都不适用。</div>
+    </div>`;
+  }
+
   function compactInner(c) {
     const a = state.advice;
     const vclass = a && VERDICT[a.verdict] ? a.verdict : "unknown";
@@ -860,6 +871,7 @@
   window.CodexResetUI = {
     render(c) {
       if (!c || c.id !== "codex") return "";
+      if (window.CodexPlan && window.CodexPlan.isFree(c)) return freeNote(c);
       if (state.open) return `<div class="cr-page" data-codex-reset-page>${detailInner(c)}</div>`;
       ensureAdvice(c);
       return `<div class="sec codex-resets" data-codex-reset-root data-codex-reset-open
@@ -867,11 +879,13 @@
     },
     renderDetail(c) {
       if (!c || c.id !== "codex") return "";
+      if (window.CodexPlan && window.CodexPlan.isFree(c)) return freeNote(c);
       ensureAdvice(c);
       return `<div class="cr-page" data-codex-reset-page>${detailInner(c)}</div>`;
     },
     isOpen() {
-      return state.open;
+      const c = currentChannel();
+      return state.open && !(c && window.CodexPlan && window.CodexPlan.isFree(c));
     },
     isEditing: isEditingDate,
     onDetailClosed() {
@@ -882,7 +896,7 @@
 
   const body = document.getElementById("detailBody");
   setInterval(() => {
-    if (!body || !body.querySelector("[data-codex-reset-root],[data-codex-reset-page]") || state.saving || isEditingDate()) return;
+    if (document.hidden || !body || !body.querySelector("[data-codex-reset-root],[data-codex-reset-page]") || state.saving || isEditingDate()) return;
     const c = currentChannel();
     if (c && c.id === "codex") ensureAdvice(c);
   }, 60_000);

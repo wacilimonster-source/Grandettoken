@@ -257,23 +257,28 @@ pub async fn autostart(app: tauri::AppHandle) {
     let settings = lock(&g.inner).settings.clone();
     if let Err(e) = gateway_start(app.clone(), settings.port, settings.lan, settings.auth).await {
         lock(&g.inner).startup_error = Some(e);
+        let _ = app.emit("service-status-changed", ());
     }
 }
 
 #[tauri::command]
 pub async fn gateway_start(app: tauri::AppHandle, port:u16, lan:bool, auth:bool) -> Result<Value,String> {
     get_gateway(&app)?.start(port, lan, auth).await?;
+    let _ = app.emit("service-status-changed", ());
     gateway_status(app).await
 }
 
 #[tauri::command]
 pub async fn gateway_stop(app: tauri::AppHandle) -> Result<(),String> {
-    get_gateway(&app)?.stop().await
+    let r = get_gateway(&app)?.stop().await;
+    let _ = app.emit("service-status-changed", ());
+    r
 }
 
 #[tauri::command]
 pub async fn gateway_restart(app: tauri::AppHandle, port:u16, lan:bool, auth:bool) -> Result<Value,String> {
     get_gateway(&app)?.restart(port, lan, auth).await?;
+    let _ = app.emit("service-status-changed", ());
     gateway_status(app).await
 }
 

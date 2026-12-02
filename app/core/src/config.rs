@@ -75,7 +75,6 @@ pub struct Config {
     /// 空串 = 不注册。老配置缺字段时兜成空,不会抢占别人的热键。
     pub hotkey: String,
     pub autostart: bool,
-    #[serde(default)]
     pub hibernate_webview_on_hide: bool,
     /// 置顶(全局开关)。折叠形态没有置顶按钮,所以置顶状态要能持久化;
     /// 面板的 📌 按钮与设置项共用这一个值,避免两处状态打架。
@@ -264,7 +263,7 @@ impl Default for Config {
             stale_after_sec: crate::view::DEFAULT_STALE_SEC,
             hotkey: String::new(),
             autostart: false,
-            hibernate_webview_on_hide: false,
+            hibernate_webview_on_hide: true,
             always_on_top: true,
             form: "panel".into(),
             compact_enabled: false,
@@ -466,7 +465,7 @@ mod tests {
             "collapseOnBlur":false,"form":"compact","sort":"percent"}"#;
         let c: Config = serde_json::from_str(old).unwrap();
         assert!(c.pill_channels.is_empty());
-        assert!(!c.hibernate_webview_on_hide);
+        assert!(c.hibernate_webview_on_hide);
         assert_eq!(c.form, "compact");
         // 老配置同样没有 fontScale:必须兜成「标准」,不能报错也不能变空串
         assert_eq!(c.font_scale, "md");

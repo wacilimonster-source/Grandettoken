@@ -122,9 +122,10 @@ function renderRow(c, i) {
   else if (wins.length) {
     // Codex 的套餐档位(free/plus/pro)画在副标题里。OpenCode Go 的 extra 里也可能有
     // 一条「套餐」($10/期 · 未折进消耗),那不是 ChatGPT 订阅 —— 只认 Codex(§6.2)
-    const plan = c.id === "codex" ? (c.extra || []).find((e) => e[0] === "套餐") : null;
-    sub = plan ? `<span class="plan" title="ChatGPT 订阅">${esc(plan[1])}</span>` : "";
-    if (c.id === "codex" && c.resetCredits) {
+    const cp = c.id === "codex" && window.CodexPlan;
+    sub = cp && cp.label(c) ? `<span class="plan${cp.isFree(c) ? " free" : ""}" title="ChatGPT 订阅">${esc(cp.label(c))}</span>` : "";
+    // 免费版没有重置卡资格,「0 张」只会让用户以为卡丢了
+    if (c.id === "codex" && c.resetCredits && !(cp && cp.isFree(c))) {
       const n = c.resetCredits.availableCount;
       sub += `${sub ? " · " : ""}重置卡 ${n == null ? "未知" : esc(n) + " 张"}`;
     }
@@ -441,7 +442,7 @@ function coreWindows(c) {
   }
   return `<div class="sec">${exactReset ? `<div class="sec-h"><span>配额窗口</span><span>${esc(localZoneLabel())}</span></div>` : ""}${rows.join("")}${
     // 口径说明只放一次:周窗到点清零,5 小时窗到点恢复 —— 两件事措辞不能混
-    codex ? `<div class="core-note">周窗到期即清零,不滚存;5 小时窗按滚动恢复</div>` : ""
+    codex ? `<div class="core-note">${c.windows.some((w) => w.key === "weekly" || w.label === "本周") ? "周窗到期即清零,不滚存;5 小时窗按滚动恢复" : "月窗到期即重置,额度不滚存"}</div>` : ""
   }</div>`;
 }
 

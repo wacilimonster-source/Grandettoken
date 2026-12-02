@@ -142,7 +142,9 @@ const CH = [
       const t = document.getElementById('toast');
       const shown = t.classList.contains('show') && t.textContent.includes('已更新');
       await new Promise((r) => setTimeout(r, 2900));
-      return JSON.stringify({ shown, gone: !t.classList.contains('show') });
+      // 期间后台签到/告警可能发来新 toast 并续期;只要这条「已更新」已不在显示,
+      // 就证明它自己的 2.6s 计时器生效了。
+      return JSON.stringify({ shown, gone: !t.classList.contains('show') || !t.textContent.includes('已更新 · 刚刚'), text: t.textContent });
     })()`, true));
     check('M2/I3 toast 显示并自动消失', toast.shown && toast.gone, JSON.stringify(toast));
 

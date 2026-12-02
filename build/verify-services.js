@@ -43,6 +43,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       if (await evalJs("!!document.getElementById('svcCommander')")) break;
       await sleep(250);
     }
+    // 缩略布局把底栏压到 40px;本脚本验的是单行底栏本身,先切回单列。
+    await evalJs(`(async()=>{CFG.panelLayout='single';window.PanelLayoutUI.update('single');render({});})()`, true);
+    await sleep(300);
 
     const base = JSON.parse(await evalJs(`JSON.stringify({
       promo: document.getElementById("promoEntry").textContent,

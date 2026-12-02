@@ -62,8 +62,8 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
             };
             let _ = w.set_resizable(false);
             let _ = w.set_size(tauri::LogicalSize::new(
-                cw * u + 20.0,
-                ch * u + 20.0,
+                cw * u,
+                ch * u,
             ));
         }
         // 恢复窗口位置(报告 O-6)。多屏环境下副屏拔掉后旧坐标落在屏幕外,

@@ -126,6 +126,9 @@ function openDetail(id, trigger) {
   if (!c) return;
   if (!DETAIL_ID) DETAIL_FOCUS = trigger || document.activeElement;
   DETAIL_ID = id;
+  if (id === "codex" && !window.CodexResetUI && window.CodexPlan && typeof window.CodexPlan.loadResetUI === "function") {
+    window.CodexPlan.loadResetUI(() => { if (DETAIL_ID === "codex") renderDetailSheet(); });
+  }
   const shade = $("detailShade");
   shade.hidden = false;
   setBackdropHidden(true);
@@ -226,52 +229,11 @@ async function detailAction(act) {
   }
 }
 
-/**
- * 数值翻页 —— 现在**只服务胶囊轮播**(动效 E)。首页数据刷新已改为直接写数值:
- * renderInner 不再调用它,所以主数字不会有上下位移、旧数字重影或整卡扫光。
- * el 的内容必须已是新值;host 提供 position:relative 与字体上下文。
- * oldHtml 给幽灵层保留 <i class="dec/unit/pct/pq"> 这类数字排版结构。
- */
-const ROLL_GEN = new WeakMap(); // el → 最近一次翻页的代次
-let ROLL_SEQ = 0;
-function rollValue(el, oldText, host, oldHtml) {
-  if (!el || oldText == null || oldText === el.textContent) return;
-  const gen = ++ROLL_SEQ;
-  ROLL_GEN.set(el, gen); // 旧回调认不出新代次,不会误清新一轮的 class / ghost
-  // 同一容器里上一轮的幽灵先收掉:轮播快速切换不许叠出两层旧数字
-  if (host) {
-    Array.from(host.children).forEach((g) => {
-      if (g.classList && g.classList.contains("roll-ghost")) g.remove();
-    });
-  }
-  el.classList.remove("roll-in");
-  void el.offsetWidth; // 胶囊轮播重播同名动画仍需一次回流;首页路径已不走这里
-  el.classList.add("roll-in");
-  setTimeout(() => { if (ROLL_GEN.get(el) === gen) el.classList.remove("roll-in"); }, 360);
-  if (!oldText || !host) return;
-  const g = document.createElement("span");
-  // ghost 只吃稳定的排版 class:带上临时的 roll-in 会让旧值也跟着上下位移,
-  // 看起来就是"两层数字一起动"的重影。
-  g.className =
-    el.className.split(/\s+/).filter((c) => c && c !== "roll-in" && c !== "roll-ghost").join(" ") +
-    " roll-ghost";
-  if (oldHtml) g.innerHTML = oldHtml;
-  else g.textContent = oldText;
-  g.style.left = el.offsetLeft + "px";
-  g.style.top = el.offsetTop + "px";
-  host.appendChild(g);
-  setTimeout(() => { if (ROLL_GEN.get(el) === gen) g.remove(); }, 380);
-}
+/** 动效精简:直接更新数值，不再创建幽灵节点或触发强制同步回流。 */
+function rollValue() {}
 
-/** 动效 I:面板入场(行自上而下 30ms 节奏淡入)。只在「进入面板形态/从托盘唤出/启动首帧」放。 */
-function playEntrance() {
-  const l = $("list");
-  if (!l) return;
-  l.classList.remove("st-in");
-  void l.offsetWidth; // 同名 class 重挂必须先回流才能重播动画
-  l.classList.add("st-in");
-  setTimeout(() => l.classList.remove("st-in"), 700);
-}
+/** 动效精简:面板唤出立即呈现，不再强制回流与逐行淡入延迟。 */
+function playEntrance() {}
 
 /** 在列表内呈现渲染错误，方便区分界面故障与取数失败。 */
 function render(opts) {
@@ -812,21 +774,9 @@ function renderPill(sorted) {
 }
 
 let LAST_PILL = { id: null, text: "", html: "" };
-/** 胶囊翻页(动效 E):轮播换渠道/换数值时 200ms 纵向翻页 + 图标淡入;只在胶囊形态放 */
-function pillAnim(newId, lastText, lastId, lastHtml) {
+/** 胶囊轮播记录最新值，不做翻页与图标淡入强制回流。 */
+function pillAnim(newId) {
   const pv = $("pillV");
-  const text = pv.textContent;
-  if (currentForm() === "pill") {
-    if (lastText && text !== lastText) rollValue(pv, lastText, $("pill"), lastHtml);
-    if (lastId !== newId) {
-      const p = $("pillIco").querySelector(".pico");
-      if (p) {
-        p.classList.remove("ico-in");
-        void p.offsetWidth;
-        p.classList.add("ico-in");
-      }
-    }
-  }
-  LAST_PILL = { id: newId, text, html: pv.innerHTML };
+  LAST_PILL = { id: newId, text: pv.textContent, html: pv.innerHTML };
 }
 

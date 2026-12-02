@@ -61,7 +61,9 @@
   function snapshot(channels, now) {
     const minute = Math.floor(now / 60000);
     if (cache?.channels === channels && cache.minute === minute) return cache.items;
-    const selected = channels.filter(c => c.hasKey && !c.hidden && data.scope(c));
+    // 免费版没有订阅截止日，套餐计划(按订阅期排程)不适用，也不该弹「今天该用」。
+    const selected = channels.filter(c => c.hasKey && !c.hidden && data.scope(c)
+      && !(c.id === "codex" && window.CodexPlan && window.CodexPlan.isFree(c)));
     if (!selected.length) {
       cache = { channels, minute, items: [] };
       return cache.items;
@@ -140,6 +142,8 @@
 
   function detail(c) {
     if (!data.kind(c) || !c.hasKey) return "";
+    // 免费版没有订阅期，套餐计划(以及“确认账号后可安排用量”)都不该出现。
+    if (c.id === "codex" && window.CodexPlan && window.CodexPlan.isFree(c)) return "";
     const key = data.scope(c);
     if (!key) return '<div class="sec"><h3>套餐用量计划</h3><p class="hint">刷新配额，确认当前账号后可安排用量</p></div>';
     const item = snapshot(CHANNELS, Date.now()).find(x => x.channel.id === c.id && data.scope(x.channel) === key);

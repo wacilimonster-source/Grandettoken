@@ -10,22 +10,27 @@ module.exports = async ({ w, R }) => {
   const heightFits = () => {
     const { position, size } = geometry;
     const area = monitor.workArea;
-    return size.height >= area.size.height - 1 &&
+    // 只要求「高度为正且完整落在工作区内」。单列面板的自然内容高度本就短于
+    // 工作区(800 逻辑 vs 816 上限),要求铺满会把合法尺寸判红。
+    return size.width > 0 && size.height > 0 &&
       position.y >= area.position.y && position.y + size.height <= area.position.y + area.size.height;
   };
-  const record = (name, ok) => R.push({ name, ok, extra: JSON.stringify(geometry) });
+  const record = (name, ok, detail) => R.push({ name, ok, extra: JSON.stringify(detail || geometry) });
   w.__GEOMETRY = geometry;
   try {
     Object.assign(cfg, { fontScale: "lg", dockEnabled: false });
     let allLayoutsFit = true;
+    const layouts = [];
     for (const layout of ["single", "double", "thumbnail"]) {
       cfg.panelLayout = layout;
       geometry.position = { x: 850, y: 350 };
       await w.applyForm("panel", false);
-      allLayoutsFit = allLayoutsFit && heightFits() &&
+      const fits = heightFits() &&
         geometry.position.x >= 0 && geometry.position.x + geometry.size.width <= monitor.size.width;
+      layouts.push({ layout, fits, size: { ...geometry.size }, pos: { ...geometry.position } });
+      allLayoutsFit = allLayoutsFit && fits;
     }
-    record("125% 大字号普通面板完整落在工作区", allLayoutsFit && geometry.resizable === false);
+    record("125% 大字号普通面板完整落在工作区", allLayoutsFit && geometry.resizable === false, { layouts, geometry });
 
     await w.dockEnter("right", { x: 1910, y: 900 });
     await w.dockLayout(true);

@@ -39,7 +39,7 @@ function applyChannelsPush(payload) {
   } catch {
     CFG = {
       activeIntervalSec: 60, idleIntervalSec: 300, backoffIntervalSec: 900,
-      warnPercent: 40, critPercent: 15, autostart: false,
+      warnPercent: 40, critPercent: 15, autostart: false, hibernateWebviewOnHide: true,
       form: "panel", compactEnabled: false, sort: "percent", pillChannels: [],
       fontScale: "md", theme: "dark", panelLayout: "single", hiddenChannels: [], hotkey: "", trayShowNumber: true,
       claimChannels: {

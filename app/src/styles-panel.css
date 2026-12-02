@@ -1,22 +1,13 @@
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%;overflow:hidden}
-/* 别删这一行 —— 它看着没用,但它是圆角能生效的前提。
-   按 CSS 背景传播规则(Backgrounds 3 §2.11.2):根元素(html)的 background-color
-   为 transparent 且 background-image 为 none 时,body 的背景会被"提升"到根画布绘制,
-   而画布永远是整窗矩形、不吃 border-radius —— 结果就是圆角描边(body 的 border,
-   不参与传播)和直角底色同框。把 html 的 background-image 设成非 none,传播即被阻断,
-   body 自己按圆角画背景。实测(CDP 抓带 alpha 的页面截图):
-   加这行前窗口四角 rgba(18,20,26,238),加完 alpha=0,中心色值一字不变。 */
-html{background:linear-gradient(transparent,transparent)}
+html,body{height:100%;overflow:hidden;background:var(--bg)}
 body{
   --foot-height:calc(44px*var(--u));
-  background:var(--bg);color:var(--tx);border-radius:var(--r);
+  background:var(--bg);color:var(--tx);border-radius:0;
   border:1px solid var(--line);
-  /* 卡片悬浮感(2026-09-23):窗口四周留 10px 真透明边距,阴影画进边距里。
-     阴影外延必须 ≤10px,否则被窗口边界裁出硬边 —— 0 2px 8px -2px 的最远外延是
-     2+(8-2)=8px,安全;更大的"0 18px 48px"会伸到 50px+,必裁。 */
-  margin:10px;height:calc(100% - 20px);position:relative;
-  box-shadow:0 2px 8px -2px rgba(0,0,0,.6),0 0 0 1px #ffffff08 inset;
+  /* 原生不透明窗口(transparent:false, shadow:true):窗口圆角与阴影由系统 DWM 原生绘制，
+     不再留 10px 透明边距与自绘外阴影，显著降低 WebView2 合成与显存开销。 */
+  margin:0;height:100%;position:relative;
+  box-shadow:none;
   font:calc(13.5px*var(--u))/1.5 "Segoe UI","Microsoft YaHei",sans-serif;
   display:flex;flex-direction:column;user-select:none;
 }
@@ -391,6 +382,8 @@ body.form-compact .ckstrip,body.form-pill .ckstrip{display:none}
 /* Codex 副标题里的套餐小徽章(free/plus/pro) */
 .nm .s .plan{display:inline-block;font-size:max(9.5px,calc(9.5px*var(--u)));line-height:1.5;
   padding:0 5px;border-radius:4px;background:rgba(127,162,255,.16);color:#a8c0ff;vertical-align:1px}
+/* 免费版是弱化信息:与付费档位同形,但降为中性灰,避免看成可用的付费权益。 */
+.nm .s .plan.free{background:var(--bg3);color:var(--tx3)}
 
 /* 键盘可达性:所有可点元素统一焦点环(2026-09-23,开关已一并 <button role="switch"> 化) */
 .ib:focus-visible,.tb:focus-visible,.btn:focus-visible,.pick:focus-visible,.sw:focus-visible,
@@ -601,58 +594,12 @@ body.docked .upd-ov,
 body.form-compact .upd-ov,
 body.form-pill .upd-ov{display:none}
 
-/* ═════════ 动效层(设计稿 docs/design/design-motion.html,裁决 A/D1/默认关)═════════
-   铁律:短(≤320ms)/ 只动有语义的变化 / 只用 transform+opacity / 无常驻循环
-   (唯一例外 G 呼吸,默认关)。prefers-reduced-motion 一键全静。 */
-
-/* A 数值滚动:新值从下方进,旧值(幽灵)上移淡出 —— 面板行与胶囊共用 */
+/* ═════════ 动效精简层:关闭入场/翻页/滑入/扫光等装饰动效，仅保留极速即时响应 ═════════ */
 .val .v{position:relative}
-.v.roll-in,.t.roll-in{animation:rollIn var(--t3) var(--ease)}
-@keyframes rollIn{from{transform:translateY(9px);opacity:0}}
-.roll-ghost{position:absolute!important;pointer-events:none;color:var(--tx3)!important;white-space:nowrap;
-  animation:rollOut var(--t3) var(--ease) forwards}
-@keyframes rollOut{to{transform:translateY(-11px);opacity:0}}
-.pill-body .pico.ico-in{animation:icoIn var(--t2) ease}
-@keyframes icoIn{from{opacity:0}}
-
-/* B 刷新微光:一轮取数后,值变了的行扫过一道 6% 白光(一次性) */
 .rhead{position:relative;overflow:hidden}
-.sweep{position:absolute;inset:0;pointer-events:none;transform:translateX(-100%);
-  background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.06) 50%,transparent 70%)}
-.sweep.go{animation:sweep 560ms var(--ease) 1}
-@keyframes sweep{to{transform:translateX(100%)}}
-
-/* D1 形态切换:新形态内容淡入上浮(窗口尺寸仍一步到位,零 IPC 风险) */
-body.xf-in .list,body.xf-in .pill-body{animation:fadeup var(--t2) var(--ease)}
-
-/* E 胶囊轮播:图标随数值一起翻页 */
 .pill-body{position:relative}
-.pill-body .pico{transition:opacity var(--t1) ease}
+.btn:active,.ib:active,.tb:active{opacity:.85}
 
-/* F 设置页页签:芯片过渡 + 内容淡入 */
-.tabs button{transition:background var(--t1) ease,color var(--t1) ease,border-color var(--t1) ease}
-.mbody.panel.on{animation:fadeup var(--t2) var(--ease)}
-@keyframes fadeup{from{opacity:0;transform:translateY(6px)}}
-
-/* H 悬停与按压 */
-.rhead{transition:background var(--t1) ease}
-.btn,.ib,.tb,.sec-more,.eye{transition:background var(--t1) ease,color var(--t1) ease,
-  border-color var(--t1) ease,filter var(--t1) ease}
-.btn:active,.ib:active,.tb:active{transform:scale(.96)}
-
-/* I 面板入场:行自上而下 30ms 节奏淡入,只在「进入面板形态/从托盘唤出」时放一次 */
-#list.st-in .row{animation:fadeup 240ms var(--ease) both}
-#list.st-in .row:nth-child(2){animation-delay:30ms}
-#list.st-in .row:nth-child(3){animation-delay:60ms}
-#list.st-in .row:nth-child(4){animation-delay:90ms}
-#list.st-in .row:nth-child(5){animation-delay:120ms}
-#list.st-in .row:nth-child(6){animation-delay:150ms}
-
-/* G 告急呼吸:全产品唯一循环,默认关(alertPulse 开启才挂 body.pulse) */
-@keyframes breathe{0%,100%{box-shadow:0 0 0 0 rgba(255,107,99,.45)}55%{box-shadow:0 0 0 5px rgba(255,107,99,0)}}
-body.pulse .dot.b{animation:breathe 2s ease-in-out infinite}
-
-/* 系统「减少动效」:全部时长归零,只保留状态切换本身 */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
     transition-duration:.01ms!important}
@@ -698,11 +645,7 @@ body.form-compact .more:hover{color:var(--tx);background:var(--bg3)}
   box-shadow:0 0 8px var(--ac);display:none;z-index:55;pointer-events:none}
 body.dock-prev-r .prevline{display:block;right:0}
 body.dock-prev-l .prevline{display:block;left:0}
-/* M6 贴边展开:内容从边缘滑入 + 淡入(180ms),不再瞬变砸出来 */
-body.dock-anim .list,body.dock-anim .pill-body{animation:dockin 180ms var(--ease)}
-body.dock-anim.dock-left .list,body.dock-anim.dock-left .pill-body{animation:dockinL 180ms var(--ease)}
-@keyframes dockin{from{opacity:0;transform:translateX(12px)}}
-@keyframes dockinL{from{opacity:0;transform:translateX(-12px)}}
+/* M6 贴边展开:立即显示，去掉滑入动画 */
 /* I6 吸附展开态的显式收回按钮(移出/Esc 之外的第三条出路) */
 #dockClose{display:none;position:absolute;right:calc(8px*var(--u));bottom:calc(8px*var(--u));z-index:30;
   background:var(--bg3);border:1px solid var(--line2);color:var(--tx2)}
@@ -710,9 +653,6 @@ body.dock-anim.dock-left .list,body.dock-anim.dock-left .pill-body{animation:doc
 body.dock-open #dockClose{display:grid}
 /* 收起态 8px 竖条里提示条没地方放,也不该出现 */
 body.docked #toast{display:none}
-
-/* 管理页与展示页的切换过渡:120ms 淡入,空间关系更清楚 */
-body.view-manage .manage{animation:fadeup var(--t1) var(--ease)}
 
 /* ═════════ 2026-09-25 设计稿落地(docs/design/design-pill-restyle-5.html 方案 B「光环」)═════════ */
 
@@ -795,12 +735,10 @@ body.form-pill.st-fail .pill-body .hair i{background:var(--tx3)}
 .sk-wrap{padding:calc(4px*var(--u)) 0}
 .sk-row{display:flex;align-items:center;gap:calc(9px*var(--u));
   padding:calc(9px*var(--u)) calc(12px*var(--u))}
-.sk-row i{display:block;border-radius:calc(4px*var(--u));background:linear-gradient(90deg,#222836,#2b3242,#222836);
-  background-size:200% 100%;animation:sk 1.4s ease-in-out infinite}
+.sk-row i{display:block;border-radius:calc(4px*var(--u));background:#252c3b}
 .sk-ico{width:calc(22px*var(--u));height:calc(22px*var(--u));border-radius:calc(7px*var(--u))!important;flex:none}
 .sk-nm{flex:1;height:calc(11px*var(--u))}
 .sk-v{width:calc(52px*var(--u));height:calc(14px*var(--u));flex:none}
-@keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .sk-foot{padding:calc(6px*var(--u)) calc(12px*var(--u));color:var(--tx3);
   font-size:max(11.5px,calc(11px*var(--u)));text-align:center}
 
@@ -1002,12 +940,11 @@ body.form-panel[data-w="lg"] .row .val .p{flex:none;min-width:0}
 
 /* ── 详情底部弹层 ── */
 .shade{position:absolute;inset:calc(44px*var(--u) + 1px) 0 var(--foot-height);z-index:30;
-  background:#00000066;display:flex;align-items:flex-end;
-  animation:fadeIn var(--t2) var(--ease)}
+  background:#00000066;display:flex;align-items:flex-end}
 .shade[hidden]{display:none!important}
 .detail{width:100%;max-height:100%;background:var(--bg);border-top:1px solid var(--line);
-  border-radius:calc(16px*var(--u)) calc(16px*var(--u)) 0 0;box-shadow:0 -12px 40px #00000038;
-  display:flex;flex-direction:column;min-height:0;animation:sheetIn .22s var(--ease)}
+  border-radius:calc(16px*var(--u)) calc(16px*var(--u)) 0 0;
+  display:flex;flex-direction:column;min-height:0}
 .detail-head{flex:none;display:flex;align-items:center;gap:calc(10px*var(--u));
   padding:calc(15px*var(--u)) calc(20px*var(--u)) calc(12px*var(--u));border-bottom:1px solid var(--line)}
 .detail-head .ico{width:calc(30px*var(--u));height:calc(30px*var(--u))}
@@ -1034,8 +971,6 @@ body.form-panel[data-w="lg"] .row .val .p{flex:none;min-width:0}
 .detail .foot-det{margin-top:calc(18px*var(--u));padding-top:calc(12px*var(--u))}
 .detail .fn-act{display:flex;gap:calc(8px*var(--u));margin-top:calc(12px*var(--u))}
 .detail .fn-act .btn{flex:1;justify-content:center}
-@keyframes sheetIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
-@keyframes fadeIn{from{opacity:0}to{opacity:1}}
 
 /* 积分到期:最近一笔 + 逐笔明细(WorkBuddy / Trae / WorkBuddy AI 共用) */
 .expiry-summary{padding:calc(15px*var(--u)) calc(16px*var(--u));border:1px solid var(--line);

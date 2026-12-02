@@ -1,9 +1,24 @@
 // ───────────── 形态切换 ─────────────
 // 每种形态都是固定尺寸:拖标题栏只能移动窗口,拉不动大小。
 // resizable(false) 去掉缩放宽边,min/max 双钳位兜底(即便有残留的缩放边框也拉不动)。
-// 这里是「内容区」基准;窗口 = 内容 + 四周 CARD_MARGIN 透明边距(卡片阴影画在边距里,
-// 见 styles.css body 的注释);实际尺寸走 formSize(),内容按字号档位 × 倍率。
-const CARD_MARGIN = 10; // 逻辑 px,固定不随字号缩放
+// 原生不透明窗口(transparent:false, shadow:true):无需四周透明边距
+const CARD_MARGIN = 0; // 逻辑 px,固定不随字号缩放
+// 外框比内容区多出的 DWM 阴影/边框(物理 px)。工作区夹取必须把它算进去,
+// 否则内容区刚好等于工作区时,外框会把窗口顶出任务栏。measureFrame() 实测。
+let FRAME = { w: 0, h: 0 };
+
+async function measureFrame() {
+  try {
+    const outer = await appWindow.outerSize();
+    const inner = await appWindow.innerSize();
+    FRAME = {
+      w: Math.max(0, outer.width - inner.width),
+      h: Math.max(0, outer.height - inner.height),
+    };
+  } catch {
+    /* silent: 取不到外框时按 0 处理,窗口仍可正常显示与移动 */
+  }
+}
 const SIZES = {
   panel: [480, 820],   // 仅作 resolveForm 白名单;真实尺寸由 panelContentSize() 决定
   compact: [380, 46],
@@ -36,7 +51,7 @@ function compactMaxPx() {
   return clampNum(Math.round(380 * u), Math.round(COMPACT_MIN_W * u), Math.round(COMPACT_MAX_W * u));
 }
 
-/** 当前字号档位下某形态的**窗口**尺寸(内容 + 两侧透明边距)。 */
+/** 当前字号档位下某形态的**内容区**尺寸;原生窗口外框(阴影/边框)由系统另算。 */
 function formSize(form, monitor) {
   const u = fsU();
   if (form === "panel") {
@@ -44,8 +59,10 @@ function formSize(form, monitor) {
     const w = cw + CARD_MARGIN * 2;
     const h = ch + CARD_MARGIN * 2;
     if (!monitor) return [w, h];
-    return [Math.min(w, Math.floor((monitor.right - monitor.left) / monitor.sf)),
-      Math.min(h, Math.floor((monitor.bottom - monitor.top) / monitor.sf))];
+    // 夹的是内容区:工作区先扣掉外框(阴影/边框),再按 DPI 换成逻辑尺寸
+    const maxW = Math.max(1, Math.floor((monitor.right - monitor.left - FRAME.w) / monitor.sf));
+    const maxH = Math.max(1, Math.floor((monitor.bottom - monitor.top - FRAME.h) / monitor.sf));
+    return [Math.min(w, maxW), Math.min(h, maxH)];
   }
   if (form === "compact") {
     const cw = clampNum(compactW, Math.round(COMPACT_MIN_W * u), compactMaxPx());
@@ -122,15 +139,10 @@ async function applyFormInner(form, remember = true, forceSize = false) {
   document.body.classList.remove("form-panel", "form-compact", "form-pill");
   document.body.classList.add("form-" + form);
   document.body.classList.toggle("view-manage", manageOpen());
-  // 形态切换才播放入场动效，轮询重钳尺寸只改几何。
+  // 形态切换一步到位，不做强制回流和入场动画。
   if (changed) {
-    document.body.classList.remove("xf-in");
-    void document.body.offsetWidth;
-    document.body.classList.add("xf-in");
-    setTimeout(() => document.body.classList.remove("xf-in"), 260);
     // 先画渠道列表，尺寸落地后再量紧凑条，避免改宽请求覆盖后续切换。
     if (form !== "pill" && window.PanelLayoutUI.usesFoldGroup()) render({ deferCompactFit: form === "compact" });
-    if (form === "panel") playEntrance();
   }
   // 面板里行要能点开,所以禁用拖拽;紧凑条整条可拖(里面没有需要点击的东西)
   const list = $("list");
@@ -145,6 +157,7 @@ async function applyFormInner(form, remember = true, forceSize = false) {
     else await publishWindowPresentation();
     return;
   }
+  await measureFrame();
   const [w, h] = formSize(form, form === "panel" ? await monitorInfo() : null);
   SIZE_APPLYING = true;
   try {
@@ -163,9 +176,11 @@ async function applyFormInner(form, remember = true, forceSize = false) {
       await appWindow.setMinSize(new T.dpi.LogicalSize(w, h));
       await appWindow.setMaxSize(new T.dpi.LogicalSize(w, h));
     }
-    // 收尾校验:类与尺寸必须成对落地。IPC 偶发丢失/交叠时这里兜底
+    // 收尾校验:类与尺寸必须成对落地。IPC 偶发丢失/交叠时这里兜底。
+    // 比的是**内容区**(innerSize):原生不透明窗口的外框含 DWM 阴影/边框,
+    // outerSize 恒比请求值大一圈,拿它比会把每次正常设置都误判成失败。
     const sf = (await appWindow.scaleFactor()) || 1;
-    const sz = await appWindow.outerSize();
+    const sz = await appWindow.innerSize();
     if (Math.abs(sz.width - w * sf) > 2 || Math.abs(sz.height - h * sf) > 2) {
       console.warn("窗口尺寸与形态不符,重设", { want: [w, h], got: [sz.width, sz.height], sf });
       await appWindow.setMinSize(null);
@@ -297,20 +312,13 @@ async function dockEnter(side, pos) {
 }
 
 /** 展开(true)/ 收起(false)。展开时贴边那一侧保持对齐,窗口不会跑到屏幕外。
-    窗口含 10px 透明边距(卡片画在内部),展开时把窗口多探出一边距,
-    让卡片(而不是透明边)与屏幕边缘贴齐。 */
+    原生不透明窗口的外框比内容区多一圈 DWM 阴影/边框,贴边必须按 outerSize
+    算,否则窗口右侧/底部会探出工作区。 */
 async function dockLayoutNow(open) {
   const info = await monitorInfo();
   if (!info) return;
+  await measureFrame();
   const [w, h] = open ? formSize(currentForm(), info) : DOCK_SIZE;
-  const barW = Math.round(DOCK_SIZE[0] * info.sf);
-  const mgn = Math.round(CARD_MARGIN * info.sf);
-  const x = DOCK.side === "right"
-    ? info.right - (open ? Math.round(w * info.sf) - mgn : barW)
-    : info.left - (open ? mgn : 0);
-  // DOCK.y 是按 64px 竖条夹过的;展开成面板/紧凑条后同一个 y 会让窗口
-  // 垂到屏幕外(报告 P1-7),按当前高度再夹一次
-  const y = Math.max(info.top, Math.min(DOCK.y, Math.max(info.top, info.bottom - Math.round(h * info.sf))));
   try {
     // 吸附的几何链一样是 6 连 await:用形态切换那一档掩护,不然尾部的 moved
     // 会被当成用户拖拽 —— 而吸附态误判的后果正是"自己吸成 8px 竖条"(G2)
@@ -320,6 +328,11 @@ async function dockLayoutNow(open) {
     await appWindow.setMaxSize(null);
     await appWindow.setResizable(false);
     await appWindow.setSize(new T.dpi.LogicalSize(w, h));
+    const outer = await appWindow.outerSize();
+    const x = DOCK.side === "right" ? info.right - outer.width : info.left;
+    // DOCK.y 是按 64px 竖条夹过的;展开成面板/紧凑条后同一个 y 会让窗口
+    // 垂到屏幕外(报告 P1-7),按当前外框高度再夹一次
+    const y = Math.max(info.top, Math.min(DOCK.y, Math.max(info.top, info.bottom - outer.height)));
     await appWindow.setPosition(new T.dpi.PhysicalPosition(x, y));
     await appWindow.setMinSize(new T.dpi.LogicalSize(w, h));
     await appWindow.setMaxSize(new T.dpi.LogicalSize(w, h));
@@ -355,6 +368,7 @@ async function dockExitNow(keepPos) {
   DOCK.open = false;
   document.body.classList.remove("docked", "dock-open", "dock-anim");
   const info = await monitorInfo();
+  await measureFrame();
   const [w, h] = formSize(currentForm(), info);
   try {
     // 与 dockLayoutNow 同理:解除吸附也是多连 await 的几何链,用长档掩护(G2)
@@ -366,9 +380,11 @@ async function dockExitNow(keepPos) {
     const pos = await appWindow.outerPosition();
     await appWindow.setSize(new T.dpi.LogicalSize(w, h));
     if (info) {
-      // 夹进屏幕:拖到边缘松开时展开不能跑到屏幕外
-      const maxX = info.right - Math.round(w * info.sf);
-      const maxY = info.bottom - Math.round(h * info.sf);
+      // 夹进屏幕:拖到边缘松开时展开不能跑到屏幕外。按外框尺寸夹,
+      // 原生不透明窗口的 DWM 阴影/边框也在工作区内。
+      const outer = await appWindow.outerSize();
+      const maxX = info.right - outer.width;
+      const maxY = info.bottom - outer.height;
       const x = keepPos ? Math.max(info.left, Math.min(maxX, pos.x)) : Math.max(info.left, maxX - 24);
       const y = clampNum(keepPos ? pos.y : Math.max(info.top + 60, pos.y), info.top, maxY);
       await appWindow.setPosition(new T.dpi.PhysicalPosition(x, y));

@@ -64,6 +64,7 @@
     if (visible && box.contains(focused) && focused.closest("[hidden]")) status.focus({ preventScroll: true });
   }
 
+  const TRANSITIONAL = new Set(["starting", "preparing", "connecting", "pairing", "reconnecting"]);
   async function refresh() {
     if (!visible || operation) return;
     const id = ++generation;
@@ -74,7 +75,7 @@
     if (id !== generation) return;
     info = next;
     render();
-    timer = setTimeout(refresh, 1500);
+    timer = setTimeout(refresh, TRANSITIONAL.has(next?.phase) ? 1500 : 10000);
   }
   function syncVisibility() {
     const next = inView && !document.hidden;

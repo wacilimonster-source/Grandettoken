@@ -155,6 +155,7 @@ if (process.env.EXPIRY_UI_SENTINEL === "1") {
   const marker = "const first = [...entries, ...accounts, ...packages].sort";
   expiryJs = replaceOnce(expiryJs, marker, "accounts.length = 0; " + marker);
 }
+const codexPlanJs = fs.readFileSync(path.join(SRC, "codex-plan.js"), "utf8");
 let layoutJs = fs.readFileSync(path.join(SRC, "panel-layout.js"), "utf8");
 if (process.env.GOOGLE_CLOUD_CALENDAR_SENTINEL === "1") {
   layoutJs = replaceOnce(layoutJs, ', [data-id="google-cloud"]', "");
@@ -255,7 +256,9 @@ w.__TAURI__ = {
         {
           outerPosition: async () => w.__GEOMETRY?.position || { x: 0, y: 0 },
           outerSize: async () => w.__GEOMETRY?.size || { width: 400, height: 580 },
-          innerSize: async () => ({ width: 380, height: 560 }),
+          // jsdom 没有原生外框;innerSize 必须跟随 setSize,否则 measureFrame()
+          // 会把桩里的假差当成 DWM 边框,把面板高度越夹越小。
+          innerSize: async () => w.__GEOMETRY?.size || { width: 380, height: 560 },
           isVisible: async () => true,
           scaleFactor: async () => 1.25,
           setSize: async ({ width, height }) => {
@@ -813,6 +816,36 @@ const HARNESS = `
     hvApply(data.HOME);
     render({});
   } catch (e) { ck("Codex 双额度与周优先", false, e.message); }
+
+  // ── Codex 订阅到期变免费:单一月窗,不再画周重置 / 5h / 重置卡 ──
+  try {
+    const cx = CHANNELS.find((c) => c.id === "codex");
+    const saved = JSON.parse(JSON.stringify({ windows: cx.windows, extra: cx.extra, resetCredits: cx.resetCredits }));
+    const resetAt = Math.floor(Date.now() / 1000) + 20 * 86400;
+    Object.assign(cx, {
+      remaining: 100,
+      extra: [["套餐", "free"]],
+      windows: [{ key: "monthly", label: "本月", percent: 0, remainPercent: 100, status: "ok", main: true,
+        resetsAt: new Date(resetAt * 1000).toISOString() }],
+      resetCredits: { availableCount: 0, credits: [], updatedAt: Math.floor(Date.now() / 1000) },
+    });
+    const row = document.createElement("div");
+    row.innerHTML = renderRow(cx);
+    const sub = row.querySelector(".nm .s").textContent;
+    const rail = row.querySelector(".r2").textContent;
+    ck("Codex 免费版副标题显示免费版", /免费版/.test(sub) && !!row.querySelector(".plan.free"), sub);
+    ck("Codex 免费版不再写重置卡 0 张", !/重置卡/.test(sub), sub);
+    ck("Codex 免费版状态轨用月重置而不是周重置未知", /月重置/.test(rail) && !/周重置/.test(rail), rail);
+    ck("Codex 免费版详情口径只讲月窗", /月窗到期/.test(coreWindows(cx)) && !/5 小时窗按滚动恢复/.test(coreWindows(cx)));
+    ck("Codex 免费版不出套餐用量计划", !window.QuotaPlanUI.detail(cx));
+    const oldLayout = CFG.panelLayout;
+    CFG.panelLayout = "thumbnail"; window.PanelLayoutUI.update("thumbnail"); render({});
+    const thumb = document.querySelector('.row[data-id="codex"] .thumb-status').textContent;
+    ck("Codex 免费版缩略卡显示免费版月窗且没有 5h/重置卡", /免费版/.test(thumb) && /月窗/.test(thumb) && !/5h|重置卡|周重置/.test(thumb), thumb);
+    CFG.panelLayout = oldLayout; window.PanelLayoutUI.update(oldLayout); render({});
+    Object.assign(cx, saved);
+    render({});
+  } catch (e) { ck("Codex 免费版展示", false, e.message); }
 
   // ── Codex 套餐升级 / 重置卡 / 精确重置时间 ──
   try {
@@ -1694,6 +1727,7 @@ w.localStorage.setItem(promoCacheKey, JSON.stringify({
     loadInto(dom.getInternalVMContext(), [
       { name: "vault-view.js", code: vaultJs },
       { name: "expiry-ui.js", code: expiryJs },
+      { name: "codex-plan.js", code: codexPlanJs },
       { name: "panel-layout.js", code: layoutJs },
       ...quotaFiles,
       { name: "promo-page.js", code: fs.readFileSync(path.join(SRC, "promo-page.js"), "utf8") },

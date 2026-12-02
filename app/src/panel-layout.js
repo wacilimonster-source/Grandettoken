@@ -114,20 +114,24 @@
     return `<span data-points-expiry="${at}" title="${esc(full)}">${esc(expiryDate(at))}</span>`;
   }
 
-  function weeklyResetText(at, prefix = false) {
-    if (!Number.isFinite(at) || at <= 0) return "周重置未知";
-    if (at <= Date.now()) return "周重置待刷新";
-    return prefix ? "周重置 " + expiryDate(at / 1000) : expiryDate(at / 1000) + "重置";
+  function weeklyResetText(at, prefix = false, month = false) {
+    const head = month ? "月重置" : "周重置";
+    if (!Number.isFinite(at) || at <= 0) return head + "未知";
+    if (at <= Date.now()) return head + "待刷新";
+    return prefix ? head + " " + expiryDate(at / 1000) : expiryDate(at / 1000) + "重置";
   }
 
   function weeklyReset(c, prefix = false) {
     const windows = c.windows || [];
+    const free = window.CodexPlan && window.CodexPlan.isFree(c);
     const weekly = isAntigravity(c) ? windows.find(w => w.key === "gemini-weekly") :
-      windows.find(w => w.key === "weekly") || windows.find(w => w.label === "本周");
+      windows.find(w => w.key === "weekly") || windows.find(w => w.label === "本周")
+      || (free ? windows.find(w => w.main) || windows[0] : null);
     const at = resetMs(weekly);
-    const title = (isAntigravity(c) ? "Gemini 周额度下次重置" : "周额度下次重置") +
+    const month = weekly ? weekly.key === "monthly" : free;
+    const title = (isAntigravity(c) ? "Gemini 周额度下次重置" : (month ? "月" : "周") + "额度下次重置") +
       (at === null ? "时间未知" : " · " + dateTitle(new Date(at)));
-    return `<span class="thumb-week-reset" data-weekly-reset="${at ?? ""}" data-weekly-prefix="${prefix}" title="${esc(title)}">${esc(weeklyResetText(at, prefix))}</span>`;
+    return `<span class="thumb-week-reset" data-weekly-reset="${at ?? ""}" data-weekly-prefix="${prefix}" data-weekly-month="${month ? "1" : "0"}" title="${esc(title)}">${esc(weeklyResetText(at, prefix, month))}</span>`;
   }
 
   function gemini(c) {
@@ -178,9 +182,10 @@
     } else if (c.id === "codex" && mw) {
       const short = (c.windows || []).find(w => w.label === "5 小时");
       const cards = c.resetCredits && c.resetCredits.availableCount;
-      status = `重置卡 ${cards == null ? "未知" : esc(cards) + " 张"}`;
-      end = `5h${CFG.showUsed ? "已用" : "剩"} ${windowValue(short)}`;
-      if (short && (short.status === "rate-limited" || short.remainPercent === 0)) {
+      const free = window.CodexPlan && window.CodexPlan.isFree(c);
+      status = free ? `免费版 · ${esc(mw.label)}窗` : `重置卡 ${cards == null ? "未知" : esc(cards) + " 张"}`;
+      end = free ? windowTime(mw) : `5h${CFG.showUsed ? "已用" : "剩"} ${windowValue(short)}`;
+      if (!free && short && (short.status === "rate-limited" || short.remainPercent === 0)) {
         status = `5h 已耗尽 · 卡 ${cards == null ? "未知" : esc(cards)}`;
         end = windowTime(short, "后恢复");
       }
@@ -270,7 +275,7 @@
       setTextIfChanged(el, countdown(Number(el.dataset.thumbnailReset), el.dataset.thumbnailSuffix || ""));
     });
     document.querySelectorAll("[data-weekly-reset]").forEach(el => {
-      setTextIfChanged(el, weeklyResetText(el.dataset.weeklyReset ? Number(el.dataset.weeklyReset) : null, el.dataset.weeklyPrefix === "true"));
+      setTextIfChanged(el, weeklyResetText(el.dataset.weeklyReset ? Number(el.dataset.weeklyReset) : null, el.dataset.weeklyPrefix === "true", el.dataset.weeklyMonth === "1"));
     });
     const now = new Date();
     const key = [now.getFullYear(), now.getMonth(), now.getDate(), now.getTimezoneOffset()].join("/");

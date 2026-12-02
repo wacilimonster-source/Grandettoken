@@ -9,6 +9,7 @@ const { appSource, apiSource, replaceOnce } = require("./lib/app-sources");
 const html = fs.readFileSync(path.join(root, "app/src/index.html"), "utf8");
 const appJs = appSource();
 let moduleJs = fs.readFileSync(path.join(root, "app/src/codex-reset.js"), "utf8");
+let planJs = fs.readFileSync(path.join(root, "app/src/codex-plan.js"), "utf8");
 let api = apiSource();
 if (process.env.CODEX_RESET_SENTINEL === "1") {
   api = replaceOnce(api, 'invoke("codex_reset_advice"', 'invoke("__missing_reset_advice__"');
@@ -20,6 +21,10 @@ if (process.env.CODEX_RESET_SENTINEL === "1") {
   const marker = "const hasAdvice = !!state.advice;";
   if (moduleJs.split(marker).length !== 2) throw new Error("闪烁哨兵必须命中唯一入口");
   moduleJs = moduleJs.replace(marker, "state.advice = null; const hasAdvice = false;");
+} else if (process.env.CODEX_FREE_SENTINEL === "1") {
+  const marker = "return /^free(?:$|[ _-])/i.test(raw(c));";
+  if (planJs.split(marker).length !== 2) throw new Error("免费版哨兵必须命中唯一入口");
+  planJs = planJs.replace(marker, "return false;");
 } else {
   const { spawnSync } = require("child_process");
   const probe = spawnSync(process.execPath, [__filename], {
@@ -43,6 +48,13 @@ if (process.env.CODEX_RESET_SENTINEL === "1") {
     throw new Error("闪烁哨兵自检失败，清空旧结果后必须被加载中闪烁断言拦截");
   }
   console.log("  ok   刷新清空旧结果时闪烁哨兵变红");
+  const freeProbe = spawnSync(process.execPath, [__filename], {
+    env: { ...process.env, CODEX_FREE_SENTINEL: "1" }, encoding: "utf8", timeout: 15000,
+  });
+  if (freeProbe.status !== 1 || !freeProbe.stderr.includes("FAIL: 免费版卡片不再显示重置顾问")) {
+    throw new Error("免费版哨兵自检失败，识别 free 失效后必须被免费版断言拦截");
+  }
+  console.log("  ok   识别不到免费版时冒烟变红");
 }
 
 const dom = new JSDOM(html, {
@@ -184,6 +196,7 @@ w.renderDetailSheet = () => {
 };
 
 w.eval(api);
+w.eval(planJs);
 w.eval(moduleJs);
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -195,7 +208,9 @@ const assert = (ok, msg) => {
 };
 
 (async () => {
-  assert(html.includes("codex-reset.css") && html.includes("codex-reset.js"), "index.html 已加载新 CSS/JS");
+  assert(!html.includes("codex-reset.css") && !html.includes("codex-reset.js")
+    && planJs.includes("codex-reset.css") && planJs.includes("codex-reset.js")
+    && appJs.includes("CodexPlan.loadResetUI"), "重置顾问 CSS/JS 已改为按需懒加载");
   assert(appJs.includes("if (window.CodexResetUI) return window.CodexResetUI.render(c)"), "coreCodexResets 已委托新模块");
   assert(appJs.includes("window.CodexResetUI.renderDetail(c)"), "详情弹层已切到重置顾问子视图");
   assert(appJs.includes("if (resetOpen && window.CodexResetUI.isEditing()) return;"),
@@ -427,6 +442,19 @@ const assert = (ok, msg) => {
   assert(afterMidnight.args.input.need.kind === "patient" && q(".cr-verdict-badge")?.textContent === "WAIT",
     "跨本地 0 点与跨重置时刻自动重算且结论正确");
   assert(typeof tick === "function", "注册每分钟重新计算的时钟");
+
+  // 订阅到期转免费:顾问没有周额度可判断,入口与详情都换成免费说明
+  const beforeFree = calls.filter((c) => c.cmd === "codex_reset_advice").length;
+  w.CHANNELS[0].extra = [["套餐", "free"]];
+  w.CHANNELS[0].windows = [{ key: "monthly", label: "本月", percent: 0, remainPercent: 100,
+    status: "ok", main: true, resetsAt: "2026-12-31T04:28:16Z" }];
+  const free = w.CodexResetUI.render(w.CHANNELS[0]);
+  const freeDetail = w.CodexResetUI.renderDetail(w.CHANNELS[0]);
+  assert(/免费版/.test(free) && /无周额度/.test(free) && !/重置顾问/.test(free),
+    "免费版卡片不再显示重置顾问");
+  assert(/免费版/.test(freeDetail) && !/重置顾问/.test(freeDetail), "免费版详情不再显示重置顾问");
+  assert(calls.filter((c) => c.cmd === "codex_reset_advice").length === beforeFree,
+    "免费版不请求重置建议");
 
   assert(!calls.some((c) => /redeem|reset_credit/i.test(c.cmd)), "全程没有兑换或读卡命令");
   console.log("Codex 重置顾问前端 PASS");

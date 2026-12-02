@@ -73,14 +73,12 @@ async function connect() {
   return { ws, evalJs, send };
 }
 
-// 圆角外必须"真透明"。根元素 html 没有背景时,body 的 background 会被
-// **背景传播**提升到根画布绘制,而画布恒为整窗矩形、不吃 border-radius ——
-// 圆角描边(body 的 border,不参与传播)和直角底色就会同框。
-// 透明窗口下正确的结果是:四角 alpha=0,胶囊本体仍然不透明。
+// 原生不透明窗口(transparent:false / shadow:true):圆角与阴影由 DWM 画在
+// 窗口外框上,页面本身必须是直角、无透明边距。若 body 又留 10px 透明边距或
+// 自绘圆角,四角会重新出现透明/异色。
 // 抓图后把 PNG 塞回页面里用 canvas 读像素,省掉一个 PNG 解码依赖。
 async function cornerAlpha(send, evalJs) {
-  // 真实窗口是 transparent:true,截图也必须以透明默认底色合成,
-  // 否则拿到的是 CDP 的白色底,测不出角上透不透。
+  // 仍以透明默认底色合成:角上只要不是页面底色,就说明透明边距回来了。
   await send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
   await sleep(400);
   const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -130,6 +128,8 @@ async function cornerAlpha(send, evalJs) {
             want: formSize(form, form === 'panel' ? await monitorInfo() : null),
             tbar: getComputedStyle(document.querySelector('.tbar')).display,
             resizable: await appWindow.isResizable(),
+            radius: getComputedStyle(document.body).borderRadius,
+            margin: getComputedStyle(document.body).margin,
             rows: rows.length,
             visible,
             badge: badge ? badge.textContent : null
@@ -147,12 +147,15 @@ async function cornerAlpha(send, evalJs) {
           if (form === 'panel') rowsOk = hidden === 0;
           else rowsOk = hidden === 0 ? state.badge === null : state.badge === '+' + hidden;
         }
-        // 胶囊形态额外验:圆角外真透明(见 cornerAlpha 的注释)
+        // 胶囊形态额外验:原生不透明窗口的页面四角不透明且没有自绘边距
         let corner = null;
         let cornerOk = true;
         if (form === 'pill') {
           corner = await cornerAlpha(send, evalJs);
-          cornerOk = corner.cornerAlpha === 0 && corner.centerAlpha > 200;
+          // 胶囊形态本身可以保留 999px 圆角(页面底色仍铺满窗口);
+          // 真正要守住的是"四角不透明 + 没有 10px 透明边距"。
+          cornerOk = corner.cornerAlpha === 255 && corner.centerAlpha > 200
+            && state.margin === '0px';
         }
         const resizableOk = state.resizable === false;
         const pass = sizeOk && classOk && resizableOk && rowsOk && cornerOk;
@@ -184,7 +187,8 @@ async function cornerAlpha(send, evalJs) {
       if (r.corner) {
         console.log(
           `           corners alpha=${r.corner.cornerAlpha} center alpha=${r.corner.centerAlpha} ` +
-          `(${r.corner.w}x${r.corner.h})  ${r.cornerOk ? 'PASS 角上真透明' : 'FAIL 圆角被直角底色盖住'}`
+          `radius=${r.radius} margin=${r.margin} (${r.corner.w}x${r.corner.h})  ` +
+          `${r.cornerOk ? 'PASS 四角不透明且无边距' : 'FAIL 角上透明或仍有自绘边距'}`
         );
       }
     }
