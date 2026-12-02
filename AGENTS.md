@@ -203,14 +203,15 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 
 ### 8.3 签到
 - 前端签到名单必须从 `checkin_state` 动态生成(含已关闭渠道),签到中心/渠道卡/首页统计覆盖后端 `CHECKINS` 全部定义。
-- 直连伪接口要有「平台收紧即下线」预案(豆包 710010702 后已移除签到,复盘见 `docs/report/doubao-checkin-710010702-2026-11-14.md`);与客户端版本联动的参数禁止抓包写死(`app/core/src/doubao_client.rs` 运行时探测 + Golden 双向验证)。
+- 直连伪接口须有「平台收紧即下线」预案(豆包 710010702 已移除,见 `docs/report/doubao-checkin-710010702-2026-11-14.md`);版本联动参数禁止抓包写死,运行时探测 + Golden 双向验证。
 
 ### 8.4 面板布局与窗口
-- 2026-11-28 真机窗口样式断言不用 MainWindowHandle(托盘/热键/tao/siw 辅助窗口会抢选);Tauri Window 类被全部 webview 窗口共用、后台抓取窗口短暂共存,须按「标题 Grandettoken + 可见」锁定主窗口(build/win-style.ps1)。
+- 2026-11-28 真机窗口样式断言别用 MainWindowHandle(托盘/热键/抓取窗口会抢选),按「标题 Grandettoken + 可见」锁定(build/win-style.ps1)。
 - Tauri `destroy()` 异步派发:同名窗口重建须等标签释放,并使旧 session 回调失效。
 - 缩略专用名称/状态只在缩略布局生成;卡片容量按真实列表高度扣除横幅、签到条、间距计算,坏样本覆盖漏行/单列/异常卡高。
-- 尺寸与落点以 Tauri 显示器**工作区**为准;普通打开/贴边展开/解除贴边共用计算,同 DPI 跨屏停稳后复算。核验须记录工作区/整屏矩形、窗口边界、实际 scaleFactor、字号倍率与列表几何,勿假定缩放;坏样本用整屏替代工作区。
-- 2026-11-23 网关 `.gw-tab-pane` 是 grid:隐式 auto 轨道会被账本表格的 nowrap 最小内容撑宽整个 pane,单列必须钉 `minmax(0,1fr)`;横向越界用 `build/verify-gateway-layout.js` 在真机三种布局量,含超宽卡片坏样本自检。
+- 尺寸与落点以显示器**工作区**为准;普通/贴边/解除贴边共用计算,跨屏停稳后复算。核验记录工作区、窗口边界、scaleFactor、字号与列表几何;坏样本用整屏替代工作区。
+- 2026-12-02 无边框窗口别开 `shadow:true`:阴影靠外扩边距实现,`transparent:false` 时该边距被系统刷成白边;须配 `shadow:false`,回归断言 outer==inner。
+- 2026-11-23 网关 `.gw-tab-pane` 是 grid,隐式 auto 轨会被账本 nowrap 撑宽;单列钉 `minmax(0,1fr)`,越界用 `build/verify-gateway-layout.js` 三种布局量,含超宽卡片坏样本。
 
 ### 8.5 Antigravity
 - 缩略卡只用 Gemini 周窗与 5h 窗,不混入 Claude/GPT 限流。
@@ -219,16 +220,16 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 - 成功与失败共用冷却,时钟用注入值测试;账号独立快照/卡片/隐藏,越过重置点留原余额并提示待刷新;断言覆盖合并、错归属、敏感字段泄露、保存失败。
 
 ### 8.6 本地网关
-- 操作状态:忙碌仅持有者释放;筛选只隐藏完整节点、诊断局部更新、重绘保留脏字段/焦点,状态与诊断分别验代际;后端刷新仅合并探测字段并核对配置/凭据版本;凭据失败要补偿,端点与配置同事务,多目标同步须汇总未完成与失败。
-- 2026-11-30 协议实现与回环测试共用 `app/core/src/gateway/` 的宿主。错误先脱敏再截断，缓冲超限明确失败，拒绝是有效输出。逐候选验完成，按候选和工具索引刷新流式尾部再报错或结束，防止内容块提前关闭。重启须等监听释放，失败恢复旧服务。
+- 操作状态:忙碌仅持有者释放;筛选只隐藏完整节点、诊断局部更新、重绘保留脏字段/焦点,状态/诊断分代验;后端刷新只合并探测字段并核对配置/凭据版本;凭据失败要补偿,端点与配置同事务,多目标同步汇总未完成与失败。
+- 2026-11-30 协议实现与回环测试共用 `app/core/src/gateway/` 宿主。错误先脱敏再截断;缓冲超限明确失败,拒绝是有效输出;逐候选验完成并按候选/工具索引刷新流式尾部后再报错或结束;重启等监听释放,失败恢复旧服务。
 - 回归核对裸模型、call ID、流式索引/用量、断流/取消、共用鉴权和失败落盘。
 - 2026-11-23 OpenCode 桌面版进程名是 opencode-cli.exe(辅助 opencode-pty.exe),只查 opencode.exe 会漏判「在跑」而边跑边写;判在跑按 Client::processes() 全名任一命中,徽章显示实际命中名。
-- 2026-11-23 接入语义对齐 magpie:在跑**不拒写**改「预览+二次确认+写后重启提示」;Claude Code 写顶层 model+分层 env、**不写 ANTHROPIC_MODEL**(它压掉 /model);Codex 托管表写过就保留(旧线程靠它打开),断开只摘 model_provider;断开/卸载按值级 stash 还原用户原值(`inject-stash.json` **只存非密钥值**);卸载钩子 NSIS PREUNINSTALL 调 `--cleanup-inject`。改这些先跑 inject 单测与 `verify-gateway-magpie.js` 哨兵。
+- 2026-11-23 接入语义对齐 magpie:在跑**不拒写**改「预览+二次确认+写后重启提示」;Claude Code 写顶层 model+分层 env、**不写 ANTHROPIC_MODEL**(它压掉 /model);Codex 托管表写过就保留,断开只摘 model_provider;断开/卸载按值级 stash 还原(`inject-stash.json` **只存非密钥值**);卸载钩子 NSIS PREUNINSTALL 调 `--cleanup-inject`。改这些先跑 inject 单测与 `verify-gateway-magpie.js` 哨兵。
 - 2026-11-23 **不做订阅反代/中继**(DESIGN §16):只接支持 API 配置(base_url/key/provider)的 agent;Codex 不做 ChatGPT 登录态 base_url-only 中继。台账 agent 列按入站 UA 归因,**仅展示不作鉴权**。
 - 2026-11-23 入站 UA 归因必须在**建 `DiagnosticGuard` 时**取好:流式响应的 body 由连接任务轮询,middleware 的 `task_local` 作用域已退出,`record_diag` 里再取只会拿到 `None`(agent 列对 SSE 全空)。`record_diag` 只在 `agent` 为空时回填 task-local;新增流式路径要传 agent 进 guard。
 
 ### 8.7 Windows WebView2 网页会话
-- Wry 同步 Cookie 读取会在 UI 线程开嵌套消息循环,重入导航回调导致卡死(2026-11-19)。读写清理统一走 `app/src-tauri/src/webview_cookies.rs`:UI 线程注册回调即返回,工作线程等结果;**读回确认删除后才算成功**。
+- Wry 同步 Cookie 读取会在 UI 线程开嵌套消息循环,重入导航回调卡死(2026-11-19)。统一走 `app/src-tauri/src/webview_cookies.rs`:UI 线程注册回调即返回,工作线程等结果;**读回确认删除后才算成功**。
 - 2026-11-26 网页会话随主窗口释放而暂不可读时，跳过失败记账与退避，唤回补取；真实桌面凭据照常使用。
 - 原生回归用隔离 profile + 合成 Cookie,`--sync-sentinel` 须在时序断言失败;原生 example 须链入 Common Controls v6 manifest。
 

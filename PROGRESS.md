@@ -1087,3 +1087,10 @@
 - Codex 套餐按实时 `plan_type` 识别 free：免费版在单列/双列/缩略卡显示灰色「免费版」，主数字与状态轨只跟月窗；不再出现「周重置未知」「5h 剩未知」「重置卡 0 张」；详情隐藏订阅期套餐计划与周额度重置顾问，改为免费说明。
 - 验证：静态门、编码与凭据扫描、jsdom 380/380、Codex 重置顾问冒烟（含 `CODEX_FREE_SENTINEL` 反向自检）、core 743+6 通过；原生 CDP 已复验底栏服务、表单几何、懒加载与贴边工作区。按用户要求快速发版，未再完整重跑真机套件。
 - 三处版本号同步 0.3.87。
+
+## 2026-12-02 v0.3.88 不透明窗口白边修复
+
+- 修复 v0.3.87 原生不透明窗口四周白边：`transparent:false` 时 Tauri 的 `shadow:true` 会保留约 11px 外扩边距（150% DPI），系统按浅色刷成白边；改为 `shadow:false`，`outerSize` 与 `innerSize` 完全重合。
+- `build/verify-form.js` 增加三形态 `frame=0x0`（`outerSize == innerSize`）断言，重新打开 `shadow:true` 会判红；`AGENTS.md` §8.4 记录该陷阱。
+- 验证：实机三形态 frame=0x0、窗口边缘采样无白色像素、verify-form 与 verify-resize 全部 PASS，jsdom 380/380，静态门/编码通过。
+- 三处版本号同步 0.3.88。

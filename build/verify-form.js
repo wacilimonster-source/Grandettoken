@@ -73,9 +73,10 @@ async function connect() {
   return { ws, evalJs, send };
 }
 
-// 原生不透明窗口(transparent:false / shadow:true):圆角与阴影由 DWM 画在
-// 窗口外框上,页面本身必须是直角、无透明边距。若 body 又留 10px 透明边距或
-// 自绘圆角,四角会重新出现透明/异色。
+// 原生不透明窗口(transparent:false / shadow:false):圆角由 DWM 画在窗口外框上,
+// 页面本身必须是直角、无透明边距。若 body 又留 10px 透明边距或自绘圆角,
+// 四角会重新出现透明/异色。注意不能开 shadow:true —— 无边框阴影的外扩边距
+// 在透明关闭时会被系统刷成白边,一圈白框就是这么来的。
 // 抓图后把 PNG 塞回页面里用 canvas 读像素,省掉一个 PNG 解码依赖。
 async function cornerAlpha(send, evalJs) {
   // 仍以透明默认底色合成:角上只要不是页面底色,就说明透明边距回来了。
@@ -121,6 +122,8 @@ async function cornerAlpha(send, evalJs) {
           const visible = rows.filter((r) => r.style.display !== 'none').length;
           const badge = document.querySelector('#list .more');
           const form = ${JSON.stringify(form)};
+          const outer = await appWindow.outerSize();
+          const inner = await appWindow.innerSize();
           return JSON.stringify({
             bodyClass: document.body.className,
             w: window.innerWidth,
@@ -130,6 +133,7 @@ async function cornerAlpha(send, evalJs) {
             resizable: await appWindow.isResizable(),
             radius: getComputedStyle(document.body).borderRadius,
             margin: getComputedStyle(document.body).margin,
+            frame: { w: outer.width - inner.width, h: outer.height - inner.height },
             rows: rows.length,
             visible,
             badge: badge ? badge.textContent : null
@@ -139,6 +143,9 @@ async function cornerAlpha(send, evalJs) {
         const [ew, eh] = state.want;
         const sizeOk = near(state.w, ew) && near(state.h, eh);
         const classOk = state.bodyClass.includes('form-' + form);
+        // 无边框窗口不应有外扩的阴影/缩放边距:那圈边距在透明关闭时会被系统
+        // 刷成白边。outer 与 inner 必须一致(允许 DPI 取整差 1px)。
+        const frameOk = Math.abs(state.frame.w) <= 1 && Math.abs(state.frame.h) <= 1;
         // 行可见性:面板必须显示全部行(紧凑条藏起来的行要还原);
         // 紧凑条若有隐藏行,数目必须和 "+N" 徽标对得上
         let rowsOk = true;
@@ -158,9 +165,9 @@ async function cornerAlpha(send, evalJs) {
             && state.margin === '0px';
         }
         const resizableOk = state.resizable === false;
-        const pass = sizeOk && classOk && resizableOk && rowsOk && cornerOk;
+        const pass = sizeOk && classOk && resizableOk && rowsOk && cornerOk && frameOk;
         if (!pass) ok = false;
-        rows.push({ form, ...state, ew, eh, sizeOk, classOk, rowsOk, corner, cornerOk, pass });
+        rows.push({ form, ...state, ew, eh, sizeOk, classOk, rowsOk, corner, cornerOk, frameOk, pass });
     }
 
     // Read the same window as CDP, even when an installed copy is also running.
@@ -182,6 +189,7 @@ async function cornerAlpha(send, evalJs) {
       console.log(
         `  ${r.form.padEnd(8)} body=${r.bodyClass.padEnd(18)} tbar=${r.tbar.padEnd(6)} window=${r.w}x${r.h} expected=${r.ew}x${r.eh}  ` +
         `switch=${r.sizeOk && r.classOk ? 'PASS' : 'FAIL'}  resizable=${r.resizable ? 'yes' : 'no'}  ` +
+        `frame=${r.frame.w}x${r.frame.h} ${r.frameOk ? 'PASS' : 'FAIL(白边/外扩边距)'}  ` +
         `rows=${r.visible}/${r.rows}${r.badge ? ' (' + r.badge + ')' : ''} ${r.rowsOk ? 'PASS' : 'FAIL(rows)'}`
       );
       if (r.corner) {
