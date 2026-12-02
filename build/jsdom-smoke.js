@@ -2634,6 +2634,9 @@ w.localStorage.setItem(promoCacheKey, JSON.stringify({
         gateway: { running: true, port: 8787, startupError: null },
       };
       await w.GT_SERVICES.refresh();
+      ck("底栏代理与网关靠右紧贴布局切换", commander.matches(".foot > .spacer + #svcCommander") &&
+        gateway.matches(".foot > #svcCommander + #svcGateway") &&
+        q("lkLayout").matches(".foot > #svcGateway ~ #lkLayout"));
       ck("底栏代理与网关图标显示在线", commander.dataset.tone === "ok" && icon(commander) === "#i-power" &&
         label(commander).includes("设备已在线") && gateway.dataset.tone === "ok" &&
         icon(gateway) === "#i-power" && label(gateway).includes("运行中"));
