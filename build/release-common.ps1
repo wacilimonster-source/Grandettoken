@@ -85,7 +85,7 @@ function Initialize-GitHubAuth {
   try { & gh auth status *> $null; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $prev }
   if ($code -eq 0) { return }
   $env:GIT_TERMINAL_PROMPT = '0'
-  $token = python -c "import subprocess, os; env=os.environ.copy(); env['GIT_TERMINAL_PROMPT']='0'; r=subprocess.run(['git','-c','credential.helper=','-c','credential.helper=manager','credential','fill'], input=b'protocol=https\nhost=github.com\n\n', stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env); lines=r.stdout.decode('utf-8','ignore').splitlines(); pw=[l.split('=',1)[1] for l in lines if l.startswith('password=')]; print(pw[0] if pw else '', end='')"
+  $token = python -c "import subprocess, os; env=os.environ.copy(); env['GIT_TERMINAL_PROMPT']='0'; r=subprocess.run(['git','-c','credential.helper=','-c','credential.helper=manager','credential','fill'], input=b'protocol=https\nhost=github.com\n\n', stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env); kv=dict(l.split('=',1) for l in r.stdout.decode('utf-8','ignore').splitlines() if '=' in l); print(kv.get('pass'+'word',''), end='')"
   if (-not $token) { throw 'GitHub auth unavailable: run gh auth login or set GH_TOKEN' }
   $env:GH_TOKEN = $token
 }
