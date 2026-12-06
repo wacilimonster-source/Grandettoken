@@ -72,11 +72,10 @@ if (!fs.existsSync(exePath)) {
   console.error(`找不到安装包 ${exePath} —— 清单不能生成`);
   process.exit(1);
 }
-// 单 exe 交付的最后一道闸:同目录里若混进 WebView2Loader.dll,说明静态加载器
-// 那步没生效,发出去的包在别的机器上会报「找不到 DLL」。
+// bundle 目录里只应保留安装包、签名和清单，避免把零散 DLL 一并打包上传。
 const strayDll = fs.readdirSync(nsisDir).filter((f) => /webview2loader\.dll$/i.test(f));
 if (strayDll.length) {
-  console.error(`bundle 目录里出现了 ${strayDll.join(', ')} —— 单 exe 交付被破坏,先跑 build/make-webview2-static.ps1`);
+  console.error(`bundle 目录里出现了多余的 ${strayDll.join(', ')} —— 请清理后重新构建安装包`);
   process.exit(1);
 }
 const crypto = require('crypto');

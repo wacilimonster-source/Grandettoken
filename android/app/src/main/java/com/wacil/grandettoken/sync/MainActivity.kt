@@ -388,22 +388,28 @@ private fun MainScaffold(
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Text("⚙", color = if (tab == 1) Accent else Tx3) },
+                    icon = { Text("⌘", color = if (tab == 1) Accent else Tx3) },
+                    label = { Text("远程", fontSize = 11.sp) },
+                )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Text("⚙", color = if (tab == 2) Accent else Tx3) },
                     label = { Text("设置", fontSize = 11.sp) },
                 )
             }
         },
     ) { padding ->
-        if (tab == 0) {
-            DashboardScreen(
+        when (tab) {
+            0 -> DashboardScreen(
                 state,
                 viewModel,
                 initialChannelId,
                 onChannelConsumed,
                 Modifier.padding(padding),
             )
-        } else {
-            SettingsScreen(state, viewModel, Modifier.padding(padding), updateAvailable, onUpdateSkipped)
+            1 -> RemoteScreen(state, viewModel, Modifier.padding(padding))
+            else -> SettingsScreen(state, viewModel, Modifier.padding(padding), updateAvailable, onUpdateSkipped)
         }
     }
 }

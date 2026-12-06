@@ -398,6 +398,7 @@ async fn agent_platform_gemini_sends_safety_off_and_repairs_400_without_dropping
         "alias": "agent",
         "baseUrl": format!("http://{up_addr}"),
         "systemProxy": false,
+        "safetyPolicy": "off",
         "models": ["google/gemini-3.8-flash", "google/gemini-4-hydrogen"]
     }))
     .unwrap();

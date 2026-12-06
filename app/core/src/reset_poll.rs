@@ -22,7 +22,7 @@ impl Inventory {
     }
 
     pub(super) fn pause(&mut self, seconds: u64) {
-        self.resume = Some(Instant::now() + Duration::from_secs(seconds));
+        self.resume = Some(Instant::now() + Duration::from_secs(seconds.max(5)));
     }
 
     pub(super) fn unavailable(&self) -> ResetCredits {

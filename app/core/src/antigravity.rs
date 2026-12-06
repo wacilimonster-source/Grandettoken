@@ -801,7 +801,11 @@ pub fn extract_antigravity(body: &Value) -> FetchResult {
         .unwrap_or(0);
     windows[main_idx].main = true;
     let main_win = windows[main_idx].clone();
-    let limited = windows.iter().any(|w| w.status == "rate-limited");
+    // 渠道级限流只看 Gemini 池（gemini-weekly / gemini-5h），不混入 Claude/GPT 限流（AGENTS §8.5）。
+    let limited = windows
+        .iter()
+        .filter(|w| matches!(w.key.as_str(), "gemini-weekly" | "gemini-5h"))
+        .any(|w| w.status == "rate-limited");
 
     FetchResult {
         valid: true,
@@ -902,7 +906,10 @@ mod tests {
         assert_eq!(r.unit, "%");
         assert_eq!(r.remaining, Some(80.4));
         assert_eq!(r.used, Some(19.6));
-        assert!(r.limited, "3p-5h=0 必须标 limited");
+        assert!(
+            !r.limited,
+            "仅 3p-5h=0 不应把渠道级 limited 标红（AGENTS §8.5 只看 Gemini 池）"
+        );
         assert_eq!(r.windows.len(), 5);
 
         let main = r.windows.iter().find(|w| w.main).unwrap();

@@ -812,38 +812,40 @@ impl Store {
     /// `day_offset_secs` 是调用方的**时区偏移**(本地零点 = 日桶边界)。归档必须按
     /// 和界面同一个日历分桶,否则趋势里的"日"和明细里的"日"对不上。
     pub fn prune(&self, before_ts: i64, day_offset_secs: i64) -> Result<usize, String> {
-        self.archive_before(before_ts, day_offset_secs)?;
-        let n = self
-            .conn
-            .execute("DELETE FROM snapshots WHERE ts < ?1", params![before_ts])
-            .map_err(|e| format!("清理旧快照失败: {e}"))?;
-        // 日级摘要留到明细之外再一年
-        self.conn
-            .execute(
-                "DELETE FROM daily_summary WHERE day_start < ?1",
-                params![before_ts - 275 * 86_400],
-            )
-            .map_err(|e| format!("清理旧日级摘要失败: {e}"))?;
-        let log_before = before_ts - 310 * 86_400; // 快照的 90 天之外再多留 310 天(合计 400 天,与上面的说明对齐)
-        self.conn
-            .execute(
-                "DELETE FROM checkin_log WHERE ts < ?1",
-                params![log_before],
-            )
-            .map_err(|e| format!("清理旧签到流水失败: {e}"))?;
-        Ok(n)
-    }
-
-    /// 把 `before_ts` 之前的明细压成日级摘要。可重入:行随后就被删,不会被算两次;
-    /// 跨 `before_ts` 的那一天如果被劈成两半,两半靠 ON CONFLICT **累加**并回同一条。
-    ///
-    /// 覆盖(首/末/条数)按**全部行**算,消耗只累加下降(与 `consumption_since` 同口径),
-    /// 且只归档 `kind='amount'` —— 百分比渠道没有"余额消耗"这个概念,进来是噪声。
-    fn archive_before(&self, before_ts: i64, day_offset_secs: i64) -> Result<(), String> {
         let tx = self
             .conn
             .unchecked_transaction()
-            .map_err(|e| format!("开启归档事务失败: {e}"))?;
+            .map_err(|e| format!("开启清理与归档事务失败: {e}"))?;
+        Self::archive_before_in(&tx, before_ts, day_offset_secs)?;
+        let n = tx
+            .execute("DELETE FROM snapshots WHERE ts < ?1", params![before_ts])
+            .map_err(|e| format!("清理旧快照失败: {e}"))?;
+        // 日级摘要留到明细之外再一年
+        tx.execute(
+            "DELETE FROM daily_summary WHERE day_start < ?1",
+            params![before_ts - 275 * 86_400],
+        )
+        .map_err(|e| format!("清理旧日级摘要失败: {e}"))?;
+        let log_before = before_ts - 310 * 86_400; // 快照的 90 天之外再多留 310 天(合计 400 天,与上面的说明对齐)
+        tx.execute(
+            "DELETE FROM checkin_log WHERE ts < ?1",
+            params![log_before],
+        )
+        .map_err(|e| format!("清理旧签到流水失败: {e}"))?;
+        tx.commit().map_err(|e| format!("提交清理与归档事务失败: {e}"))?;
+        Ok(n)
+    }
+
+    /// 把 `before_ts` 之前的明细压成日级摘要。与 `DELETE FROM snapshots` 在同一事务中提交，
+    /// 避免删行失败重跑时把日摘要翻倍；跨 `before_ts` 的分界日两半靠 ON CONFLICT 累加并回同一条。
+    ///
+    /// 覆盖(首/末/条数)按**全部行**算,消耗只累加下降(与 `consumption_since` 同口径),
+    /// 且只归档 `kind='amount'` —— 百分比渠道没有"余额消耗"这个概念,进来是噪声。
+    fn archive_before_in(
+        tx: &rusqlite::Transaction<'_>,
+        before_ts: i64,
+        day_offset_secs: i64,
+    ) -> Result<(), String> {
         // ① 覆盖:全部行,按天桶(MIN/MAX/COUNT 累加 —— 分界日两半会并回同一条)
         tx.execute(
             "INSERT INTO daily_summary (provider_id, key_fp, day_start, consumed, first_ts, last_ts, count)
@@ -916,7 +918,6 @@ impl Store {
             )
             .map_err(|e| format!("累加归档消耗失败: {e}"))?;
         }
-        tx.commit().map_err(|e| format!("提交归档失败: {e}"))?;
         Ok(())
     }
 

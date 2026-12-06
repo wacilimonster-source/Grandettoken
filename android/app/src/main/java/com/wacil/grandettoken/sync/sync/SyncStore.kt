@@ -120,6 +120,7 @@ class SyncStore(context: Context) {
             .remove(KEY_LAST_REFRESH)
             .remove(KEY_WATERMARKS)
             .remove(KEY_NEXT_ALLOWED)
+            .remove(KEY_OPENED_REMOTE)
             .apply()
     }
 
@@ -238,6 +239,24 @@ class SyncStore(context: Context) {
 
     fun loadNextAllowed(): Long = prefs.getLong(KEY_NEXT_ALLOWED, 0L)
 
+    fun saveOpenedRemoteHash(key: String, hash: String) {
+        val map = loadOpenedRemoteHashes().toMutableMap()
+        map[key] = hash
+        prefs.edit().putString(KEY_OPENED_REMOTE, JSONObject(map).toString()).apply()
+    }
+
+    fun loadOpenedRemoteHashes(): Map<String, String> {
+        val raw = prefs.getString(KEY_OPENED_REMOTE, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = mutableMapOf<String, String>()
+            for (k in obj.keys()) out[k] = obj.getString(k)
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
     fun groupInfo(): GroupInfo? {
         val group = loadGroup() ?: return null
         return GroupInfo(
@@ -260,5 +279,6 @@ class SyncStore(context: Context) {
         private const val KEY_GITHUB_LOGIN = "githubLogin"
         private const val KEY_WATERMARKS = "watermarks"
         private const val KEY_NEXT_ALLOWED = "nextAllowed"
+        private const val KEY_OPENED_REMOTE = "openedRemoteHashes"
     }
 }

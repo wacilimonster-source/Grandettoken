@@ -161,6 +161,7 @@ fn main() {
             }],
             today: Some("1.2".into()),
         },
+        remote_links: vec![],
     };
 
     let plaintext = snapshot.to_bytes().expect("fixture snapshot valid");

@@ -207,6 +207,9 @@ fn prepare(mode: CaptureMode, request: &CaptureRequest) -> Result<(), String> {
                             let mut state = lock(&shared);
                             state.error = Some(e);
                             state.reading = false;
+                            drop(state);
+                            *control_flow = ControlFlow::Exit;
+                            return;
                         }
                     } else if cookies_ready(&state.cookies, &required_cookie_names) {
                         drop(state);

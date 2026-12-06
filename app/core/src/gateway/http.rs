@@ -388,7 +388,7 @@ async fn send_upstream_with_repair(
     data["model"] = Value::String(upstream_model.to_string());
     let requested_stream = data.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let include_usage = data.pointer("/stream_options/include_usage") == Some(&Value::Bool(true));
-    let expected_choices = data.get("n").and_then(Value::as_u64);
+    let mut expected_choices = data.get("n").and_then(Value::as_u64);
     let wire = channel.wire;
     let (url, mut transforms) = match upstream::prepare_request(channel, upstream_model, requested_stream, &mut data) {
         Ok(prepared) => prepared,
@@ -400,6 +400,9 @@ async fn send_upstream_with_repair(
             transforms: vec![],
         },
     };
+    if transforms.iter().any(|t| t == "strip:n") {
+        expected_choices = None;
+    }
 
     let mut repairs = 0u8;
     loop {

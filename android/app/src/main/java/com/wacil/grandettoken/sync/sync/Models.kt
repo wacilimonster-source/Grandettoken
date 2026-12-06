@@ -26,6 +26,29 @@ enum class CheckinStatus {
 }
 
 @Serializable
+enum class RemoteLinkKind {
+    @SerialName("zcode") Zcode,
+    @SerialName("antigravity") Antigravity,
+}
+
+@Serializable
+data class RemoteLinkSnapshot(
+    val id: String,
+    val kind: RemoteLinkKind,
+    val label: String,
+    val host: String,
+    val url: String,
+    val enabled: Boolean = true,
+    val accountHint: String = "",
+    val updatedAt: Long,
+    val source: String = "",
+    val stale: Boolean = false,
+) {
+    val stableKey: String
+        get() = if (source.isBlank()) id else "$source:$id"
+}
+
+@Serializable
 data class SyncSnapshot(
     val v: Int,
     val source: String,
@@ -35,6 +58,7 @@ data class SyncSnapshot(
     val channels: List<ChannelSnapshot> = emptyList(),
     val checkin: CheckinSnapshot? = null,
     val totals: TotalsSnapshot = TotalsSnapshot(),
+    val remoteLinks: List<RemoteLinkSnapshot> = emptyList(),
 )
 
 @Serializable
@@ -128,6 +152,7 @@ data class MergedSnapshot(
     val channels: List<ChannelSnapshot> = emptyList(),
     val checkin: CheckinSnapshot? = null,
     val totals: TotalsSnapshot = TotalsSnapshot(),
+    val remoteLinks: List<RemoteLinkSnapshot> = emptyList(),
     val sources: Int = 0,
     val failedSources: List<String> = emptyList(),
     val generatedAt: Long = 0,

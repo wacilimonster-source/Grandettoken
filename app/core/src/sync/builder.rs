@@ -15,7 +15,8 @@ use crate::store::Store;
 use super::model::{
     decimal_string, format_micros, parse_decimal_micros, safe_unit, sanitize_name,
     ChannelKind, ChannelSnapshot, CheckinItem, CheckinSnapshot, CheckinStatus, ExpiringSnapshot,
-    HistoryPoint, OtherMoney, SyncSnapshot, TotalsSnapshot, MAX_HISTORY, MAX_WINDOWS,
+    HistoryPoint, OtherMoney, RemoteLinkSnapshot, SyncSnapshot, TotalsSnapshot, MAX_HISTORY,
+    MAX_WINDOWS,
 };
 use super::platform::platform_id_for;
 use super::{crypto, error::SyncError};
@@ -63,6 +64,25 @@ pub fn build_snapshot(input: BuildInput<'_>) -> Result<SyncSnapshot, SyncError> 
 
     let checkin = build_checkin(input.cfg, &published, input.now);
     let totals = build_totals(&channels);
+    let remote_links = if input.cfg.sync_remote_links {
+        crate::remote_links::probe_local(input.now)
+            .into_iter()
+            .map(|r| RemoteLinkSnapshot {
+                id: r.id,
+                kind: r.kind,
+                label: r.label,
+                host: r.host,
+                url: r.url,
+                enabled: r.enabled,
+                account_hint: r.account_hint,
+                updated_at: r.updated_at,
+                source: String::new(),
+                stale: false,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let snapshot = SyncSnapshot {
         v: super::model::SNAPSHOT_VERSION,
@@ -73,6 +93,7 @@ pub fn build_snapshot(input: BuildInput<'_>) -> Result<SyncSnapshot, SyncError> 
         channels,
         checkin,
         totals,
+        remote_links,
     };
     snapshot.validate()?;
     Ok(snapshot)

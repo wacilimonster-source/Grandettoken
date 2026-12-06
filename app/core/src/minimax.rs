@@ -259,6 +259,8 @@ pub fn app_credentials() -> Vec<crate::appauth::Credential> {
     }
 }
 
+static REFRESH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 读凭据,临近过期就刷新并原子回写。**阻塞**(可能发一次刷新请求),只能在
 /// 非主线程调用 —— 取数与签到两条路的凭据解析本来就都跑在 spawn_blocking 上。
 ///
@@ -268,30 +270,43 @@ pub fn blocking_credential() -> Option<LocalCred> {
     if readonly_mode() {
         return Some(cred);
     }
-    let now = now_ms();
-    let stale = cred
-        .expires_at_ms
-        .map(|exp| exp - now <= REFRESH_MARGIN_MS)
-        .unwrap_or(false);
-    if !stale {
+    let is_stale = |c: &LocalCred| {
+        let now = now_ms();
+        c.expires_at_ms
+            .map(|exp| exp - now <= REFRESH_MARGIN_MS)
+            .unwrap_or(false)
+    };
+    if !is_stale(&cred) {
         return Some(cred);
     }
-    match refresh_blocking(&cred) {
+    // 进程级单飞：防止取数与签到并发拿同一 refreshToken 刷新导致轮换竞争或丢写。
+    let _guard = crate::lockx::lock(&REFRESH_LOCK);
+    let current = read_credential().unwrap_or(cred);
+    if !is_stale(&current) {
+        return Some(current);
+    }
+    match refresh_blocking(&current) {
         Ok(fresh) => {
-            write_back(&cred, &fresh);
+            if !write_back(&current, &fresh) {
+                crate::diaglog::write_keyed(
+                    "minimax",
+                    "writeback-fail",
+                    "MiniMax 刷新后的新令牌未能回写到客户端凭据文件",
+                );
+            }
             Some(LocalCred {
                 access: fresh.access,
                 refresh: fresh.refresh,
                 expires_at_ms: Some(fresh.expires_at_ms),
-                region: cred.region,
-                uid: cred.uid,
+                region: current.region,
+                uid: current.uid,
             })
         }
         Err(e) => {
             // 旧的未必真死了(本机时钟偏移也会触发"临近过期"),先用旧令牌,401 由
             // 取数管线如实上报;刷新失败原因落日志。
             crate::diaglog::write_keyed("minimax", "refresh", &format!("刷新失败,沿用旧令牌: {e}"));
-            Some(cred)
+            Some(current)
         }
     }
 }
@@ -853,8 +868,9 @@ pub async fn merge_expiry(
         }
         page += 1;
     }
+    let truncated = total.is_finite() && (lots.len() as f64) < total && page > LEDGER_MAX_PAGES;
     result.expiring = lots;
-    result.expiry_complete = true;
+    result.expiry_complete = !truncated;
 }
 
 // ---------------------------------------------------------------- 签到解析

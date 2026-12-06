@@ -14,6 +14,8 @@ pub const PROFILE_KEY: &str = "sync:profile:v1";
 pub struct SyncProfile {
     version: u8,
     enabled: bool,
+    #[serde(default)]
+    remote_links: bool,
     relay_kind: String,
     relay_id: Option<String>,
     source: Option<String>,
@@ -35,6 +37,7 @@ impl SyncProfile {
         Self {
             version: 1,
             enabled: c.sync_enabled,
+            remote_links: c.sync_remote_links,
             relay_kind: c.sync_relay_kind.clone(),
             relay_id: c.sync_relay_id.clone(),
             source: c.sync_source.clone(),
@@ -54,6 +57,7 @@ impl SyncProfile {
 
     pub fn apply_to(&self, c: &mut Config) {
         c.sync_enabled = self.enabled;
+        c.sync_remote_links = self.remote_links;
         c.sync_relay_kind.clone_from(&self.relay_kind);
         c.sync_relay_id.clone_from(&self.relay_id);
         c.sync_source.clone_from(&self.source);
@@ -104,7 +108,13 @@ pub fn load(store: &Store) -> Result<SyncProfile, String> {
     let required = serde_json::to_value(SyncProfile::from_config(&Config::default()))
         .map_err(|_| "同步配置校验失败")?;
     let present = value.as_object().ok_or("同步配置格式不正确,已保留原始数据")?;
-    if required.as_object().unwrap().keys().any(|key| !present.contains_key(key)) {
+    const OPTIONAL_KEYS: &[&str] = &["remoteLinks"];
+    if required
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|key| !OPTIONAL_KEYS.contains(&key.as_str()) && !present.contains_key(key))
+    {
         return Err("同步配置不完整,已保留原始数据,请恢复设置".into());
     }
     let profile: SyncProfile = serde_json::from_value(value)
@@ -177,6 +187,16 @@ mod tests {
         incomplete.as_object_mut().unwrap().remove("relayId");
         store.set_setting(PROFILE_KEY, &incomplete.to_string()).unwrap();
         assert!(load(&store).is_err());
+
+        // 旧版配置缺可选新增字段 remoteLinks 时必须平滑升级为 false，不报损坏。
+        let mut legacy = serde_json::to_value(SyncProfile::from_config(&Config::default())).unwrap();
+        legacy.as_object_mut().unwrap().remove("remoteLinks");
+        store.set_setting(PROFILE_KEY, &legacy.to_string()).unwrap();
+        let loaded = load(&store).unwrap();
+        let mut cfg = Config::default();
+        cfg.sync_remote_links = true;
+        loaded.apply_to(&mut cfg);
+        assert!(!cfg.sync_remote_links);
     }
 
     #[test]

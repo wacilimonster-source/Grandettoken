@@ -64,16 +64,16 @@ fn save_all(all: &HashMap<String, Stash>) -> Result<(), String> {
 }
 
 /// 首次接入时记录原值；已记录过就不覆盖（用户后来自己改的值不该被当成「原值」）。
-pub(super) fn capture(client: &str, vals: Stash) {
+pub(super) fn capture(client: &str, vals: Stash) -> Result<(), String> {
     if vals.is_empty() {
-        return;
+        return Ok(());
     }
     let mut all = load_all();
     if all.contains_key(client) {
-        return;
+        return Ok(());
     }
     all.insert(client.to_string(), vals);
-    let _ = save_all(&all);
+    save_all(&all)
 }
 
 /// 读原值但不从文件里取走：写入成功后才 `take`。

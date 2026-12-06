@@ -85,9 +85,6 @@ pub struct CaptureRequest {
     pub auth_redirect_prefixes: Vec<String>,
     #[serde(default)]
     pub window_title: Option<String>,
-    /// 换号：先清旧 Cookie/本地存储，再开登录窗（Qoder 网页账号切换）。
-    #[serde(default)]
-    pub switch: bool,
 }
 
 fn default_timeout_sec() -> u64 {
@@ -198,7 +195,14 @@ pub fn spawn_capture(
     }
     let mut child = cmd.spawn().map_err(|e| format!("拉起抓包子进程失败: {e}"))?;
     #[cfg(windows)]
-    let _job = assign_kill_on_close(&child);
+    let _job = match assign_kill_on_close(&child) {
+        Some(job) => job,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("绑定抓包子进程保护失败，已终止子进程".into());
+        }
+    };
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin
@@ -207,12 +211,13 @@ pub fn spawn_capture(
             .map_err(|e| format!("写入抓包管道失败: {e}"))?;
     }
     // 父进程侧超时：子进程被网页对话框/脚本卡住时，必须收尸，不能无限等 stdout。
-    let mut stdout = child.stdout.take();
+    let stdout = child.stdout.take();
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
+        const MAX_CAPTURE_RESULT_BYTES: u64 = 2 * 1024 * 1024;
         let mut buf = String::new();
-        if let Some(ref mut out) = stdout {
-            let _ = out.read_to_string(&mut buf);
+        if let Some(out) = stdout {
+            let _ = out.take(MAX_CAPTURE_RESULT_BYTES).read_to_string(&mut buf);
         }
         let _ = tx.send(buf);
     });
@@ -304,14 +309,12 @@ mod tests {
             result_prefix: None,
             auth_redirect_prefixes: Vec::new(),
             window_title: None,
-            switch: true,
         };
         let encoded = serde_json::to_string(&req).expect("encode req");
         let decoded: CaptureRequest = serde_json::from_str(&encoded).expect("decode req");
         assert_eq!(decoded.timeout_sec, 90);
         assert_eq!(decoded.account.as_deref(), Some("012345-ABCDEF"));
         assert_eq!(decoded.required_cookie_names, ["fixture_session"]);
-        assert!(decoded.switch);
 
         let res = CaptureResult::err("workbuddy", "cancelled");
         let r_enc = serde_json::to_string(&res).expect("encode res");

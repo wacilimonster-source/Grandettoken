@@ -216,6 +216,13 @@ gt-relay-<随机>（Secret Gist）
 - `total = done + pending`；`unsupported` / `unknown` 不计入分母。
 - **不得**拿任意一个来源的 `done`/`total` 冒充全组统计；手机必须按合并后的 items 重算。
 
+### 5.7 remoteLinks（可选，向后兼容）
+
+- 可选数组，默认缺省为空（旧版客户端忽略）；单来源上限 16 条。
+- 每条包含 `id`、`kind`（`zcode` / `antigravity`）、`label`、`host`、`url`、`enabled`、`accountHint`、`updatedAt`。
+- `url` 必须为 `https://` 且命中白名单域名：`zcode` 仅允许 `zcode.z.ai/remote...`；`antigravity` 允许 `antigravity.google.com` 或 `accounts.google.com/AccountChooser`（其 `continue` 参数必须指向 `antigravity.google.com`）。
+- 合并键为 `(source, id)`，多台电脑并行保留并标注 `host`；部分来源失败时 `retainMissing` 保留旧条目并标 `stale`。
+
 ---
 
 ## 6. 合并

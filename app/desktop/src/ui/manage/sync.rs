@@ -381,6 +381,55 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: SyncCtx<'a>) -> Element<'a, Msg> {
             );
         }
         pub_col = pub_col.push(int_row);
+
+        // 远程访问链接同步开关与本机探测摘要
+        let remote_on = p.map(|p| p.remote_links_enabled).unwrap_or(ctx.cfg.sync_remote_links);
+        let mut remote_sec = column![
+            row![
+                text("同步远程访问链接（ZCode / Antigravity）")
+                    .size(body_px(11.0, u))
+                    .color(t.tx2),
+                Space::with_width(Length::Fill),
+                switch(t, u, remote_on, Msg::SyncToggleRemoteLinks(!remote_on)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+            text("经个人同步组加密传输；Antigravity 链接含登录邮箱以自动匹配账号，变更时自动同步。")
+                .size(body_px(9.5, u))
+                .color(t.tx4),
+        ]
+        .spacing(4);
+        if let Some(links) = p.map(|p| &p.remote_links) {
+            if links.is_empty() {
+                remote_sec = remote_sec.push(
+                    text("本机暂未检测到 ZCode 或 Antigravity 远程访问配置")
+                        .size(body_px(10.0, u))
+                        .color(t.tx4),
+                );
+            } else {
+                for link in links {
+                    let state_text = if link.enabled { "已就绪" } else { "未开启" };
+                    let hint = if link.account_hint.is_empty() {
+                        format!("{} · {} ({})", link.label, link.host, state_text)
+                    } else {
+                        format!("{} · {} · {} ({})", link.label, link.host, link.account_hint, state_text)
+                    };
+                    remote_sec = remote_sec.push(
+                        row![
+                            text(hint).size(body_px(10.0, u)).color(t.tx2),
+                            Space::with_width(Length::Fill),
+                            button(text("复制链接").size(body_px(9.5, u)))
+                                .on_press(Msg::CopyText(link.url.clone()))
+                                .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                                .padding([2, 6]),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    );
+                }
+            }
+        }
+        pub_col = pub_col.push(remote_sec);
         if !st.diag_output.is_empty() {
             pub_col = pub_col.push(
                 container(

@@ -1064,10 +1064,11 @@ pub fn qoder_pick(body: &serde_json::Value) -> QoderPick {
         match status {
             "CLAIMABLE" => {
                 if pick.claim_id.is_none() {
-                    pick.claim_id = c
-                        .get("campaignId")
-                        .and_then(|i| i.as_str())
-                        .map(String::from);
+                    pick.claim_id = c.get("campaignId").and_then(|i| {
+                        i.as_str()
+                            .map(String::from)
+                            .or_else(|| i.as_i64().map(|n| n.to_string()))
+                    });
                     pick.amount = qoder_benefit_amount(c);
                 }
             }

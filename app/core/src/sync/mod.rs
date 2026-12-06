@@ -32,7 +32,7 @@ pub use gist::{GetOutcome, GistClient, GistFile, GistLoad};
 pub use merge::{merge_snapshots, MergedSnapshot};
 pub use model::{
     ChannelKind, ChannelSnapshot, CheckinItem, CheckinSnapshot, CheckinStatus, HistoryPoint,
-    OtherMoney, SyncSnapshot, TotalsSnapshot,
+    OtherMoney, RemoteLinkSnapshot, SyncSnapshot, TotalsSnapshot,
 };
 pub use platform::platform_id_for;
 pub use publish::{

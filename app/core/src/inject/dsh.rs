@@ -465,11 +465,17 @@ pub(super) fn dsh_model_merged(lines: &[String], old: &crate::yamledge::Node, ou
     out
 }
 
-/// 去掉行首 `n` 个缩进空格(行尾先剥掉)。
+/// 去掉行首最多 `n` 个 ASCII 缩进空格(行尾先剥掉)。
+/// 禁止按字节切片:低缩进中文/多字节注释行会在非 char boundary 处 panic。
 pub(super) fn dsh_strip_lead(raw: &str, n: usize) -> String {
-    let c = raw.trim_end_matches('\n').trim_end_matches('\r');
-    let cut = c.len().min(n);
-    c[cut..].to_string()
+    let mut c = raw.trim_end_matches('\n').trim_end_matches('\r');
+    for _ in 0..n {
+        match c.strip_prefix(' ') {
+            Some(rest) => c = rest,
+            None => break,
+        }
+    }
+    c.to_string()
 }
 
 /// route 那一段必须是块式 mapping:空值(null)替它补一个冒号行,标量值一律放弃。

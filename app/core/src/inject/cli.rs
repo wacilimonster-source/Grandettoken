@@ -252,23 +252,22 @@ pub(super) fn write_claude_code_site(site: &Site, cfg: &CliTargetConfig) -> Resu
             ..Default::default()
         });
     }
-    if !prev_ours {
-        // 值级 stash（5C）：用户自己的 model / 分层 env / **原来的 endpoint** 都要还回去。
-        // 只存非密钥值 —— AUTH_TOKEN 不记，断开时按「删掉」处理。
-        let mut refs: Vec<String> = vec![
-            "model".into(),
-            "env.ANTHROPIC_MODEL".into(),
-            "env.ANTHROPIC_BASE_URL".into(),
-        ];
-        for k in CLAUDE_TIER_ENV.iter().chain(CLAUDE_EXTRA_ENV.iter()) {
-            refs.push(format!("env.{k}"));
-        }
-        let r: Vec<&str> = refs.iter().map(|s| s.as_str()).collect();
-        inject_stash::capture(
-            Client::ClaudeCode.id(),
-            inject_stash::snapshot_json(Some(&before), &r),
-        );
+    // 值级 stash（5C）：用户自己的 model / 分层 env / 原来的 endpoint 都要还回去。
+    // capture 内部幂等（已记录过则不覆盖），不依赖 prev_ours 猜测，避免既有自定义/同厂商配置被漏记。
+    // 只存非密钥值 —— AUTH_TOKEN 不记，断开时按「删掉」处理。
+    let mut refs: Vec<String> = vec![
+        "model".into(),
+        "env.ANTHROPIC_MODEL".into(),
+        "env.ANTHROPIC_BASE_URL".into(),
+    ];
+    for k in CLAUDE_TIER_ENV.iter().chain(CLAUDE_EXTRA_ENV.iter()) {
+        refs.push(format!("env.{k}"));
     }
+    let r: Vec<&str> = refs.iter().map(|s| s.as_str()).collect();
+    inject_stash::capture(
+        Client::ClaudeCode.id(),
+        inject_stash::snapshot_json(Some(&before), &r),
+    )?;
     let mut managed = json!({
         "ANTHROPIC_BASE_URL": cfg.anthropic_base_url,
         "ANTHROPIC_AUTH_TOKEN": cfg.api_key,
@@ -343,7 +342,13 @@ pub(super) fn remove_claude_code_site(site: &Site, cfg: &CliTargetConfig) -> Res
         }
     }
     let stash = inject_stash::take(Client::ClaudeCode.id());
-    inject_stash::restore_json(obj, &stash);
+    if stash.is_empty() {
+        if obj.get("model").and_then(Value::as_str) == Some(cfg.model.as_str()) {
+            obj.remove("model");
+        }
+    } else {
+        inject_stash::restore_json(obj, &stash);
+    }
     if obj.get("env").is_some_and(|e| e.as_object().is_some_and(Map::is_empty)) {
         obj.remove("env");
     }
@@ -435,7 +440,7 @@ pub(super) fn write_codex_site(site: &Site, cfg: &CliTargetConfig) -> Result<Sit
         );
         let (_, prev_model, _, _) = codex_parse_state(&raw);
         vals.insert("model".into(), prev_model.map(Value::String).unwrap_or(Value::Null));
-        inject_stash::capture(Client::Codex.id(), vals);
+        inject_stash::capture(Client::Codex.id(), vals)?;
     }
     let (next, changed) = codex_apply_toml(&raw, cfg);
     if !changed {
@@ -798,7 +803,7 @@ pub(super) fn write_opencode_site(site: &Site, cfg: &CliTargetConfig) -> Result<
         inject_stash::capture(
             Client::OpenCode.id(),
             inject_stash::snapshot_json(Some(&before), &["model", "small_model"]),
-        );
+        )?;
     }
 
     for container in oc_containers(obj) {

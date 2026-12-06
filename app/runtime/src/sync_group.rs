@@ -110,7 +110,7 @@ impl AppRuntime {
         let gist_id = outcome.gist_id.clone();
         let source = outcome.source.clone();
         self.save_sync_fields(move |c| {
-            c.sync_enabled = true;
+            // 保留用户原有的 sync_enabled 开关，避免暂停自动同步时因轮换密钥而静默恢复上传。
             c.sync_relay_id = Some(gist_id.clone());
             c.sync_source = Some(source.clone());
             c.sync_key_epoch = 0;

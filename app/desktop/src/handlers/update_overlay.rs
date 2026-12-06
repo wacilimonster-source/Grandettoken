@@ -128,11 +128,41 @@ impl DesktopApp {
                     async move {
                         let prepared = maintenance.prepare_update(&version, &url, &sig).await?;
                         prepared.launch_with(|path| {
-                            std::process::Command::new(path)
-                                .arg("/S")
-                                .spawn()
-                                .map(|_| ())
-                                .map_err(|e| format!("启动安装包失败：{e}"))
+                            #[cfg(windows)]
+                            {
+                                use std::os::windows::process::CommandExt;
+                                // 分离进程组并尝试脱离父 Job，避免安装器被父进程退出或自身清理流程牵连。
+                                const DETACHED_PROCESS: u32 = 0x0000_0008;
+                                const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+                                const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+                                let mut cmd = std::process::Command::new(path);
+                                cmd.arg("/S").creation_flags(
+                                    DETACHED_PROCESS
+                                        | CREATE_NEW_PROCESS_GROUP
+                                        | CREATE_BREAKAWAY_FROM_JOB,
+                                );
+                                match cmd.spawn() {
+                                    Ok(_) => return Ok(()),
+                                    Err(_) => {
+                                        let mut fallback = std::process::Command::new(path);
+                                        fallback.arg("/S").creation_flags(
+                                            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+                                        );
+                                        return fallback
+                                            .spawn()
+                                            .map(|_| ())
+                                            .map_err(|e| format!("启动安装包失败：{e}"));
+                                    }
+                                }
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                std::process::Command::new(path)
+                                    .arg("/S")
+                                    .spawn()
+                                    .map(|_| ())
+                                    .map_err(|e| format!("启动安装包失败：{e}"))
+                            }
                         })
                     },
                     Msg::UpdateInstalled,

@@ -15,8 +15,8 @@ use serde::Serialize;
 use super::builder::build_totals;
 use super::error::{SyncError, CONFLICT};
 use super::model::{
-    ChannelSnapshot, CheckinItem, CheckinSnapshot, CheckinStatus, HistoryPoint, SyncSnapshot,
-    TotalsSnapshot, MAX_HISTORY,
+    ChannelSnapshot, CheckinItem, CheckinSnapshot, CheckinStatus, HistoryPoint, RemoteLinkSnapshot,
+    SyncSnapshot, TotalsSnapshot, MAX_HISTORY,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +25,8 @@ pub struct MergedSnapshot {
     pub channels: Vec<ChannelSnapshot>,
     pub checkin: Option<CheckinSnapshot>,
     pub totals: TotalsSnapshot,
+    #[serde(default)]
+    pub remote_links: Vec<RemoteLinkSnapshot>,
     pub sources: usize,
     /// 解密失败或载荷不合法、被跳过的文件（手机端诊断用）。
     pub failed_sources: Vec<String>,
@@ -121,6 +123,7 @@ pub fn merge_snapshots(
 
     let checkin = merge_checkin(&deduped);
     let totals = build_totals(&merged_channels);
+    let remote_links = merge_remote_links(&deduped);
     let generated_at = deduped.iter().map(|s| s.at).max().unwrap_or(0);
     let stale_channels = merged_channels.iter().filter(|c| c.stale).count();
 
@@ -128,11 +131,29 @@ pub fn merge_snapshots(
         channels: merged_channels,
         checkin,
         totals,
+        remote_links,
         sources: deduped.len(),
         failed_sources,
         generated_at,
         stale_channels,
     })
+}
+
+fn merge_remote_links(snapshots: &[&SyncSnapshot]) -> Vec<RemoteLinkSnapshot> {
+    let mut picked: BTreeMap<(String, String), RemoteLinkSnapshot> = BTreeMap::new();
+    for snap in snapshots {
+        for link in &snap.remote_links {
+            let mut item = link.clone();
+            item.source = snap.source.clone();
+            item.stale = false;
+            picked.insert((snap.source.clone(), link.id.clone()), item);
+        }
+    }
+    let mut out: Vec<RemoteLinkSnapshot> = picked.into_values().collect();
+    out.sort_by(|a, b| {
+        (a.kind, &a.host, &a.id, &a.source).cmp(&(b.kind, &b.host, &b.id, &b.source))
+    });
+    out
 }
 
 fn wins(cand_at: i64, cand_src: &str, cur_at: i64, cur_src: &str) -> bool {
@@ -262,6 +283,7 @@ mod tests {
             channels,
             checkin: None,
             totals: TotalsSnapshot::default(),
+            remote_links: vec![],
         }
     }
 
@@ -335,5 +357,42 @@ mod tests {
         let m = merge_snapshots(&[a, b], vec![]).unwrap();
         assert_eq!(m.channels[0].remaining.as_deref(), Some("20"));
         assert!(m.channels[0].stale);
+    }
+
+    #[test]
+    fn remote_links_merge_per_source_and_sort_deterministically() {
+        use crate::remote_links::RemoteLinkKind;
+        let mut a = snap("s_0123456789abcdef0123456789abcdef", 1, vec![]);
+        a.remote_links.push(RemoteLinkSnapshot {
+            id: "antigravity".into(),
+            kind: RemoteLinkKind::Antigravity,
+            label: "Antigravity".into(),
+            host: "PC-A".into(),
+            url: "https://antigravity.google.com/r/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee-v2".into(),
+            enabled: true,
+            account_hint: "a***@example.com".into(),
+            updated_at: 100,
+            source: String::new(),
+            stale: false,
+        });
+        let mut b = snap("s_0123456789abcdef0123456789abcdee", 1, vec![]);
+        b.remote_links.push(RemoteLinkSnapshot {
+            id: "zcode".into(),
+            kind: RemoteLinkKind::Zcode,
+            label: "ZCode".into(),
+            host: "PC-B".into(),
+            url: "https://zcode.z.ai/remote/v4?sid=d_123456&mid=11111111-2222-3333-4444-555555555555".into(),
+            enabled: true,
+            account_hint: String::new(),
+            updated_at: 200,
+            source: String::new(),
+            stale: false,
+        });
+        let m = merge_snapshots(&[a, b], vec![]).unwrap();
+        assert_eq!(m.remote_links.len(), 2);
+        assert_eq!(m.remote_links[0].kind, RemoteLinkKind::Zcode);
+        assert_eq!(m.remote_links[0].source, "s_0123456789abcdef0123456789abcdee");
+        assert_eq!(m.remote_links[1].kind, RemoteLinkKind::Antigravity);
+        assert_eq!(m.remote_links[1].source, "s_0123456789abcdef0123456789abcdef");
     }
 }

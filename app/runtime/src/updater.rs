@@ -87,11 +87,40 @@ fn checked_update_size(current: usize, chunk: usize) -> Result<usize, String> {
 
 pub fn parse_semver(v: &str) -> Option<(u64, u64, u64)> {
     let s = v.trim().trim_start_matches('v');
-    let mut parts = s.split('.');
+    let (core, pre) = match s.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (s, None),
+    };
+    if let Some(p) = pre {
+        if p.is_empty()
+            || p.contains("..")
+            || !p
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        {
+            return None;
+        }
+    }
+    let mut parts = core.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.split('-').next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
     Some((major, minor, patch))
+}
+
+fn safe_version_for_filename(version: &str) -> Result<&str, String> {
+    let trimmed = version.trim();
+    if parse_semver(trimmed).is_none()
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return Err(format!("非法更新版本号: {trimmed}"));
+    }
+    Ok(trimmed)
 }
 
 pub fn is_newer(remote: &str, current: &str) -> bool {
@@ -140,10 +169,6 @@ impl AppRuntime {
             }
         }
         let now = now_ts();
-        let _ = self
-            .save_config_off_main(move |c| c.last_check_at = Some(now))
-            .await;
-
         let resp = match self.fetcher.http.get(LATEST_JSON_URL).send().await {
             Ok(r) => r,
             Err(e) => {
@@ -154,6 +179,13 @@ impl AppRuntime {
                 };
             }
         };
+        if !resp.status().is_success() {
+            return UpdateState {
+                checked_now: true,
+                error: Some(format!("检查更新失败: HTTP {}", resp.status().as_u16())),
+                ..UpdateState::idle(current_version)
+            };
+        }
         let manifest = match resp.json::<LatestManifest>().await {
             Ok(m) => m,
             Err(e) => {
@@ -164,6 +196,10 @@ impl AppRuntime {
                 };
             }
         };
+        // 仅在成功获取并解析清单后记录本次检查时间，避免一次断网导致 24h 内不再自动检查。
+        let _ = self
+            .save_config_off_main(move |c| c.last_check_at = Some(now))
+            .await;
         if !is_newer(&manifest.version, current_version)
             || (!force && skipped.as_deref() == Some(manifest.version.as_str()))
         {
@@ -250,7 +286,12 @@ impl AppRuntime {
         }
         verify_installer_signature(&buf, sig_b64)?;
 
-        let out = std::env::temp_dir().join(format!("Grandettoken_{version}_x64-setup.exe"));
+        let safe_ver = safe_version_for_filename(version)?;
+        let temp_dir = std::env::temp_dir();
+        let out = temp_dir.join(format!("Grandettoken_{safe_ver}_x64-setup.exe"));
+        if out.parent() != Some(temp_dir.as_path()) {
+            return Err("安装包临时路径越界".into());
+        }
         std::fs::write(&out, &buf).map_err(|e| format!("写入安装包失败: {e}"))?;
         Ok(out)
     }
@@ -445,5 +486,15 @@ mod tests {
         let rt = runtime("prepare-exit");
         rt.begin_maintenance().expect("reserve exit").prepare_exit().await.expect("ready to quit");
         assert!(rt.acquire_injecting().is_err());
+    }
+
+    #[test]
+    fn parse_semver_rejects_path_traversal_versions() {
+        assert_eq!(parse_semver("0.4.1"), Some((0, 4, 1)));
+        assert_eq!(parse_semver("0.4.1-beta.1"), Some((0, 4, 1)));
+        assert_eq!(parse_semver("1.2.3-/../../evil"), None);
+        assert_eq!(parse_semver("1.2.3-..\\evil"), None);
+        assert!(safe_version_for_filename("1.2.3-/../../evil").is_err());
+        assert!(safe_version_for_filename("0.4.1").is_ok());
     }
 }

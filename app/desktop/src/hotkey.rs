@@ -142,7 +142,28 @@ pub fn parse(accel: &str) -> Result<(Modifiers, Code), String> {
         return Err("快捷键至少要有一个修饰键（Ctrl/Alt/Shift/Win）".into());
     }
     let code = code.ok_or_else(|| format!("快捷键缺少主键: {accel}"))?;
+    if is_reserved_system_hotkey(mods, code) {
+        return Err("不能占用系统常用快捷键（如 Ctrl+C/V/X/A/Z/Y/S 或 Alt+F4）".into());
+    }
     Ok((mods, code))
+}
+
+fn is_reserved_system_hotkey(mods: Modifiers, code: Code) -> bool {
+    if mods == Modifiers::CONTROL
+        && matches!(
+            code,
+            Code::KeyC
+                | Code::KeyV
+                | Code::KeyX
+                | Code::KeyA
+                | Code::KeyZ
+                | Code::KeyY
+                | Code::KeyS
+        )
+    {
+        return true;
+    }
+    mods == Modifiers::ALT && code == Code::F4
 }
 
 fn parse_code(token: &str) -> Result<Code, String> {

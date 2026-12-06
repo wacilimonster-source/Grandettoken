@@ -313,6 +313,31 @@ impl AppRuntime {
         self.write_config_locked(next).await
     }
 
+    /// 在同一 `cfg_write` 临界区内原子写入主配置与独立同步档案，防止并发旧快照覆盖新同步组。
+    pub(crate) async fn save_config_and_sync_profile(
+        &self,
+        mutate: impl FnOnce(&mut Config),
+    ) -> Result<Config, String> {
+        self.refuse_if_config_broken()?;
+        let _ser = self.cfg_write.lock().await;
+        let mut next = lock_rw(&self.config).clone();
+        mutate(&mut next);
+        let saved = self.write_config_locked(next).await?;
+        self.write_sync_profile_locked(&saved).await?;
+        Ok(saved)
+    }
+
+    pub(crate) async fn write_sync_profile_locked(&self, cfg: &Config) -> Result<(), String> {
+        let store = self.store.clone();
+        let profile = tokenscope_core::sync::profile::SyncProfile::from_config(cfg);
+        tokio::task::spawn_blocking(move || {
+            let s = lock_rw(&store);
+            tokenscope_core::sync::profile::save(&s, &profile)
+        })
+        .await
+        .map_err(|e| format!("保存同步档案任务失败: {e}"))?
+    }
+
     /// 原样写入整份配置（UI 已在内存里做过乐观更新，失败时由调用方回滚）。
     pub async fn save_config_exact(&self, next: Config) -> Result<Config, String> {
         self.refuse_if_config_broken()?;

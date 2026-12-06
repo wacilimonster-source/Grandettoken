@@ -1,5 +1,8 @@
 # Scan the repo for anything resembling a real credential before pushing.
 # ASCII-only, same encoding reason as the other scripts.
+param(
+  [switch]$SelfTest
+)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -12,7 +15,7 @@ $root = Split-Path -Parent $PSScriptRoot
 # .gitignore cannot prevent. The name check also works when the file cannot be
 # read as text (a real key is often binary or UTF-16), so it must not depend on
 # the reader below.
-$keyExt = @('.key', '.pem', '.pfx', '.p12', '.ppk', '.jks', '.keystore', '.minisign', '.secret')
+$keyExt = @('.key', '.pem', '.pfx', '.p12', '.ppk', '.jks', '.keystore', '.minisign', '.secret', '.dpapi')
 # A name that mentions credentials can still be legitimate repo source. Exactly two
 # files here do, and both sit on the guard side of the fence rather than holding key
 # material (relative paths, formatted exactly as the HIT lines below print them):
@@ -84,7 +87,7 @@ $patterns = @(
   'ghp_[A-Za-z0-9]{36}',
   'github_pat_[A-Za-z0-9_]{20,}',
   'AKIA[0-9A-Z]{16}',
-  'eyJ[A-Za-z0-9_]{10,}\.eyJ[A-Za-z0-9_]{10,}',
+  'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}',
   # A bare minisign private-key marker: the words "secret" and "key" separated by
   # whitespace. Written as \s+ rather than a literal space on purpose - this file
   # has to name the phrase somewhere, and the escaped form keeps the scanner from
@@ -133,26 +136,53 @@ $knownFixtures = @(
   'password=mysecretpass'
 )
 
-# Skip a hit when it is part of one of the known fixtures. Reported, not silent.
-#
-# Matching is fiddly because the patterns capture only a SLICE, and the slice may
-# carry a prefix the fixture does not have:
-#   pattern `token = "..."`  -> capture `token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9`
-#   pattern `eyJ...\.eyJ...` -> capture `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIi...`
-#   the fixture itself       -> `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIi....dozjgN...`
-# Neither plain containment direction covers the first case (the capture has extra
-# text the fixture lacks). So compare on the fixture's DISTINCTIVE HEAD: if the
-# capture contains the first N characters of a fixture, it is that fixture's text.
-# N is small enough that a JWT header (always `{"alg":...,"typ":"JWT"}`) is well
-# inside it, and long enough that a real credential will not accidentally contain it.
-$fixtureHead = 24
-function Test-KnownFixture([string]$value) {
+# Skip a hit ONLY when the EXACT full fixture string appears at the match site.
+# Never match on a short prefix (e.g. 24 chars of a HS256 JWT header), which would
+# silently allow every real HS256 JWT through.
+function Test-KnownFixture([string]$value, [string]$content, [int]$index) {
   $v = $value.Trim()
   foreach ($f in $knownFixtures) {
-    $head = $f.Substring(0, [Math]::Min($fixtureHead, $f.Length))
-    if ($v.Contains($head) -or $f.Contains($v)) { return $true }
+    if ($v -eq $f -or $v.Contains($f)) { return $true }
+    if ($content) {
+      $start = [Math]::Max(0, $index - 32)
+      $end = [Math]::Min($content.Length, $index + $value.Length + $f.Length + 8)
+      $window = $content.Substring($start, $end - $start)
+      if ($window.Contains($f)) { return $true }
+    }
   }
   return $false
+}
+
+if ($SelfTest) {
+  $realLikeJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9' + '.eyJzdWIiOiJyZWFsX3VzZXIifQ.' + 'realLikeSignature0123456789ABCDEF'
+  $jwtLine = 'token = "' + $realLikeJwt + '"'
+  $jwtCaught = $false
+  foreach ($p in $patterns) {
+    foreach ($m in [regex]::Matches($jwtLine, $p)) {
+      if (-not (Test-KnownFixture $m.Value $jwtLine $m.Index)) {
+        $jwtCaught = $true
+      }
+    }
+  }
+  if (-not $jwtCaught) {
+    Write-Host 'FAIL self-test: real-shaped HS256 JWT was not flagged'
+    exit 1
+  }
+  $fixtureLine = 'token = "' + $knownFixtures[0] + '"'
+  foreach ($p in $patterns) {
+    foreach ($m in [regex]::Matches($fixtureLine, $p)) {
+      if (-not (Test-KnownFixture $m.Value $fixtureLine $m.Index)) {
+        Write-Host 'FAIL self-test: known JWT fixture was not allowed'
+        exit 1
+      }
+    }
+  }
+  if (-not (Get-KeyNameReason 'release-password.dpapi' '\release-password.dpapi')) {
+    Write-Host 'FAIL self-test: .dpapi file was not flagged'
+    exit 1
+  }
+  Write-Host 'PASS scan-secrets self-test'
+  exit 0
 }
 
 # The same key as Tauri takes it (TAURI_SIGNING_PRIVATE_KEY): base64 of the WHOLE
@@ -206,7 +236,7 @@ foreach ($f in $files) {
   if (-not $c) { continue }
   foreach ($p in $patterns) {
     foreach ($m in [regex]::Matches($c, $p)) {
-      if (Test-KnownFixture $m.Value) {
+      if (Test-KnownFixture $m.Value $c $m.Index) {
         $skipped++
         continue
       }
@@ -244,6 +274,10 @@ Write-Host ""
 # exactly the same.
 if ($skipped -gt 0) {
   Write-Host ("skipped {0} known test fixture(s) (see `$knownFixtures in this script)" -f $skipped)
+}
+if ($files.Count -eq 0) {
+  Write-Host 'FAIL no files scanned - refusing to report CLEAN.'
+  exit 2
 }
 if ($hits -eq 0) {
   Write-Host "CLEAN - no credential-like strings found."

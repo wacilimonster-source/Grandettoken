@@ -25,8 +25,7 @@ pub fn pack_label_zh(raw: &str) -> String {
     let upper = s.to_ascii_uppercase();
     // campaignKey：ACT-YYYYMMDD-N
     if let Some(rest) = upper.strip_prefix("ACT-") {
-        if rest.len() >= 8 {
-            let (date, _) = rest.split_at(8);
+        if let Some(date) = rest.get(..8) {
             if date.bytes().all(|b| b.is_ascii_digit()) {
                 return format!("活动积分包 · {}-{}-{}", &date[0..4], &date[4..6], &date[6..8]);
             }
@@ -70,4 +69,17 @@ pub fn pack_label_zh(raw: &str) -> String {
         }
     }
     format!("积分包 · {s}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pack_label_zh;
+
+    #[test]
+    fn act_prefix_with_multibyte_chars_does_not_panic() {
+        assert_eq!(pack_label_zh("ACT-20261206-1"), "活动积分包 · 2026-12-06");
+        assert_eq!(pack_label_zh("ACT-あああ"), "积分包 · ACT-あああ");
+        assert_eq!(pack_label_zh("ACT-가나다라"), "积分包 · ACT-가나다라");
+        assert_eq!(pack_label_zh("ACT-ＡＢＣＤ"), "积分包 · ACT-ＡＢＣＤ");
+    }
 }

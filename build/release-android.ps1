@@ -72,12 +72,14 @@ function Invoke-Build {
   $env:GRANDETTOKEN_ANDROID_VERSION_NAME = $Version
   $env:GRANDETTOKEN_ANDROID_VERSION_CODE = "$code"
   $env:GRANDETTOKEN_ANDROID_KEY_ALIAS = $channel.keyAlias
+  $env:GRANDETTOKEN_ANDROID_ALLOW_TEST_UPDATE_URL = 'false'
+  Remove-Item Env:\GRANDETTOKEN_ANDROID_UPDATE_MANIFEST_URL -ErrorAction SilentlyContinue
   $storePass = Get-KeystorePassword $material
   $env:GRANDETTOKEN_ANDROID_STORE_PASSWORD = $storePass
   $env:GRANDETTOKEN_ANDROID_KEY_PASSWORD = $storePass
   Push-Location android
   try {
-    Invoke-Native 'gradle test + assembleRelease' { .\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --console=plain }
+    Invoke-Native 'gradle test + assembleRelease' { .\gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleRelease --console=plain }
   } finally {
     Pop-Location
     $storePass = $null
@@ -90,6 +92,10 @@ function Invoke-Build {
   $badging = (Get-NativeText 'aapt' { & (Join-Path $tools 'aapt.exe') dump badging $built }) -split "`n" | Select-Object -First 1
   foreach ($want in @("name='$($channel.package)'", "versionCode='$code'", "versionName='$Version'")) {
     if ($badging -notlike "*$want*") { throw "APK badging lacks $want" }
+  }
+  $manifestTree = Get-NativeText 'aapt xmltree' { & (Join-Path $tools 'aapt.exe') dump xmltree $built AndroidManifest.xml }
+  if ($manifestTree -match 'usesCleartextTraffic\(.*?\)=\(type 0x12\)0xffffffff') {
+    throw 'Release APK must not enable usesCleartextTraffic'
   }
   $certs = Get-NativeText 'apksigner' { & (Join-Path $tools 'apksigner.bat') verify --print-certs $built }
   $cert = @([regex]::Matches($certs, 'certificate SHA-256 digest: ([0-9a-f]+)') | ForEach-Object { $_.Groups[1].Value })

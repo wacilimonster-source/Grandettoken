@@ -19,7 +19,7 @@ const fs = require("fs");
 const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
-const TEXT_EXT = /\.(md|rs|js|mjs|cjs|ts|kt|kts|gradle|html?|css|json|ya?ml|toml|ps1|psm1|py|sh|xml|svg|txt|c|h|S|properties)$/;
+const TEXT_EXT = /\.(md|rs|js|mjs|cjs|ts|kt|kts|gradle|html?|css|json|ya?ml|toml|ps1|psm1|py|sh|xml|svg|txt|c|h|S|properties|nsi|nsh|manifest)$/;
 const TEXT_NAMES = new Set([".gitignore", ".gitattributes", "LICENSE"]);
 const MAX_REPORT = 5;
 

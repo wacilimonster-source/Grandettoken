@@ -1,11 +1,64 @@
 package com.wacil.grandettoken.sync.sync
 
+import java.net.URI
+import java.net.URLDecoder
+
 /**
  * 跨来源合并：按 platformId 取最新整条记录，不跨来源拼接、不求和。
  * 与 contract/README.md 第 6 节一致。
  */
 object SyncMerge {
     private val platformPattern = Regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+    private const val MAX_REMOTE_LINKS = 16
+    private const val MAX_REMOTE_URL_CHARS = 1024
+
+    fun isValidRemoteUrl(kind: RemoteLinkKind, raw: String): Boolean {
+        if (raw.isEmpty() || raw.length > MAX_REMOTE_URL_CHARS) return false
+        if (raw.any { it.isISOControl() || it.isWhitespace() }) return false
+        val uri = try {
+            URI(raw)
+        } catch (_: Exception) {
+            return false
+        }
+        if (uri.scheme?.lowercase() != "https") return false
+        if (!uri.rawUserInfo.isNullOrEmpty()) return false
+        val host = uri.host?.lowercase() ?: return false
+        val path = uri.rawPath.orEmpty()
+        return when (kind) {
+            RemoteLinkKind.Zcode -> host == "zcode.z.ai" && path.startsWith("/remote")
+            RemoteLinkKind.Antigravity -> when {
+                host == "antigravity.google.com" -> path == "/" || path.startsWith("/r/")
+                host == "accounts.google.com" && path == "/AccountChooser" -> {
+                    val cont = extractQueryParam(uri.rawQuery, "continue") ?: return false
+                    if (!isValidRemoteUrl(RemoteLinkKind.Antigravity, cont)) return false
+                    val innerHost = try {
+                        URI(cont).host?.lowercase()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    innerHost == "antigravity.google.com"
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun extractQueryParam(rawQuery: String?, key: String): String? {
+        if (rawQuery.isNullOrEmpty()) return null
+        for (pair in rawQuery.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val k = pair.substring(0, idx)
+            if (k == key) {
+                return try {
+                    URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+        return null
+    }
 
     fun validate(snap: SyncSnapshot): Boolean {
         if (snap.v != 1) return false
@@ -43,6 +96,15 @@ object SyncMerge {
             if (ck.items.size > 64) return false
             if (ck.done > ck.total || ck.total > ck.items.size) return false
             if (ck.items.any { it.itemId.isEmpty() || it.observedAt <= 0 }) return false
+        }
+        if (snap.remoteLinks.size > MAX_REMOTE_LINKS) return false
+        for (link in snap.remoteLinks) {
+            if (!platformPattern.matches(link.id)) return false
+            if (link.label.isBlank() || link.label.length > 40) return false
+            if (link.host.isBlank() || link.host.length > 40) return false
+            if (link.accountHint.length > 64) return false
+            if (link.updatedAt <= 0) return false
+            if (!isValidRemoteUrl(link.kind, link.url)) return false
         }
         return true
     }
@@ -108,14 +170,31 @@ object SyncMerge {
 
         val checkin = mergeCheckin(bySource.values)
         val totals = recomputeTotals(channels)
+        val remoteLinks = mergeRemoteLinks(bySource.values)
         return MergedSnapshot(
             channels = channels,
             checkin = checkin,
             totals = totals,
+            remoteLinks = remoteLinks,
             sources = bySource.size,
             failedSources = failed.distinct(),
             generatedAt = bySource.values.maxOfOrNull { it.at } ?: 0,
             staleChannels = channels.count { it.stale },
+        )
+    }
+
+    private fun mergeRemoteLinks(snapshots: Collection<SyncSnapshot>): List<RemoteLinkSnapshot> {
+        val picked = LinkedHashMap<Pair<String, String>, RemoteLinkSnapshot>()
+        for (snap in snapshots) {
+            for (link in snap.remoteLinks) {
+                picked[snap.source to link.id] = link.copy(source = snap.source, stale = false)
+            }
+        }
+        return picked.values.sortedWith(
+            compareBy<RemoteLinkSnapshot> { it.kind.ordinal }
+                .thenBy { it.host }
+                .thenBy { it.id }
+                .thenBy { it.source }
         )
     }
 
@@ -126,16 +205,32 @@ object SyncMerge {
      * 是否保留由调用方决定（本轮确实有来源没参与合并时才传 previous）。
      */
     fun retainMissing(next: MergedSnapshot, previous: MergedSnapshot?): MergedSnapshot {
-        if (previous == null || previous.channels.isEmpty()) return next
+        if (previous == null) return next
         val present = next.channels.mapTo(HashSet()) { it.platformId }
         val missing = previous.channels
             .filterNot { it.platformId in present }
             .map { it.copy(stale = true) }
-        if (missing.isEmpty()) return next
-        val channels = (next.channels + missing).sortedBy { it.platformId }
+        val channels = if (missing.isEmpty()) next.channels else (next.channels + missing).sortedBy { it.platformId }
+
+        val presentLinks = next.remoteLinks.mapTo(HashSet()) { it.stableKey }
+        val missingLinks = previous.remoteLinks
+            .filterNot { it.stableKey in presentLinks }
+            .map { it.copy(stale = true) }
+        val remoteLinks = if (missingLinks.isEmpty()) {
+            next.remoteLinks
+        } else {
+            (next.remoteLinks + missingLinks).sortedWith(
+                compareBy<RemoteLinkSnapshot> { it.kind.ordinal }
+                    .thenBy { it.host }
+                    .thenBy { it.id }
+                    .thenBy { it.source }
+            )
+        }
+        if (missing.isEmpty() && missingLinks.isEmpty()) return next
         return next.copy(
             channels = channels,
             totals = recomputeTotals(channels),
+            remoteLinks = remoteLinks,
             staleChannels = channels.count { it.stale },
         )
     }

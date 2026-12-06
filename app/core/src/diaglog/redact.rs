@@ -26,7 +26,9 @@ pub fn secret_brief(s: &str) -> String {
 /// 真机日志里 `https://api.trae.cn/...` 曾被当成令牌掩成
 /// `https://api.trae.«secret len=48»`,把"用的哪个接口"这条最有用的信息弄丢了。
 pub fn redact(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    // ① 先对含 `-` 的完整 JWT 做整段脱敏（保留 UUID 等非 3 段点分结构，避免含 `-` 的 JWT 被拆成短段漏掩）。
+    let pre = redact_hyphenated_jwts(text);
+    let mut out = String::with_capacity(pre.len());
     let mut run = String::new();
     let flush = |run: &mut String, out: &mut String| {
         if run.is_empty() {
@@ -39,7 +41,7 @@ pub fn redact(text: &str) -> String {
         }
         run.clear();
     };
-    for ch in text.chars() {
+    for ch in pre.chars() {
         // ⚠ 运行字符集**不含 `-`**:UUID(`5f2b9c1e-3a4d-…`)要能被拆成短段而保留,
         // 而键名里的连字符由 `redact_keyed_values` 单独扫原文处理,不依赖这里。
         if ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '=' | '_' | '.') {
@@ -53,6 +55,32 @@ pub fn redact(text: &str) -> String {
     // 键值形态的会话值单独再挡一层:`session=<值>` / `{"accessToken":"…"}` 这种
     // 可能不到 32 字符,但同样是凭据。
     redact_keyed_values(&out)
+}
+
+fn redact_hyphenated_jwts(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut String| {
+        if run.is_empty() {
+            return;
+        }
+        if run.chars().count() >= 32 && run.contains('-') && jwt_like(run) {
+            out.push_str(&format!("«secret len={}»", run.chars().count()));
+        } else {
+            out.push_str(run);
+        }
+        run.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+            run.push(ch);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
 }
 
 /// 一段连续 base64/hex 字符算不算"令牌"。

@@ -31,6 +31,8 @@ pub struct SyncPreview {
     pub last_upload_at: Option<i64>,
     pub github_login: Option<String>,
     pub enabled: bool,
+    pub remote_links_enabled: bool,
+    pub remote_links: Vec<tokenscope_core::remote_links::RemoteLinkEntry>,
     pub interval_sec: u64,
     pub pending_seq: Option<u64>,
     pub next_allowed_at: Option<i64>,
@@ -42,6 +44,7 @@ pub struct SyncPreview {
 pub struct SyncFlow {
     pub oauth: AsyncMutex<Option<DeviceSession>>,
     pub publish: AsyncMutex<()>,
+    pub last_remote_fp: std::sync::Mutex<Option<String>>,
 }
 
 pub(crate) fn oauth_client_id(cfg: &tokenscope_core::config::Config) -> String {
@@ -125,15 +128,8 @@ impl AppRuntime {
         &self,
         mutate: impl FnOnce(&mut tokenscope_core::config::Config) + Send + 'static,
     ) -> Result<(), String> {
-        let saved = self.save_config_off_main(mutate).await?;
-        let store = Arc::clone(&self.store);
-        let profile = profile::SyncProfile::from_config(&saved);
-        tokio::task::spawn_blocking(move || {
-            let s = lock_rw(&store);
-            profile::save(&s, &profile)
-        })
-        .await
-        .map_err(|e| format!("保存同步配置失败: {e}"))?
+        self.save_config_and_sync_profile(mutate).await?;
+        Ok(())
     }
 
     pub async fn sync_create(&self, allow_existing: bool) -> Result<SyncCreateResult, String> {
@@ -300,6 +296,8 @@ impl AppRuntime {
             last_upload_at: cfg.sync_last_upload_at,
             github_login: cfg.sync_github_login.clone(),
             enabled: cfg.sync_enabled,
+            remote_links_enabled: cfg.sync_remote_links,
+            remote_links: tokenscope_core::remote_links::probe_local(now_ts()),
             interval_sec: cfg.sync_publish_interval_sec,
             pending_seq,
             next_allowed_at: cfg.sync_next_allowed_at,
@@ -331,6 +329,8 @@ impl AppRuntime {
                     }
                 })
                 .await;
+        } else {
+            self.record_remote_links_fingerprint();
         }
         result
     }
@@ -448,17 +448,20 @@ impl AppRuntime {
         let _ = self.publish_and_record_locked(publish).await;
     }
 
-    /// 后台定时发布：到期才发，401 时保留待发密文并记录错误。
+    /// 后台定时发布：到期才发；开启远程链接同步时每 20 秒轻量检测本地链接变更并防抖即时发布。
     pub fn spawn_sync_loop(self: &Arc<Self>) {
         let rt = Arc::clone(self);
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                 rt.auto_publish_tick(now_ts(), rt.publish_locked()).await;
+                rt.poll_remote_links_change().await;
             }
         });
     }
 }
+
+mod remote_links;
 
 #[cfg(test)]
 mod publish_tests;

@@ -165,7 +165,13 @@ impl ChoiceState {
         let finish = match reason {
             None | Some("" | "UNSPECIFIED") if stream => None,
             Some("STOP") if self.next_call > 0 => Some("tool_calls"),
-            Some("STOP") => Some("stop"),
+            Some("STOP" | "OTHER" | "LANGUAGE") => Some("stop"),
+            Some(
+                "MALFORMED_FUNCTION_CALL"
+                | "UNEXPECTED_TOOL_CALL"
+                | "TOO_MANY_TOOL_CALLS"
+                | "MISSING_THOUGHT_SIGNATURE",
+            ) => Some(if self.next_call > 0 { "tool_calls" } else { "stop" }),
             Some("MAX_TOKENS" | "CONTINUATION") => Some("length"),
             Some(
                 "SAFETY"
@@ -174,6 +180,8 @@ impl ChoiceState {
                 | "PROHIBITED_CONTENT"
                 | "SPII"
                 | "MODEL_ARMOR"
+                | "NO_IMAGE"
+                | "IMAGE_OTHER"
                 | "IMAGE_SAFETY"
                 | "IMAGE_PROHIBITED_CONTENT"
                 | "IMAGE_RECITATION",

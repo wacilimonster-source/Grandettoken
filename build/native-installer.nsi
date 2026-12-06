@@ -69,9 +69,10 @@ FunctionEnd
 Section "Install"
   SetOutPath "$INSTDIR"
 
-  ; Stop running instance before replacing executable.
-  nsExec::ExecToLog 'taskkill /IM "${MAINEXE}" /T /F'
-  nsExec::ExecToLog 'taskkill /IM "tokenscope-desktop.exe" /T /F'
+  ; Stop running main executable without /T so the installer is never killed when
+  ; launched as a child of the running app during in-app self-update.
+  nsExec::ExecToLog 'taskkill /IM "${MAINEXE}" /F'
+  nsExec::ExecToLog 'taskkill /IM "tokenscope-desktop.exe" /F'
   Sleep 800
 
   File "/oname=${MAINEXE}" "${EXE_SRC}"
@@ -97,12 +98,14 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  ; Stop running instance first so it cannot re-write managed blocks after cleanup.
+  nsExec::ExecToLog 'taskkill /IM "${MAINEXE}" /F'
+  nsExec::ExecToLog 'taskkill /IM "tokenscope-desktop.exe" /F'
+  Sleep 500
+
   ; Clean managed CLI gateway injections before removing files (AGENTS.md 8.6).
   IfFileExists "$INSTDIR\${MAINEXE}" 0 +2
     nsExec::ExecToLog '"$INSTDIR\${MAINEXE}" --cleanup-inject'
-
-  nsExec::ExecToLog 'taskkill /IM "${MAINEXE}" /T /F'
-  Sleep 500
 
   Delete "$INSTDIR\${MAINEXE}"
   Delete "$INSTDIR\WebView2Loader.dll"
@@ -113,6 +116,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${PRODUCTNAME}\Uninstall.lnk"
   RMDir "$SMPROGRAMS\${PRODUCTNAME}"
 
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TokenScope"
   DeleteRegKey HKCU "${UNINSTKEY}"
   DeleteRegKey HKCU "${MANUPRODUCTKEY}"
 SectionEnd

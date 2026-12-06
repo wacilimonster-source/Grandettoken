@@ -4,7 +4,7 @@
 //! - SillyTavern / PocketTavern（自带 `include_reasoning`、`reasoning_effort`、采样参数、停止串等）；
 //! - 主流 Agent（`tools`、`tool_choice`、`parallel_tool_calls`、`response_format`、`max_completion_tokens`、多模态内容）。
 
-use super::{GatewaySourceKind, ThoughtRequestPolicy};
+use super::{GatewaySourceKind, ThoughtRequestPolicy, VertexSafetyPolicy};
 use serde_json::{json, Value};
 
 /// Gemini 系列输出上限（对齐 eatgemini 65536）。
@@ -42,12 +42,31 @@ pub struct PreparedRequest {
     pub transforms: Vec<String>,
 }
 
-/// 按接入类型与模型对请求体进行发送前清洗与思考参数映射。
+/// 按接入类型与模型对请求体进行发送前清洗与思考参数映射（默认安全策略 Off 以兼容旧调用）。
 pub fn prepare_upstream_body(
     kind: GatewaySourceKind,
     base_url: &str,
     model: &str,
     thought_policy: ThoughtRequestPolicy,
+    data: &mut Value,
+) -> PreparedRequest {
+    prepare_upstream_body_with_safety(
+        kind,
+        base_url,
+        model,
+        thought_policy,
+        VertexSafetyPolicy::Off,
+        data,
+    )
+}
+
+/// 按接入类型、模型与安全过滤策略对请求体进行发送前清洗与思考参数映射。
+pub fn prepare_upstream_body_with_safety(
+    kind: GatewaySourceKind,
+    base_url: &str,
+    model: &str,
+    thought_policy: ThoughtRequestPolicy,
+    safety_policy: VertexSafetyPolicy,
     data: &mut Value,
 ) -> PreparedRequest {
     let mut out = PreparedRequest::default();
@@ -69,10 +88,10 @@ pub fn prepare_upstream_body(
             }
         }
         GatewaySourceKind::GeminiAiStudio => {
-            sanitize_google_body(obj, model, false, thought_policy, &mut out);
+            sanitize_google_body(obj, model, false, thought_policy, safety_policy, &mut out);
         }
         GatewaySourceKind::AgentPlatform => {
-            sanitize_google_body(obj, model, true, thought_policy, &mut out);
+            sanitize_google_body(obj, model, true, thought_policy, safety_policy, &mut out);
         }
     }
 
@@ -84,6 +103,7 @@ fn sanitize_google_body(
     model: &str,
     is_vertex: bool,
     thought_policy: ThoughtRequestPolicy,
+    safety_policy: VertexSafetyPolicy,
     out: &mut PreparedRequest,
 ) {
     let model_lower = model.trim().to_ascii_lowercase();
@@ -146,7 +166,7 @@ fn sanitize_google_body(
         }
     }
 
-    if is_vertex && bare_model.starts_with("gemini") {
+    if is_vertex && bare_model.starts_with("gemini") && safety_policy == VertexSafetyPolicy::Off {
         apply_vertex_safety_off(obj, out);
     }
 
@@ -722,5 +742,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p2, vec!["include_reasoning"]);
+    }
+
+    #[test]
+    fn vertex_safety_policy_default_does_not_force_off() {
+        let mut body_default = json!({"messages": [{"role": "user", "content": "hi"}]});
+        let prep_default = prepare_upstream_body_with_safety(
+            GatewaySourceKind::AgentPlatform,
+            "https://aiplatform.googleapis.com",
+            "google/gemini-3.8-flash",
+            ThoughtRequestPolicy::default(),
+            VertexSafetyPolicy::Default,
+            &mut body_default,
+        );
+        assert!(body_default.pointer("/extra_body/google/safety_settings").is_none());
+        assert!(!prep_default.transforms.iter().any(|t| t == "set:safety_settings(off)"));
+
+        let mut body_off = json!({"messages": [{"role": "user", "content": "hi"}]});
+        let prep_off = prepare_upstream_body_with_safety(
+            GatewaySourceKind::AgentPlatform,
+            "https://aiplatform.googleapis.com",
+            "google/gemini-3.8-flash",
+            ThoughtRequestPolicy::default(),
+            VertexSafetyPolicy::Off,
+            &mut body_off,
+        );
+        assert!(body_off.pointer("/extra_body/google/safety_settings").is_some());
+        assert!(prep_off.transforms.iter().any(|t| t == "set:safety_settings(off)"));
     }
 }

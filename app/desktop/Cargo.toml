@@ -1,6 +1,6 @@
 [package]
 name = "tokenscope-desktop"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "Grandettoken 纯 Rust 原生桌面挂件（Iced + wgpu GPU / tiny-skia 兜底，零常驻 WebView2）"
 

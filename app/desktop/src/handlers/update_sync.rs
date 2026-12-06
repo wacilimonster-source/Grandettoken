@@ -306,6 +306,19 @@ impl DesktopApp {
                     },
                 })
             }
+            Msg::SyncToggleRemoteLinks(on) => {
+                let rt = Arc::clone(&self.runtime);
+                Task::perform(
+                    async move { rt.sync_set_remote_links(on).await },
+                    |res| match res {
+                        Ok(()) => Msg::SyncLoad,
+                        Err(e) => Msg::ShowToast {
+                            message: sync_error_text(&e).to_string(),
+                            is_error: true,
+                        },
+                    },
+                )
+            }
             Msg::SyncSetIntervalPreset(secs) => {
                 self.sync.interval = secs.to_string();
                 let rt = Arc::clone(&self.runtime);

@@ -1246,3 +1246,11 @@ fn dsh_site_discovery_prefers_desktop() {
     let empty = tmpdir("dsh-site3");
     assert_eq!(dsh_profile(&empty), None);
 }
+
+#[test]
+fn dsh_strip_lead_handles_low_indent_utf8_comments() {
+    assert_eq!(dsh_strip_lead("# 中文注释\r\n", 10), "# 中文注释");
+    assert_eq!(dsh_strip_lead("  # 中文注释\n", 10), "# 中文注释");
+    assert_eq!(dsh_strip_lead("          maxTokens: 8192\n", 10), "maxTokens: 8192");
+    assert_eq!(dsh_strip_lead("\tmaxTokens: 8192\r\n", 10), "\tmaxTokens: 8192");
+}

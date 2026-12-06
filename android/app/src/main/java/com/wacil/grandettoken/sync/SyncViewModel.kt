@@ -25,6 +25,7 @@ data class SyncUiState(
     val lastRefresh: Long = 0,
     val loggedIn: Boolean = false,
     val backgroundMinutes: Int = 15,
+    val openedRemoteHashes: Map<String, String> = emptyMap(),
 )
 
 class SyncViewModel(app: Application) : AndroidViewModel(app) {
@@ -41,6 +42,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
             lastRefresh = info?.lastRefresh ?: 0,
             loggedIn = info?.hasToken == true,
             backgroundMinutes = info?.backgroundMinutes ?: 15,
+            openedRemoteHashes = repo.openedRemoteHashes(),
         )
     }
 
@@ -180,6 +182,11 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     fun disconnectGitHub() {
         repo.disconnectGitHub()
         _state.update { it.copy(loggedIn = false) }
+    }
+
+    fun markRemoteOpened(key: String, urlHash: String) {
+        repo.markRemoteOpened(key, urlHash)
+        _state.update { it.copy(openedRemoteHashes = it.openedRemoteHashes + (key to urlHash)) }
     }
 
     fun startPolling() {

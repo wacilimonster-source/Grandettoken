@@ -369,6 +369,8 @@ fn commander_and_sync_views_cover_all_wave4_states() {
         last_upload_at: None,
         github_login: Some("alice".into()),
         enabled: false,
+        remote_links_enabled: false,
+        remote_links: vec![],
         interval_sec: 60,
         pending_seq: None,
         next_allowed_at: None,

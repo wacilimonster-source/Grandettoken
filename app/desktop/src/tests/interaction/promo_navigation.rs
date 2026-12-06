@@ -201,9 +201,12 @@ fn promo_navigation_returns_to_detail_and_only_closes_one_layer() {
     assert!(!app.show_promo);
     assert_eq!(app.detail_id.as_deref(), Some("deepseek"));
     assert!(app.show_update_card);
+    // 更新卡在视觉层级上高于详情，第二次 Esc 应先关闭更新卡，第三次才关详情。
+    let _ = app.update(Msg::KeyEscape);
+    assert!(!app.show_update_card);
+    assert_eq!(app.detail_id.as_deref(), Some("deepseek"));
     let _ = app.update(Msg::KeyEscape);
     assert!(app.detail_id.is_none());
-    assert!(app.show_update_card);
 }
 
 #[test]

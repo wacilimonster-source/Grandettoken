@@ -63,6 +63,8 @@ impl AppRuntime {
 
     pub async fn sync_disconnect_github(&self) -> Result<(), String> {
         let _guard = self.sync_flow.publish.lock().await;
+        // 在 publish 锁内清空在途 OAuth 会话，防止并发完成的旧轮询把刚断开的授权重新写回。
+        *self.sync_flow.oauth.lock().await = None;
         // 先停同步、清登录态，再删令牌；否则后台发布仍会拿旧令牌继续跑。
         let at = now_ts();
         self.save_sync_fields(move |c| {

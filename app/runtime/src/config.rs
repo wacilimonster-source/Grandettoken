@@ -70,6 +70,7 @@ pub fn merge_backend_fields(cur: &Config, mut incoming: Config) -> Config {
     // 同步进度由后台推进，普通设置保存（主题/窗口/签到等）不得用 UI 的旧快照覆盖它。
     // UI 可改的同步字段只有平台标签与自定义 Client ID，这两项尊重 incoming。
     incoming.sync_enabled = cur.sync_enabled;
+    incoming.sync_remote_links = cur.sync_remote_links;
     incoming.sync_relay_kind = cur.sync_relay_kind.clone();
     incoming.sync_relay_id = cur.sync_relay_id.clone();
     incoming.sync_source = cur.sync_source.clone();
@@ -103,7 +104,7 @@ impl AppRuntime {
             *cur = merged;
         }).await?;
         if sync_profile_changed {
-            if let Err(e) = self.persist_sync_profile(saved.clone()).await {
+            if let Err(e) = self.persist_sync_profile().await {
                 self.emit(crate::RuntimeEvent::Toast {
                     message: format!("同步设置已写入配置，但独立同步档案保存失败：{e}"),
                     is_error: true,
@@ -114,15 +115,11 @@ impl AppRuntime {
         Ok(saved)
     }
 
-    /// 把同步字段写回独立档案（与主配置分开存，避免旧快照覆盖同步组）。
-    async fn persist_sync_profile(&self, cfg: Config) -> Result<(), String> {
-        let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || {
-            let profile = tokenscope_core::sync::profile::SyncProfile::from_config(&cfg);
-            tokenscope_core::sync::profile::save(&lock_rw(&store), &profile)
-        })
-        .await
-        .map_err(|e| format!("保存同步档案任务失败: {e}"))?
+    /// 在 `cfg_write` 锁内从最新主配置重建并写回独立同步档案，避免旧快照覆盖新同步组。
+    async fn persist_sync_profile(&self) -> Result<(), String> {
+        let _ser = self.cfg_write.lock().await;
+        let latest = lock_rw(&self.config).clone();
+        self.write_sync_profile_locked(&latest).await
     }
 
     /// 保存渠道密钥：**先写新值再清引用**，写失败时旧引用仍有效（N03）。

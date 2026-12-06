@@ -327,6 +327,10 @@ impl DesktopApp {
             self.show_promo = false;
             return Task::none();
         }
+        if self.show_update_card {
+            self.show_update_card = false;
+            return Task::none();
+        }
         if self.detail_id.is_some() {
             self.detail_id = None;
             return Task::none();
@@ -346,10 +350,6 @@ impl DesktopApp {
             self.models.detail_id = None;
             self.models.conceal_source_key();
             self.models.client_detail = None;
-            return Task::none();
-        }
-        if self.show_update_card {
-            self.show_update_card = false;
             return Task::none();
         }
         if self.win.manage_open && self.manage_tab != ManageTab::Index {

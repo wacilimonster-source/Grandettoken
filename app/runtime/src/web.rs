@@ -125,7 +125,6 @@ impl AppRuntime {
         };
         let mut request = self.capture_request(mode, account.as_deref());
         if switch && matches!(mode, CaptureMode::Qoder | CaptureMode::QoderCn) {
-            request.switch = true;
             request.inject_script = Some(QODER_SWITCH_CLEAR_SCRIPT.into());
             // profile 只属于该区域；整目录清掉才能让旧 Cookie 彻底失效。
             match std::fs::remove_dir_all(&request.profile_dir) {
@@ -232,7 +231,16 @@ impl AppRuntime {
     }
 
     fn capture_request(&self, mode: CaptureMode, account: Option<&str>) -> CaptureRequest {
-        let profile_dir = capture_root().join(capture_profile_key(mode));
+        self.capture_request_in(mode, account, &capture_root())
+    }
+
+    fn capture_request_in(
+        &self,
+        mode: CaptureMode,
+        account: Option<&str>,
+        root: &std::path::Path,
+    ) -> CaptureRequest {
+        let profile_dir = root.join(capture_profile_key(mode));
         let mut request = CaptureRequest {
             account: account.map(str::to_string),
             timeout_sec: 180,
@@ -245,7 +253,6 @@ impl AppRuntime {
             result_prefix: None,
             auth_redirect_prefixes: Vec::new(),
             window_title: None,
-            switch: false,
         };
         match mode {
             CaptureMode::Workbuddy => {

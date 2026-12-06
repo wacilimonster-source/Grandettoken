@@ -46,6 +46,10 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
+            // 正式发布构建强制关闭测试更新开关与明文 HTTP，防止继承本机环境变量或 Gradle daemon 残留。
+            buildConfigField("boolean", "ALLOW_TEST_UPDATE_URL", "false")
+            buildConfigField("String", "UPDATE_MANIFEST_URL", "\"\"")
+            manifestPlaceholders["usesCleartextTraffic"] = "false"
         }
     }
 

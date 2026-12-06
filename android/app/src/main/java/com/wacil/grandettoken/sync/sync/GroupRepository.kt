@@ -43,6 +43,10 @@ class GroupRepository(context: Context) {
 
     fun saveGithubLogin(login: String) = store.saveGithubLogin(login)
 
+    fun openedRemoteHashes(): Map<String, String> = store.loadOpenedRemoteHashes()
+
+    fun markRemoteOpened(key: String, urlHash: String) = store.saveOpenedRemoteHash(key, urlHash)
+
     /** 用登录 token 实际读取当前 Gist，确认零 scope 授权也能访问同步组。 */
     suspend fun verifyTokenRead(token: String): Unit = withContext(Dispatchers.IO) {
         val group = store.loadGroup()
@@ -113,13 +117,20 @@ class GroupRepository(context: Context) {
         }
         val merged = SyncMerge.merge(accepted, failed)
         val now = System.currentTimeMillis() / 1000
-        store.clearCache()
-        store.saveGroup(code)
-        store.saveCache(merged)
-        store.saveEtag((fetched as? FetchResult.Loaded)?.etag)
-        store.saveLastRefresh(now)
-        store.saveNextAllowed(0)
-        watermarks.forEach { (source, seq, hash) -> store.saveWatermark(source, seq, hash) }
+        try {
+            store.clearCache()
+            store.saveGroup(code)
+            store.saveCache(merged)
+            store.saveEtag((fetched as? FetchResult.Loaded)?.etag)
+            store.saveLastRefresh(now)
+            store.saveNextAllowed(0)
+            watermarks.forEach { (source, seq, hash) -> store.saveWatermark(source, seq, hash) }
+        } catch (e: Exception) {
+            return JoinResult.Error(
+                SyncCodes.KEY_INVALID,
+                "保存同步配置到本机安全存储失败: ${e.message ?: "Keystore 异常"}",
+            )
+        }
         return JoinResult.Success(merged)
     }
 
@@ -133,7 +144,14 @@ class GroupRepository(context: Context) {
      */
     private fun refreshLocked(force: Boolean): RefreshResult {
         val group = store.loadGroup()
-            ?: return RefreshResult.NoGroup
+            ?: return if (store.hasGroup()) {
+                RefreshResult.Error(
+                    SyncCodes.KEY_INVALID,
+                    "本机安全存储密钥已失效，请重新扫描桌面端同步码",
+                )
+            } else {
+                RefreshResult.NoGroup
+            }
         val gistId = group.gistIdHex()
         val now = System.currentTimeMillis() / 1000
         if (!force) {

@@ -21,9 +21,10 @@ fn sealed_web_session_roundtrips_and_rejects_tamper() {
 #[test]
 fn google_connection_and_refresh_share_profile() {
     let path = std::env::temp_dir().join(format!("gt-gc-profile-{}.db", std::process::id()));
+    let root = std::env::temp_dir().join(format!("gt-gc-root-{}", std::process::id()));
     let rt = AppRuntime::open(&path).unwrap();
-    let login = rt.capture_request(CaptureMode::GoogleCloudLogin, None);
-    let refresh = rt.capture_request(CaptureMode::GoogleCloudRefresh, None);
+    let login = rt.capture_request_in(CaptureMode::GoogleCloudLogin, None, &root);
+    let refresh = rt.capture_request_in(CaptureMode::GoogleCloudRefresh, None, &root);
     assert_eq!(login.profile_dir, refresh.profile_dir);
     assert!(login.cookie_urls.is_empty() && refresh.cookie_urls.is_empty());
     assert!(login.result_prefix.is_some() && refresh.result_prefix.is_some());

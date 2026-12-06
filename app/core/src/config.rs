@@ -194,6 +194,9 @@ pub struct Config {
     pub commander_autostart: bool,
     /// 同步到手机：总开关。默认关；开启后按 `syncPublishIntervalSec` 发布。
     pub sync_enabled: bool,
+    /// 同步到手机：是否附带 PC 端远程访问链接（ZCode / Antigravity）。默认关。
+    #[serde(default)]
+    pub sync_remote_links: bool,
     /// 中继类型。v1 只有 "gist"。
     pub sync_relay_kind: String,
     /// Gist ID（32 位十六进制）。None = 还没建组。
@@ -302,6 +305,7 @@ impl Default for Config {
             minimax_writeback: true,
             commander_autostart: true,
             sync_enabled: false,
+            sync_remote_links: false,
             sync_relay_kind: "gist".into(),
             sync_relay_id: None,
             sync_source: None,

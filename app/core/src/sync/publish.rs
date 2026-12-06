@@ -646,7 +646,7 @@ mod tests {
         let remote = DecryptedSource {
             source: source.into(), seq: 3, hash: "same".into(),
             snapshot: SyncSnapshot { v: 1, source: source.into(), seq: 3, at: 100,
-                app: "test".into(), channels: vec![], checkin: None, totals: Default::default() },
+                app: "test".into(), channels: vec![], checkin: None, totals: Default::default(), remote_links: vec![] },
         };
         assert_eq!(local_recovery_source(&store, &[remote.clone()]).unwrap().0, None);
         save_state(&store, &PublishState { source: source.into(), seq: 3, last_at: Some(100), pending: None }).unwrap();

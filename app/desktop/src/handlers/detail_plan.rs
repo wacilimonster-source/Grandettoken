@@ -22,6 +22,7 @@ impl DesktopApp {
                 }
             })
             .unwrap_or_default();
+        self.plan_settings = self.detail.plan_settings.clone();
         let scope = quota_plan_data::scope(ch).unwrap_or_default();
         let account = self
             .detail
@@ -80,6 +81,7 @@ impl DesktopApp {
             .entry(scope)
             .or_insert_with(Default::default);
         entry.observation = Some(next);
+        self.plan_settings = self.detail.plan_settings.clone();
         let raw = match serde_json::to_string(&self.detail.plan_settings) {
             Ok(v) => v,
             Err(e) => {

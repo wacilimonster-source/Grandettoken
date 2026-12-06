@@ -417,6 +417,7 @@ pub enum Msg {
     SyncForget,
     SyncCancelForget,
     SyncToggleEnabled(bool),
+    SyncToggleRemoteLinks(bool),
     SyncToggleCodeHidden,
     SyncToggleMore,
     SyncToggleClientId,

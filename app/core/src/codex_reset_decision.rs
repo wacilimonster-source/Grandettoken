@@ -52,10 +52,11 @@ pub(super) fn recommend(
         return ("hold", Reason::RemainingCovers);
     }
 
-    let day_end = input
-        .today_end_at
-        .filter(|t| *t >= now)
-        .unwrap_or(now + (WAIT_GAP_H * HOUR) as i64);
+    let day_end = match input.today_end_at {
+        Some(t) if t >= now => t,
+        Some(_) => now,
+        None => now + (WAIT_GAP_H * HOUR) as i64,
+    };
     let deadline = input
         .sub_end_at
         .filter(|t| *t > now)

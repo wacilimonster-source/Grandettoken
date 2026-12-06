@@ -1,6 +1,8 @@
 use crate::{
     gateway::Published,
-    gateway_proto::{request::prepare_upstream_body, responses, vertex, OpenAiWire},
+    gateway_proto::{
+        request::prepare_upstream_body_with_safety, responses, vertex, OpenAiWire,
+    },
 };
 use serde_json::Value;
 
@@ -14,10 +16,15 @@ pub(super) fn prepare_request(
     channel.wire.validate_channel(kind, &channel.base_url)?;
     let url = channel.wire.request_url(&channel.base_url, model, stream)?;
     let transforms = match channel.wire {
-        OpenAiWire::ChatCompletions => {
-            prepare_upstream_body(kind, &channel.base_url, model, channel.thought_policy, body)
-                .transforms
-        }
+        OpenAiWire::ChatCompletions => prepare_upstream_body_with_safety(
+            kind,
+            &channel.base_url,
+            model,
+            channel.thought_policy,
+            channel.safety_policy,
+            body,
+        )
+        .transforms,
         OpenAiWire::Responses => {
             let (converted, transforms) = responses::from_chat_request(body)?;
             *body = converted;

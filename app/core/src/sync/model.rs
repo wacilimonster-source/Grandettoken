@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::remote_links::{validate_remote_url, RemoteLinkKind, MAX_REMOTE_LINKS};
 use super::error::{SyncError, PAYLOAD_INVALID, TOO_LARGE};
 
 pub const SNAPSHOT_VERSION: u8 = 1;
@@ -56,6 +57,33 @@ pub struct SyncSnapshot {
     pub checkin: Option<CheckinSnapshot>,
     #[serde(default)]
     pub totals: TotalsSnapshot,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_links: Vec<RemoteLinkSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteLinkSnapshot {
+    pub id: String,
+    pub kind: RemoteLinkKind,
+    pub label: String,
+    pub host: String,
+    pub url: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub account_hint: String,
+    pub updated_at: i64,
+    /// 合并结果附带的来源 ID（发布快照中留空）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// 合并时来源缺失沿用缓存的标记。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stale: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +264,34 @@ impl SyncSnapshot {
             ck.validate()?;
         }
         self.totals.validate()?;
+        if self.remote_links.len() > MAX_REMOTE_LINKS {
+            return Err(invalid("远程链接数量超过上限"));
+        }
+        for link in &self.remote_links {
+            link.validate()?;
+        }
+        Ok(())
+    }
+}
+
+impl RemoteLinkSnapshot {
+    pub fn validate(&self) -> Result<(), SyncError> {
+        if !valid_platform_id(&self.id) {
+            return Err(invalid("远程链接 id 不合法"));
+        }
+        if self.label.trim().is_empty() || self.label.chars().count() > MAX_NAME_CHARS {
+            return Err(invalid("远程链接名称不合法"));
+        }
+        if self.host.trim().is_empty() || self.host.chars().count() > MAX_NAME_CHARS {
+            return Err(invalid("远程链接主机名不合法"));
+        }
+        if self.account_hint.chars().count() > 64 {
+            return Err(invalid("远程链接账号提示过长"));
+        }
+        if self.updated_at <= 0 {
+            return Err(invalid("远程链接 updatedAt 必须是正 unix 秒"));
+        }
+        validate_remote_url(self.kind, &self.url).map_err(|m| invalid(&m))?;
         Ok(())
     }
 }
@@ -677,11 +733,29 @@ mod tests {
                 others: vec![],
                 today: Some("1.2".into()),
             },
+            remote_links: vec![],
         };
         assert!(snap.validate().is_ok());
         let mut bad = snap.clone();
         bad.channels[0].platform_id = "https://evil".into();
         assert_eq!(bad.validate().unwrap_err().code, PAYLOAD_INVALID);
+
+        let mut with_link = snap.clone();
+        with_link.remote_links.push(RemoteLinkSnapshot {
+            id: "zcode".into(),
+            kind: RemoteLinkKind::Zcode,
+            label: "ZCode".into(),
+            host: "PC".into(),
+            url: "https://zcode.z.ai/remote/v4?sid=d_abc123456&mid=11111111-2222-3333-4444-555555555555".into(),
+            enabled: true,
+            account_hint: String::new(),
+            updated_at: 1_793_500_000,
+            source: String::new(),
+            stale: false,
+        });
+        assert!(with_link.validate().is_ok());
+        with_link.remote_links[0].url = "https://evil.example/remote/v4".into();
+        assert_eq!(with_link.validate().unwrap_err().code, PAYLOAD_INVALID);
     }
 
     #[test]
