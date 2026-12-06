@@ -13,9 +13,6 @@ pub(crate) mod checkin_text;
 pub mod display;
 pub mod gateway;
 mod gateway_access;
-#[cfg(test)]
-#[allow(dead_code)]
-pub(crate) mod gateway_access_inject;
 pub(crate) mod gateway_channels;
 #[cfg(test)]
 #[allow(dead_code)]
@@ -24,9 +21,6 @@ mod gateway_publish_form;
 pub(crate) mod gateway_usage;
 pub mod helpers;
 mod index_icons;
-pub mod models;
-pub(crate) mod models_client;
-pub(crate) mod models_sheets;
 pub mod run;
 #[cfg(test)]
 mod scroll_tests;
@@ -36,6 +30,7 @@ mod sync_channels;
 pub(crate) mod sync_recovery;
 pub mod vault;
 pub(crate) mod vault_form;
+pub(crate) mod vault_models_ui;
 
 use iced::widget::{button, column, container, row, stack, Space};
 use iced::{Alignment, Border, Element, Length};
@@ -59,7 +54,6 @@ pub enum ManageTab {
     Display,
     Run,
     Vault,
-    Models,
     Gateway,
     Commander,
     Sync,
@@ -95,16 +89,12 @@ pub struct ManageCtx<'a> {
     pub gc_busy: bool,
     pub vault_sort: u8,
     pub vault_form: &'a vault::VaultFormState,
-    pub vault_delete_pending: Option<&'a (String, Vec<String>)>,
+    pub vault_delete_pending: Option<&'a (String, Vec<String>, Vec<String>)>,
+    pub vault_models: &'a crate::vault_models_state::VaultModelsState,
     pub gateway: &'a crate::gateway_state::GatewayState,
-    pub inject_states: &'a [tokenscope_core::inject::ClientState],
-    pub inject_log: &'a [tokenscope_core::inject::InjectRecord],
-    /// 注入现场首次读取中：列表为空时要显示「正在读取」而不是「没检测到」。
-    pub inject_loading: bool,
     pub ag_names: &'a std::collections::HashMap<String, String>,
     pub ag_path: &'a str,
     pub folded: &'a [String],
-    pub models: &'a crate::models_state::ModelsState,
     pub sync_state: &'a crate::sync_state::SyncUiState,
     pub run_state: &'a crate::run_state::RunState,
     pub manage_focus: Option<usize>,
@@ -186,17 +176,8 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
                 revealed: ctx.vault_revealed,
                 form: ctx.vault_form,
                 delete_pending: ctx.vault_delete_pending,
-            },
-        ),
-        ManageTab::Models => models::view(
-            t,
-            u,
-            models::ModelsCtx {
-                state: ctx.models,
-                vault_items: ctx.vault_items,
-                clients: ctx.inject_states,
-                inject_log: ctx.inject_log,
-                inject_loading: ctx.inject_loading,
+                vault_models: ctx.vault_models,
+                gateway: ctx.gateway.status.as_ref(),
             },
         ),
         ManageTab::Gateway => gateway::view(
@@ -205,9 +186,6 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
             gateway::GatewayCtx {
                 state: ctx.gateway,
                 vault_items: ctx.vault_items,
-                inject_states: ctx.inject_states,
-                inject_log: ctx.inject_log,
-                inject_loading: ctx.inject_loading,
             },
         ),
         ManageTab::Commander => advanced::commander_view(

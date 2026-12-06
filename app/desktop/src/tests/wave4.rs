@@ -1,15 +1,13 @@
-//! Wave 4 MVU 状态与动作回归测试（模型与客户端、本地网关、Gemini 本机代理、同步到手机）。
-
-use std::collections::HashSet;
+//! Wave 4 MVU 状态与动作回归测试（密钥箱融合模型、本地网关、Gemini 本机代理、同步到手机）。
 
 use serde_json::json;
 use tokenscope_core::fetch::ChannelView;
 use tokenscope_core::gateway::http::ChatTestResult;
 use tokenscope_core::gateway::Settings as GwSettings;
-use tokenscope_core::inject::Report;
 use tokenscope_core::models::ApiProtocol;
 use tokenscope_core::store::VaultItem;
 use tokenscope_core::sync::device_flow::{OAuthPoll, OAuthStart};
+use tokenscope_core::vault_models::{resolve_model_endpoint, VaultModelAdapter, VaultModelCatalog, VaultModelRow};
 use tokenscope_runtime::gateway_svc::GatewayStatus;
 use tokenscope_runtime::gateway_test::ChannelTestResult;
 use tokenscope_runtime::sync_flow::SyncCreateResult;
@@ -20,7 +18,6 @@ use crate::handlers::gateway_helpers::{
     apply_field_prefill, filter_custom_patterns, format_env_snippet, format_test_chat_summary,
     parse_headers, parse_port,
 };
-use crate::handlers::models_admin::resolve_model_endpoint;
 use crate::handlers::sync_admin::{
     is_sync_channel_selected, sync_eligible_channel, sync_error_text,
 };
@@ -28,14 +25,17 @@ use crate::ui::manage::ManageTab;
 use crate::Msg;
 
 #[test]
-fn opencode_go_protocol_endpoints_and_unknown_protocol_blocks_spec() {
-    let (p1, b1, e1) = resolve_model_endpoint("opencode-go", "claude-haiku-5-5", None);
+fn opencode_go_protocol_endpoints_and_vault_models_state_isolation() {
+    let (p1, b1, e1) = resolve_model_endpoint(VaultModelAdapter::OpenCodeGo, "", "claude-haiku-5-5");
     assert_eq!(p1, Some(ApiProtocol::AnthropicMessages));
     assert_eq!(b1, "https://opencode.ai/inference/go/anthropic/v1");
     assert_eq!(e1, "https://opencode.ai/inference/go/anthropic/v1/messages");
 
-    let (p2, b2, e2) =
-        resolve_model_endpoint("opencode-go", "gemini-4-argon-contributor", None);
+    let (p2, b2, e2) = resolve_model_endpoint(
+        VaultModelAdapter::OpenCodeGo,
+        "",
+        "gemini-4-argon-contributor",
+    );
     assert_eq!(p2, Some(ApiProtocol::GoogleGenerative));
     assert_eq!(b2, "https://opencode.ai/inference/go/google/v1beta");
     assert_eq!(
@@ -43,145 +43,44 @@ fn opencode_go_protocol_endpoints_and_unknown_protocol_blocks_spec() {
         "https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon-contributor:generateContent"
     );
 
-    let (p3, b3, e3) = resolve_model_endpoint("opencode-go", "gpt-6-luna", None);
+    let (p3, b3, e3) = resolve_model_endpoint(VaultModelAdapter::OpenCodeGo, "", "gpt-6-luna");
     assert_eq!(p3, Some(ApiProtocol::OpenAiResponses));
     assert_eq!(b3, "https://opencode.ai/inference/go/openai/v1");
     assert_eq!(e3, "https://opencode.ai/inference/go/openai/v1/responses");
 
-    let (p4, b4, e4) = resolve_model_endpoint("opencode-go", "unlisted-unknown-model", None);
+    let (p4, b4, e4) =
+        resolve_model_endpoint(VaultModelAdapter::OpenCodeGo, "", "unlisted-unknown-model");
     assert_eq!(p4, None);
     assert!(b4.is_empty());
     assert!(e4.is_empty());
 
-    let mut app = test_app("wave4-go-block");
-    app.models.source = "opencode-go".into();
-    app.models.selected = "unlisted-unknown-model".into();
-    let err = app.model_spec().expect_err("unknown opencode-go protocol must block");
-    assert_eq!(err, "该模型协议待确认，暂不支持自动写入");
-}
-
-#[test]
-fn models_rows_filters_unusable_sorts_by_price_and_caches_per_source() {
-    let mut app = test_app("wave4-mdl-filter");
-    let cat_unknown_usable = json!({
-        "source": "4sapi",
-        "hasPrice": true,
-        "hasKey": false,
-        "usableAt": 0,
-        "rows": [
-            { "id": "m-cheap", "usable": false, "price": { "input": 1.0, "output": 2.0, "tiered": false } },
-            { "id": "m-exp", "usable": false, "price": { "input": 100.0, "output": 200.0, "tiered": false } },
-            { "id": "m-cfg", "usable": false, "price": { "input": 5.0, "output": 10.0, "tiered": false } }
-        ]
+    // 密钥箱内嵌模型缓存与加载状态管理
+    let mut app = test_app("wave4-vault-models");
+    let _ = app.update(Msg::VaultModelsLoad {
+        vault_id: "v1".into(),
+        force: true,
     });
-    let _ = app.update(Msg::ModelsLoaded(Ok(cat_unknown_usable)));
-    assert!(!app.models.source_counts.contains_key("4sapi"));
-    assert!(app.models.catalogs.contains_key("4sapi"));
+    assert!(app.vault_models.loading.contains("v1"));
 
-    let mut configured = HashSet::new();
-    configured.insert("m-cfg".to_string());
-    let visible = app.models.rows(&configured);
-    assert_eq!(visible.len(), 1, "usableAt==0 must ONLY show configured models");
-    assert_eq!(visible[0]["id"], "m-cfg");
-
-    // usableAt > 0: only usable || configured, sorted by price.input desc + id asc
-    let cat_usable = json!({
-        "source": "4sapi",
-        "hasPrice": true,
-        "hasKey": true,
-        "usableAt": 1_700_000_000,
-        "rows": [
-            { "id": "m-b", "usable": true, "price": { "input": 10.0, "output": 20.0, "tiered": false } },
-            { "id": "m-a", "usable": true, "price": { "input": 10.0, "output": 20.0, "tiered": false } },
-            { "id": "m-top", "usable": true, "price": { "input": 50.0, "output": 80.0, "tiered": false } },
-            { "id": "m-unusable", "usable": false, "price": { "input": 999.0, "output": 999.0, "tiered": false } }
-        ]
-    });
-    let _ = app.update(Msg::ModelsLoaded(Ok(cat_usable)));
-    assert_eq!(app.models.source_counts.get("4sapi"), Some(&3));
-    let sorted = app.models.rows(&HashSet::new());
-    let ids: Vec<&str> = sorted.iter().filter_map(|r| r["id"].as_str()).collect();
-    assert_eq!(ids, vec!["m-top", "m-a", "m-b"]);
-
-    // Unpriced source (hapi): configured first, then id asc; switching back to 4sapi hits cache
-    let hapi_cat = json!({
-        "source": "hapi",
-        "hasPrice": false,
-        "hasKey": true,
-        "usableAt": 1_700_000_000,
-        "rows": [
-            { "id": "z-model", "usable": true },
-            { "id": "a-model", "usable": true }
-        ]
-    });
-    app.models.source = "hapi".into();
-    let _ = app.update(Msg::ModelsLoaded(Ok(hapi_cat)));
-    let mut cfg_hapi = HashSet::new();
-    cfg_hapi.insert("z-model".into());
-    let hapi_rows = app.models.rows(&cfg_hapi);
-    let hapi_ids: Vec<&str> = hapi_rows
-        .iter()
-        .filter_map(|r| r["id"].as_str())
-        .collect();
-    assert_eq!(hapi_ids, vec!["z-model", "a-model"]);
-
-    let _ = app.update(Msg::ModelsSource("4sapi".into()));
-    assert!(!app.models.loading, "switching to cached source must not refetch");
-    assert!(app.models.catalog.is_some());
-}
-
-#[test]
-fn models_removed_toast_and_source_key_auto_hide() {
-    let mut app = test_app("wave4-mdl-rm");
-    let _ = app.update(Msg::ModelsRemoved(vec![Report {
-        label: "Trae".into(),
-        error: Some("权限拒绝".into()),
-        ..Default::default()
-    }]));
-    assert!(app.toast.current.as_ref().is_some_and(|t| t.is_error));
-
-    let _ = app.update(Msg::ModelsRemoved(vec![Report {
-        label: "Trae".into(),
-        removed: 0,
-        ..Default::default()
-    }]));
-    let msg = app.toast.current.as_ref().map(|t| t.message.as_str());
-    assert_eq!(msg, Some("本来就没有这条配置"));
-
-    let _ = app.update(Msg::ModelsOpenDetail(Some("fixture-model".into())));
-    let _ = app.update(Msg::ModelsRevealSourceKey);
-    let gen = app.models.source_key_reveal_gen;
-    let _ = app.update(Msg::ModelsSourceKeyRevealed(gen, Ok("fixture-only".into())));
-    assert_eq!(app.models.source_key_revealed.as_deref(), Some("fixture-only"));
-    assert!(app.models.source_key_reveal_until.is_some());
-    let _ = app.update(Msg::HideModelsSourceKey(gen + 99));
-    assert!(app.models.source_key_revealed.is_some(), "wrong gen must not hide");
-    let _ = app.update(Msg::HideModelsSourceKey(gen));
-    assert!(app.models.source_key_revealed.is_none());
-}
-
-#[test]
-fn late_model_source_key_cannot_reopen_closed_detail() {
-    let mut app = test_app("wave4-mdl-late-key");
-    app.win.manage_open = true;
-    app.manage_tab = ManageTab::Models;
-    let _ = app.update(Msg::ModelsOpenDetail(Some("fixture-model".into())));
-    let _ = app.update(Msg::ModelsRevealSourceKey);
-    let gen = app.models.source_key_reveal_gen;
-    let _ = app.update(Msg::KeyEscape);
-    assert!(app.models.detail_id.is_none());
-    assert_ne!(app.models.source_key_reveal_gen, gen);
-    let _ = app.update(Msg::ModelsOpenDetail(Some("fixture-model".into())));
-    let _ = app.update(Msg::ModelsSourceKeyRevealed(gen, Ok("fixture-only".into())));
-    assert!(app.models.source_key_revealed.is_none());
-    assert!(app.models.source_key_reveal_until.is_none());
-
-    let _ = app.update(Msg::ModelsRevealSourceKey);
-    let gen = app.models.source_key_reveal_gen;
-    let _ = app.update(Msg::ModelsSource("hapi".into()));
-    let _ = app.update(Msg::ModelsOpenDetail(Some("fixture-model".into())));
-    let _ = app.update(Msg::ModelsSourceKeyRevealed(gen, Err("late read failed".into())));
-    assert!(app.toast.current.is_none(), "旧来源的读取失败不应覆盖当前页面");
+    let fresh = VaultModelCatalog {
+        vault_id: "v1".into(),
+        adapter: VaultModelAdapter::OpenAiCompat,
+        fetched_at: 200,
+        host: "fresh.example".into(),
+        base_url: "https://fresh.example/v1".into(),
+        has_price: false,
+        note: None,
+        rows: vec![VaultModelRow {
+            id: "fresh-model".into(),
+            base_url: "https://fresh.example/v1".into(),
+            endpoint: "https://fresh.example/v1/chat/completions".into(),
+            ..Default::default()
+        }],
+    };
+    let _ = app.update(Msg::VaultModelsLoaded("v1".into(), Ok(fresh)));
+    assert!(!app.vault_models.loading.contains("v1"));
+    assert_eq!(app.vault_models.matching_model_count("v1", "fresh-model"), 1);
+    assert_eq!(app.vault_models.matching_model_count("v1", "old-model"), 0);
 }
 
 #[test]
@@ -221,6 +120,7 @@ fn gateway_port_headers_masking_and_prefill_validation() {
         note: String::new(),
         created_at: 100,
         updated_at: 100,
+        ..Default::default()
     }];
     app.gateway.set_field(GatewayField::Source, "agent_platform".into());
     apply_field_prefill(&mut app.gateway, GatewayField::Source, &vault);

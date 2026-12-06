@@ -236,21 +236,20 @@ fn pill_peek_ignored_when_docked_and_widens_window_when_open() {
 }
 
 #[test]
-fn escape_model_sheet_form_cycle_and_shortcuts_focus_guards() {
+fn escape_manage_form_cycle_and_shortcuts_focus_guards() {
     let mut app = test_app("esc-focus");
     app.win = WindowMachine::default();
     app.win.manage_open = true;
-    app.manage_tab = ManageTab::Models;
-    app.models.detail_id = Some("gpt-5".into());
+    app.manage_tab = ManageTab::Vault;
 
     // 管理页内 Ctrl+1/2/3 被屏蔽。
     let _ = app.update(Msg::ShortcutForm(WindowForm::Pill));
     assert_eq!(app.win.form, WindowForm::Panel);
 
-    // 模型弹层先关弹层，不关模型页本身。
+    // 子页 Esc 先退回设置索引，不直接关设置。
     let _ = app.update(Msg::KeyEscape);
-    assert!(app.models.detail_id.is_none());
-    assert_eq!(app.manage_tab, ManageTab::Models);
+    assert_eq!(app.manage_tab, ManageTab::Index);
+    assert!(app.win.manage_open);
 
     // 退出管理页后验证 Compact -> Panel 与 Pill -> Compact/Panel。
     app.win.manage_open = false;

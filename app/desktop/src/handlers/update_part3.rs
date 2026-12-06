@@ -139,6 +139,14 @@ impl DesktopApp {
                 self.vault_edit(id);
                 Task::none()
             }
+            Msg::VaultPickPreset(name) => {
+                self.vault_pick_preset(name);
+                Task::none()
+            }
+            Msg::VaultToggleProbeSettings => {
+                self.vault_form.probe_open = !self.vault_form.probe_open;
+                Task::none()
+            }
             Msg::VaultPlatform(v) => {
                 self.vault_form.platform = v;
                 self.vault_form.editor_rev += 1;
@@ -164,6 +172,16 @@ impl DesktopApp {
                 self.vault_form.editor_rev += 1;
                 Task::none()
             }
+            Msg::VaultApiKind(v) => {
+                self.vault_form.api_kind = v;
+                self.vault_form.editor_rev += 1;
+                Task::none()
+            }
+            Msg::VaultManualModels(v) => {
+                self.vault_form.manual_models = v;
+                self.vault_form.editor_rev += 1;
+                Task::none()
+            }
             Msg::VaultKey(v) => {
                 self.vault_form.key = v;
                 self.vault_form.editor_rev += 1;
@@ -172,13 +190,12 @@ impl DesktopApp {
             Msg::VaultSave => self.vault_save(),
             Msg::VaultSaved(res) => self.vault_saved(res),
             Msg::VaultAskDelete(id) => {
-                // 首步不依赖本地缓存索引，统一走后端真实指针检查（force: false）。
-                self.vault_delete_pending = Some((id, Vec::new()));
+                self.vault_delete_pending = Some((id, Vec::new(), Vec::new()));
                 Task::none()
             }
             Msg::VaultDelete(id) => self.vault_delete(id, false),
             Msg::VaultDeleteForce => {
-                let Some((id, _)) = self.vault_delete_pending.clone() else {
+                let Some((id, _, _)) = self.vault_delete_pending.clone() else {
                     return Ok(Task::none());
                 };
                 self.vault_delete(id, true)
@@ -190,14 +207,22 @@ impl DesktopApp {
             Msg::VaultDeleted(id, res) => {
                 match res {
                     Ok(r) if !r.deleted => {
+                        let mut parts = Vec::new();
+                        if !r.referrers.is_empty() {
+                            parts.push(format!("{} 个渠道", r.referrers.len()));
+                        }
+                        if !r.gateway_referrers.is_empty() {
+                            parts.push(format!("{} 个网关渠道", r.gateway_referrers.len()));
+                        }
                         self.toast(
-                            format!("该条目仍被 {} 个渠道引用，确认后才能强删", r.referrers.len()),
+                            format!("该条目仍被 {} 引用，确认后才能强删", parts.join("与")),
                             true,
                         );
-                        self.vault_delete_pending = Some((id, r.referrers));
+                        self.vault_delete_pending = Some((id, r.referrers, r.gateway_referrers));
                     }
                     Ok(_) => {
                         self.vault_delete_pending = None;
+                        self.vault_models.clear_for(&id);
                         self.toast("密钥条目已删除", false);
                     }
                     Err(e) => self.toast(format!("删除密钥失败：{e}"), true),
@@ -205,10 +230,43 @@ impl DesktopApp {
                 Task::batch([self.update(Msg::LoadVault), self.update(Msg::LoadKeyMeta)])
             }
             Msg::LoadVault => self.load_vault(),
-            Msg::VaultLoaded(res) => {
-                self.vault_loaded(res);
+            Msg::VaultLoaded(res) => self.vault_loaded(res),
+            Msg::VaultOpenModels(id) => self.open_vault_card_models(id),
+            Msg::VaultModelsLoad { vault_id, force } => self.load_vault_models(vault_id, force),
+            Msg::VaultModelsLoaded(vid, res) => {
+                self.vault_models_loaded(vid, res);
+                self.refresh_channel_model_counts();
                 Task::none()
             }
+            Msg::VaultModelsCacheLoaded(map) => {
+                self.vault_models_cache_loaded(map);
+                self.refresh_channel_model_counts();
+                Task::none()
+            }
+            Msg::VaultModelsSearch(vid, q) => {
+                self.vault_models.searches.insert(vid, q);
+                Task::none()
+            }
+            Msg::VaultModelsExpandAll(vid) => {
+                self.vault_models.expanded_all.insert(vid);
+                Task::none()
+            }
+            Msg::VaultModelToggleDetail(vid, mid) => {
+                let same = self
+                    .vault_models
+                    .detail
+                    .as_ref()
+                    .is_some_and(|(v, m)| v == &vid && m == &mid);
+                self.vault_models.detail = if same { None } else { Some((vid, mid)) };
+                Task::none()
+            }
+            Msg::VaultModelCopyTriple {
+                vault_id,
+                model,
+                protocol,
+                base_url,
+                endpoint,
+            } => self.copy_vault_model_triple(vault_id, model, protocol, base_url, endpoint),
             Msg::RevealVaultSecret(id) => {
                 self.conceal_vault_secret();
                 let gen = self.vault_reveal_gen;

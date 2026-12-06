@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use tokenscope_core::gateway::http::GatewayDiagEntry;
-use tokenscope_core::inject::Preview;
 use tokenscope_core::store::gateway::GatewayUsageSummary;
 use tokenscope_runtime::gateway_svc::GatewayStatus;
 
@@ -55,11 +54,6 @@ pub struct GatewayState {
     pub usage_days: i64,
     pub usage_only_errors: bool,
     pub custom_patterns: String,
-    pub inject_client: String,
-    pub inject_previews: Vec<Preview>,
-    pub inject_lines: Vec<String>,
-    pub inject_confirm: bool,
-    pub drift: Vec<(String, String, String)>,
     pub editing: Option<String>,
     pub no_key: bool,
     pub headers: String,
@@ -118,11 +112,6 @@ impl Default for GatewayState {
             usage_days: 7,
             usage_only_errors: false,
             custom_patterns: String::new(),
-            inject_client: String::new(),
-            inject_previews: Vec::new(),
-            inject_lines: Vec::new(),
-            inject_confirm: false,
-            drift: Vec::new(),
             editing: None,
             no_key: false,
             headers: String::new(),

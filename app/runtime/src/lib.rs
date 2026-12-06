@@ -20,7 +20,6 @@ pub mod codex_reset;
 pub mod commander;
 pub mod config;
 pub mod detail;
-pub mod gateway_inject;
 pub mod gateway_publish;
 pub mod gateway_svc;
 pub mod gateway_test;
@@ -290,11 +289,6 @@ impl AppRuntime {
             return Err(format!("挂件正在更新或退出，{what}已暂缓"));
         }
         Ok(())
-    }
-
-    /// 写入客户端配置的全局闸：更新或退出期间拒绝，同一时刻只允许一处写入。
-    pub(crate) fn acquire_injecting(&self) -> Result<maintenance::ClientWrite, String> {
-        self.maintenance.try_write()
     }
 
     pub fn acquire_checkin(&self, id: &str) -> Result<CheckinBusy, String> {

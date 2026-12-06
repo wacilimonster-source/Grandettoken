@@ -136,11 +136,6 @@ fn resolve_model(g: &Gateway, requested_model: &str) -> Result<(Published, Strin
     if let Some(model) = lookup(requested_model)? {
         return Ok(model);
     }
-    if let Some(stand_in) = crate::inject::agent_stand_in(requested_model) {
-        if let Some(model) = lookup(&stand_in)? {
-            return Ok(model);
-        }
-    }
     if let Some(message) = retired_model_hint(requested_model) {
         return Err(DispatchError::model_not_found(message));
     }

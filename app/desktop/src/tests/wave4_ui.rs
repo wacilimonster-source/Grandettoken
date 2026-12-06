@@ -1,167 +1,78 @@
-//! Wave 4 UI 辅助口径与视图渲染回归测试（模型与客户端、网关四页签、Gemini 代理、同步到手机）。
+//! Wave 4 UI 辅助口径与视图渲染回归测试（密钥箱模型区、网关四页签、Gemini 代理、同步到手机）。
 
 use std::collections::BTreeMap;
 
-use serde_json::json;
 use tokenscope_core::config::Config;
 use tokenscope_core::fetch::ChannelView;
 use tokenscope_core::gateway::http::GatewayDiagEntry;
 use tokenscope_core::gateway::{Published, Settings as GwSettings};
-use tokenscope_core::inject::{ClientState, ConfiguredModel, InjectRecord, Preview, Removal};
 use tokenscope_core::store::gateway::{GatewayUsageByKey, GatewayUsageRecent, GatewayUsageSummary};
 use tokenscope_core::store::VaultItem;
+use tokenscope_core::vault_models::{VaultModelAdapter, VaultModelCatalog, VaultModelRow};
 use tokenscope_runtime::commander::CommanderSnapshot;
 use tokenscope_runtime::gateway_svc::GatewayStatus;
 use tokenscope_runtime::sync_flow::SyncPreview;
 
 use crate::gateway_state::GatewayState;
-use crate::models_state::ModelsState;
 use crate::sync_state::SyncUiState;
 use crate::theme::DARK;
 use crate::ui::manage::advanced::{commander_description, commander_view};
 use crate::ui::manage::gateway::{self, GatewayCtx};
-use crate::ui::manage::gateway_access_inject::is_gateway_cli_client;
 use crate::ui::manage::gateway_channels::is_channel_stale;
 use crate::ui::manage::gateway_diag::format_diag_meta;
-use crate::ui::manage::models::{self, format_price, proto_badge, ModelsCtx};
-use crate::ui::manage::models_client::is_hot_client;
 use crate::ui::manage::sync::{self, SyncCtx};
+use crate::ui::manage::vault_models_ui::models_section;
+use crate::vault_models_state::VaultModelsState;
 
 #[test]
-fn models_price_proto_badge_dsh_and_view_render_all_states() {
-    // Price formatting (<¥1 3 decimals, >=¥1 2 decimals, tiered *, perCall)
-    let cheap = json!({ "price": { "input": 0.005, "output": 0.125, "tiered": false } });
-    assert_eq!(
-        format_price(&cheap).as_deref(),
-        Some("入 ¥0.005 · 出 ¥0.125 / 百万 token")
-    );
-    let tiered = json!({ "price": { "input": 12.5, "output": 45.0, "tiered": true } });
-    assert_eq!(
-        format_price(&tiered).as_deref(),
-        Some("入 ¥12.50 · 出 ¥45.00 / 百万 token *")
-    );
-    let per_call = json!({ "price": { "perCall": 0.25 } });
-    assert_eq!(format_price(&per_call).as_deref(), Some("¥0.250 / 次"));
-
-    // OpenCode Go proto_badge distinguishes unknown protocol as red
-    assert_eq!(proto_badge("opencode-go", "claude-haiku-5-5"), ("Anthropic API", false));
-    assert_eq!(
-        proto_badge("opencode-go", "gemini-4-argon-contributor"),
-        ("Google API", false)
-    );
-    assert_eq!(proto_badge("opencode-go", "mystery-model"), ("协议待确认", true));
-    assert!(is_hot_client("dsh"));
-    assert!(!is_hot_client("trae"));
-
-    // Full view smoke with usableAt==0, usableError, detail panel, client detail, preview panel
-    let mut state = ModelsState::default();
-    state.source = "4sapi".into();
-    state.catalog = Some(json!({
-        "source": "4sapi",
-        "sourceName": "4SAPI",
-        "hasPrice": true,
-        "hasKey": true,
-        "usableAt": 0,
-        "usableError": "HTTP 429",
-        "rows": [{
-            "id": "gpt-5",
-            "usable": false,
-            "multimodal": true,
-            "context": "256K",
-            "price": { "input": 10.0, "output": 20.0, "tiered": false }
-        }]
-    }));
-    state.detail_id = Some("gpt-5".into());
-    state.client_detail = Some("dsh".into());
-    state.target_client = Some("trae".into());
-    state.selected = "gpt-5".into();
-    state.previews = vec![Preview {
-        client: "trae".into(),
-        label: "Trae".into(),
-        files: vec!["state.vscdb".into()],
-        action: "新增".into(),
-        changed: true,
-        writes_secret: true,
-        writes_selection: false,
-        configured: true,
-        removal: Some(Removal {
-            what: "条目".into(),
-            count: 1,
-            clears_selection: false,
-        }),
-        blocked: Some("Trae 正在运行".into()),
-        running_warning: None,
-        source: String::new(),
-        notes: Vec::new(),
-    }];
-    let clients = vec![
-        ClientState {
-            client: "dsh".into(),
-            short: "DSH".into(),
-            label: "DeepSeek Harness".into(),
-            installed: true,
-            running: true,
-            process: "dsh.exe".into(),
-            roots: vec!["C:/fake/dsh".into()],
-            files: vec!["settings.yaml".into()],
-            models: vec![ConfiguredModel {
-                id: "gpt-5".into(),
-                source: "4sapi".into(),
-            }],
-            selected: None,
-            learned_prefix: None,
-            note: Some("按请求热生效".into()),
-        },
-        ClientState {
-            client: "trae".into(),
-            short: "T".into(),
-            label: "Trae".into(),
-            installed: true,
-            running: true,
-            process: "Trae.exe".into(),
-            roots: vec![],
-            files: vec![],
-            models: vec![],
-            selected: None,
-            learned_prefix: None,
+fn vault_models_section_renders_priced_and_unpriced_states() {
+    let mut state = VaultModelsState::default();
+    state.catalogs.insert(
+        "v1".into(),
+        VaultModelCatalog {
+            vault_id: "v1".into(),
+            adapter: VaultModelAdapter::FourSapi,
+            fetched_at: 1_700_000_000,
+            host: "4sapi.com".into(),
+            base_url: "https://4sapi.com/v1".into(),
+            has_price: true,
             note: None,
-        },
-    ];
-    let logs = vec![InjectRecord {
-        backup_ok: false,
-        stamp: "20261204-120000".into(),
-        at: 1_700_000_000,
-        client: "dsh".into(),
-        label: "DeepSeek Harness".into(),
-        model: "gpt-5".into(),
-        backup: "bk0".into(),
-        backup_path: String::new(),
-        added: 1,
-        updated: 0,
-        removed: 0,
-        selected: false,
-    }];
-    let _el = models::view(
-        DARK,
-        1.0,
-        ModelsCtx {
-            state: &state,
-            vault_items: &[],
-            clients: &clients,
-            inject_log: &logs,
-            inject_loading: false,
+            rows: vec![
+                VaultModelRow {
+                    id: "gpt-5".into(),
+                    api_protocol: Some(tokenscope_core::models::ApiProtocol::OpenAiChatCompletions),
+                    base_url: "https://4sapi.com/v1".into(),
+                    endpoint: "https://4sapi.com/v1/chat/completions".into(),
+                    price_input: Some(10.0),
+                    price_output: Some(20.0),
+                    context: Some("256K".into()),
+                    multimodal: Some(true),
+                    manual: false,
+                    ..Default::default()
+                },
+                VaultModelRow {
+                    id: "custom-manual".into(),
+                    api_protocol: Some(tokenscope_core::models::ApiProtocol::OpenAiChatCompletions),
+                    base_url: "https://4sapi.com/v1".into(),
+                    endpoint: "https://4sapi.com/v1/chat/completions".into(),
+                    manual: true,
+                    ..Default::default()
+                },
+            ],
         },
     );
+    let item = VaultItem {
+        id: "v1".into(),
+        platform: "4SAPI".into(),
+        label: "主账号".into(),
+        api_endpoint: "https://4sapi.com/v1".into(),
+        ..Default::default()
+    };
+    let _el = models_section(DARK, 1.0, &item, false, "", &state, None, None);
 }
 
 #[test]
 fn gateway_helpers_and_all_four_tabs_render_cleanly() {
-    assert!(is_gateway_cli_client("claude-code"));
-    assert!(is_gateway_cli_client("codex"));
-    assert!(is_gateway_cli_client("opencode"));
-    assert!(!is_gateway_cli_client("trae"));
-    assert!(!is_gateway_cli_client("dsh"));
-
     let vault = vec![VaultItem {
         id: "v1".into(),
         platform: "4SAPI".into(),
@@ -172,6 +83,7 @@ fn gateway_helpers_and_all_four_tabs_render_cleanly() {
         note: String::new(),
         created_at: 100,
         updated_at: 200,
+        ..Default::default()
     }];
     let ch = Published {
         channel_id: "ch1".into(),
@@ -321,9 +233,6 @@ fn gateway_helpers_and_all_four_tabs_render_cleanly() {
             GatewayCtx {
                 state: &gw,
                 vault_items: &vault,
-                inject_states: &[],
-                inject_log: &[],
-                inject_loading: false,
             },
         );
     }

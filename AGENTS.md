@@ -67,8 +67,7 @@
 以下能力**每一项都必须在 README 披露、可关闭、有明确触发条件**:
 
 - 用 `ELECTRON_RUN_AS_NODE=1` 启动其它桌面应用并读其内部存储派生凭据密钥,超时用 `taskkill /T /F` 杀进程树;
-- 改写其它客户端(Trae / WorkBuddy / ZCode / DSH)的配置与 SQLite,留备份快照(**2026-11-12 起 Windows DPAPI 加密**,见 `app/core/src/backup_crypto.rs`;换 Windows 账户后旧快照不可解);
-- 读取并解密本机 WebView2 Cookie / 桌面端加密凭据;
+- 读取并解密本机 WebView2 Cookie / 桌面端加密凭据(含 Windows DPAPI,见 `app/core/src/backup_crypto.rs`);
 - 2026-11-29 Desktop Commander 代理(**默认随程序自启**,设置可关):经 npm 取固定版本接入远程配对,代理可访问当前用户文件与终端;进程树入 kill-on-close Job,日志只留白名单状态行。
 - 默认开启的每日自动签到、写注册表自启动、监听局域网的本地网关。
 
@@ -91,32 +90,14 @@
 ```bash
 # 静态门:带 --self-test 的先证红再正式检查
 node build/check-tracked-artifacts.js --self-test && node build/check-tracked-artifacts.js
-node build/check-ipc-contract.js
-node build/check-silent-failures.js --self-test && node build/check-silent-failures.js
 node build/check-file-size.js --self-test && node build/check-file-size.js
-node build/check-css-forms.js --self-test && node build/check-css-forms.js
 node build/check-encoding.js --self-test && node build/check-encoding.js
-node build/check-app-split.js --self-test && node build/check-app-split.js
 node build/check-lock-unwrap.js --self-test && node build/check-lock-unwrap.js
-node build/verify-expiry.js
 node build/verify-qoder-expiry.js --self-test
-node build/verify-quota-plan.js
-node build/verify-commander.js --self-test && node build/verify-commander.js
-for f in app/src/*.js app/src-tauri/src/google_cloud_capture.js; do node --check "$f" || echo "FAIL $f"; done
-
-# 界面冒烟:需 jsdom(npm install jsdom --no-save --no-audit --no-fund)
-node build/jsdom-smoke.js
-node build/verify-vault.js
-node build/verify-codex-reset.js
-node build/verify-google-cloud.js
 node build/verify-antigravity-capture.js
-node build/verify-gateway.js
-node build/verify-gateway-magpie.js
 
-# Rust(用例数看输出,不写死)
-(cd app/core && cargo test --locked && cargo check --all-targets --locked)
-(cd app/src-tauri && cargo check --all-targets --locked)
-for c in runtime webcapture desktop; do (cd app/$c && cargo test --locked && cargo check --all-targets --locked) || exit 1; done
+# Rust 四 crate 串行测试与检查(用例数看输出,不写死)
+for c in core runtime webcapture desktop; do (cd app/$c && cargo test --locked && cargo check --all-targets --locked) || exit 1; done
 
 # 凭据扫描(非零退出必须停)
 powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1
@@ -224,8 +205,7 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 - 操作状态:忙碌仅持有者释放;筛选只隐藏完整节点、诊断局部更新、重绘保留脏字段/焦点,状态/诊断分代验;后端刷新只合并探测字段并核对配置/凭据版本;凭据失败要补偿,端点与配置同事务,多目标同步汇总未完成与失败。
 - 2026-11-30 协议实现与回环测试共用 `app/core/src/gateway/` 宿主。错误先脱敏再截断;缓冲超限明确失败,拒绝是有效输出;逐候选验完成并按候选/工具索引刷新流式尾部后再报错或结束;重启等监听释放,失败恢复旧服务。
 - 回归核对裸模型、call ID、流式索引/用量、断流/取消、共用鉴权和失败落盘。
-- 2026-11-23 OpenCode 桌面版进程名是 opencode-cli.exe(辅助 opencode-pty.exe),只查 opencode.exe 会漏判「在跑」而边跑边写;判在跑按 Client::processes() 全名任一命中,徽章显示实际命中名。
-- 2026-11-23 接入语义对齐 magpie:在跑**不拒写**改「预览+二次确认+写后重启提示」;Claude Code 写顶层 model+分层 env、**不写 ANTHROPIC_MODEL**(它压掉 /model);Codex 托管表写过就保留,断开只摘 model_provider;断开/卸载按值级 stash 还原(`inject-stash.json` **只存非密钥值**);卸载钩子 NSIS PREUNINSTALL 调 `--cleanup-inject`。改这些先跑 inject 单测与 `verify-gateway-magpie.js` 哨兵。
+- 2026-12-06 外部客户端/Agent 配置自动写入已全量移除（`app/core/src/inject/` 与 `--cleanup-inject` 已删除），网关与密钥箱仅提供端点/模型名/三件套复制。
 - 2026-11-23 **不做订阅反代/中继**(DESIGN §16):只接支持 API 配置(base_url/key/provider)的 agent;Codex 不做 ChatGPT 登录态 base_url-only 中继。台账 agent 列按入站 UA 归因,**仅展示不作鉴权**。
 - 2026-11-23 入站 UA 归因必须在**建 `DiagnosticGuard` 时**取好:流式响应的 body 由连接任务轮询,middleware 的 `task_local` 作用域已退出,`record_diag` 里再取只会拿到 `None`(agent 列对 SSE 全空)。`record_diag` 只在 `agent` 为空时回填 task-local;新增流式路径要传 agent 进 guard。
 

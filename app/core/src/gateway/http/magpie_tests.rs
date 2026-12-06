@@ -219,6 +219,7 @@ impl MultiUpstreamFixture {
                 website: String::new(),
                 created_at: 1,
                 updated_at: 1,
+                ..Default::default()
             })
             .unwrap();
             s.vault_upsert(&VaultItem {
@@ -231,6 +232,7 @@ impl MultiUpstreamFixture {
                 website: String::new(),
                 created_at: 1,
                 updated_at: 1,
+                ..Default::default()
             })
             .unwrap();
         }

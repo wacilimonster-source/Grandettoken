@@ -360,7 +360,7 @@ impl DesktopApp {
                 }
             }
             Msg::OpenManageChannel(id) => self.open_manage_channel(id),
-            Msg::OpenModelsFor(id) => self.open_models_for(id),
+            Msg::OpenVaultForChannel(id) => self.open_vault_for_channel(id),
             Msg::CloseManage => {
                 self.conceal_manage_secrets_and_drafts();
                 self.win.manage_open = false;
@@ -374,29 +374,17 @@ impl DesktopApp {
                 if tab == ManageTab::Index {
                     self.load_sync_brief()
                 } else if tab == ManageTab::Vault {
-                    self.update(Msg::LoadVault)
+                    Task::batch([
+                        self.update(Msg::LoadVault),
+                        self.load_cached_vault_models(),
+                        self.load_gateway(),
+                    ])
                 } else if tab == ManageTab::Channels {
                     Task::batch([self.update(Msg::LoadVault), self.load_key_meta()])
                 } else if tab == ManageTab::Checkin {
                     self.load_checkin_center()
                 } else if tab == ManageTab::Gateway {
-                    Task::batch([
-                        self.update(Msg::LoadVault),
-                        self.load_gateway(),
-                        self.load_inject_context(),
-                    ])
-                } else if tab == ManageTab::Models {
-                    let mdl_task = if self.models.catalogs.contains_key(&self.models.source) {
-                        self.models.catalog = self.models.catalogs.get(&self.models.source).cloned();
-                        Task::none()
-                    } else {
-                        self.load_models(false)
-                    };
-                    Task::batch([
-                        self.update(Msg::LoadVault),
-                        mdl_task,
-                        self.load_inject_context(),
-                    ])
+                    Task::batch([self.update(Msg::LoadVault), self.load_gateway()])
                 } else if tab == ManageTab::About {
                     self.load_diag_info()
                 } else if tab == ManageTab::Sync {

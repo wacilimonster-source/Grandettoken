@@ -19,48 +19,21 @@ function Gate([string]$Name, [scriptblock]$Command) {
 }
 
 Write-Step 'static gates (zero dependency)'
-foreach ($s in @('check-tracked-artifacts', 'check-silent-failures', 'check-file-size', 'check-css-forms',
-                 'check-encoding', 'check-app-split', 'check-lock-unwrap')) {
+foreach ($s in @('check-tracked-artifacts', 'check-file-size', 'check-encoding', 'check-lock-unwrap')) {
   $file = "build/$s.js"
   Gate "$s --self-test" { node $file --self-test }
   Gate $s { node $file }
 }
-Gate 'check-ipc-contract' { node build/check-ipc-contract.js }
-Gate 'verify-expiry' { node build/verify-expiry.js }
 Gate 'verify-qoder-expiry --self-test' { node build/verify-qoder-expiry.js --self-test }
-Gate 'verify-quota-plan' { node build/verify-quota-plan.js }
-Gate 'verify-commander --self-test' { node build/verify-commander.js --self-test }
-Gate 'verify-commander' { node build/verify-commander.js }
-$syntax = @(Get-ChildItem app/src/*.js | ForEach-Object FullName) + (Resolve-Path app/src-tauri/src/google_cloud_capture.js).Path
-foreach ($f in $syntax) { Gate "node --check $(Split-Path -Leaf $f)" { node --check $f } }
-
-Write-Step 'jsdom smoke'
-$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-node -e "require('jsdom')" 2>$null; $hasJsdom = ($LASTEXITCODE -eq 0)
-$ErrorActionPreference = $prev
-if (-not $hasJsdom) { Gate 'npm install jsdom' { npm install jsdom --no-save --no-audit --no-fund } }
-foreach ($s in @('jsdom-smoke', 'verify-vault', 'verify-codex-reset', 'verify-google-cloud',
-                 'verify-antigravity-capture', 'verify-gateway', 'verify-gateway-magpie')) {
-  $file = "build/$s.js"
-  Gate $s { node $file }
-}
+Gate 'verify-antigravity-capture' { node build/verify-antigravity-capture.js }
 
 if ($SkipRust) {
   Write-Host 'warn  Rust gates skipped (-SkipRust): not a release-grade run'
 } else {
   Write-Step 'rust'
   Use-Toolchain (Get-Channel 'desktop').toolchain | Out-Null
-  Push-Location app/core
-  try {
-    Gate 'core cargo test' { cargo test --locked }
-    Gate 'core cargo check' { cargo check --all-targets --locked }
-  } finally { Pop-Location }
-  # src-tauri cannot run cargo test on this machine (STATUS_ENTRYPOINT_NOT_FOUND, AGENTS.md 6.7).
-  Push-Location app/src-tauri
-  try { Gate 'src-tauri cargo check' { cargo check --all-targets --locked } } finally { Pop-Location }
-  # Native crates (Iced GUI + runtime + webcapture): same GNU toolchain, serial on purpose.
-  # Concurrent cargo invocations share one source tree and turn real failures into flaky ones.
-  foreach ($crate in @('runtime', 'webcapture', 'desktop')) {
+  # Serial execution across all four Rust crates (AGENTS.md 6.7).
+  foreach ($crate in @('core', 'runtime', 'webcapture', 'desktop')) {
     Push-Location "app/$crate"
     try {
       Gate "$crate cargo test" { cargo test --locked }

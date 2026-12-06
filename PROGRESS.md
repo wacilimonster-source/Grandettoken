@@ -1113,3 +1113,10 @@
 - 新增 PC 端远程访问链接自动探测与变更同步（`app/core/src/remote_links.rs`、`app/runtime/src/sync_flow/remote_links.rs`）：离线确定性提取 ZCode 与 Antigravity 远程控制链接，校验 HTTPS 与官方域名白名单；桌面端「设置 → 手机同步」新增开关（默认关闭）与本机探测状态摘要，检测到链接或账号变更后 3 秒防抖自动加密推送至个人同步组。
 - Android 端（`android-v0.1.15`）新增底部「远程」页签（`RemoteScreen.kt`）：自动带 ETag 刷新同步列表，展示 ZCode / Antigravity 卡片、主机名、脱敏账号提示与「链接已更新」徽标，点击支持选择浏览器打开、默认打开与复制链接。
 - 同步合并全仓代码审查修复项与桌面/Android 版本号（桌面 `0.4.1`，Android `0.1.15`）。
+
+## 2026-12-07 v0.4.2 密钥箱与可用模型融合、移除客户端自动写入并退役旧版 Tauri
+
+- 密钥箱与模型目录合并（方案 B）：移除独立「模型与客户端」页及全部外部 Agent/IDE 配置文件自动写入（删除 `app/core/src/inject/`、`yamledge.rs` 与卸载 `--cleanup-inject` 钩子）；保留唯一「密钥箱」入口并移至设置第 2 位（9 项索引），可用模型直接内嵌在每张密钥卡片内并支持顶部跨卡搜索。
+- 泛化可用模型发现（`app/core/src/vault_models.rs`、`app/runtime/src/models_svc.rs`）：严格只列当前密钥可用模型（含 4SAPI，缺密钥或 `/v1/models` 失败不展示公开价目表）；支持 4SAPI（CNY 单价）、OpenCode Go（按模型 4 协议端点）、Hapi、DeepSeek、OpenRouter、SiliconFlow、OpenAI、Gemini AI Studio、Agent Platform (Vertex) 及自建 OpenAI 兼容端点，支持 10 个常用平台预设自动填端点与手动补充模型；保留模型名、接入地址、完整端点、不含密钥配置与三件套一键复制（不提供 `.env` 模板）；首页渠道详情底栏新增「模型与端点」直达对应密钥卡，密钥卡内只读展示关联渠道实时余量与本地网关上架状态。
+- 退役旧版 Tauri 前端：删除 `app/src/`、`app/src-tauri/` 及旧版 JS/jsdom 门禁脚本，迁移图标至 `app/desktop/icons/`，构建/发版/验签/CI 统一收敛为纯 Rust 四 crate 与 `app/desktop/Cargo.toml` 单一版本真源。
+- 版本号同步至 `0.4.2`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

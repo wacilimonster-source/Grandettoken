@@ -138,7 +138,7 @@ mod tests {
         let g = Gateway::with_credentials(Arc::new(Mutex::new(store)), credentials.clone(), credentials.clone()).unwrap();
         lock(&g.store).vault_upsert(&VaultItem {
             id: "v".into(), platform: "openai".into(), label: "fixture".into(), hint: "***".into(),
-            note: String::new(), api_endpoint: url.into(), website: String::new(), created_at: 10, updated_at: 10,
+            note: String::new(), api_endpoint: url.into(), website: String::new(), created_at: 10, updated_at: 10, ..Default::default()
         }).unwrap();
         let channel: Published = serde_json::from_value(json!({
             "channelId":"ch", "vaultId":"v", "source":"openai_compat", "template":"custom",

@@ -22,12 +22,39 @@ pub fn vault_url(value: &str) -> Result<String, String> {
 }
 
 pub fn vault_default_channel(store: &Store, vault_id: &str) -> Result<Option<String>, String> {
-    for id in ["4sapi", "hapi", "opencode-go"] {
+    for id in ["4sapi", "hapi", "opencode-go", "deepseek"] {
         if store.get_setting(&format!("vault_default_channel:{id}"))?.as_deref() == Some(vault_id) {
             return Ok(Some(id.to_string()));
         }
     }
     Ok(None)
+}
+
+/// 校验并规范化模型探测接入类型（空 = 自动 / openai_compat / gemini_aistudio / agent_platform）。
+pub fn valid_api_kind(raw: &str) -> Result<String, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" | "openai_compat" => Ok(String::new()),
+        "gemini_aistudio" | "gemini" => Ok("gemini_aistudio".into()),
+        "agent_platform" | "vertex" => Ok("agent_platform".into()),
+        other => Err(format!("不支持的接入类型：{other}")),
+    }
+}
+
+/// 解析手动补充的常用模型列表（支持逗号、分号、换行分隔，去重保序）。
+pub fn parse_manual_models(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in raw.split([',', '，', ';', '\n', '\r']) {
+        let m = part.trim();
+        if !m.is_empty() && !out.iter().any(|x| x == m) {
+            out.push(m.to_string());
+        }
+    }
+    out
+}
+
+/// 将手动模型列表规范化回逗号分隔存储文本。
+pub fn normalize_manual_models(raw: &str) -> String {
+    parse_manual_models(raw).join(", ")
 }
 
 pub fn ensure_vault_mutable(store: &Store, vault_id: &str) -> Result<(), String> {
@@ -142,6 +169,8 @@ mod tests {
             note: note.into(),
             api_endpoint: String::new(),
             website: String::new(),
+            api_kind: String::new(),
+            manual_models: String::new(),
             created_at: 0,
             updated_at: 0,
         }

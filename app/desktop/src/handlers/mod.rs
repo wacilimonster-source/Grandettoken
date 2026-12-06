@@ -22,13 +22,11 @@ mod detail_plan;
 mod gateway_admin;
 pub(crate) mod gateway_helpers;
 pub(crate) mod hotkey_admin;
-pub(crate) mod models_admin;
 mod run_admin;
 pub(crate) mod sync_admin;
 pub(crate) mod vault_admin;
+mod vault_models;
 mod update_dock;
-mod update_gateway_inject;
-mod update_models;
 mod update_overlay;
 mod update_part1;
 mod update_part2;
@@ -149,12 +147,9 @@ impl DesktopApp {
         self.vault_clear_editor();
         self.run.clear_confirm = false;
         self.run.hotkey_recording = false;
-        self.models.conceal_source_key();
-        self.models.clear_preview();
-        self.models.target_client = None;
+        self.vault_models.detail = None;
         self.gateway.conceal_secret();
         self.gateway.rotate_confirm = false;
-        self.gateway.inject_confirm = false;
         self.gateway.unpublish_confirm = None;
         self.gateway.clear_usage_confirm = false;
         self.sync.code_hidden = true;
@@ -190,15 +185,7 @@ impl DesktopApp {
             Ok(t) => return t,
             Err(m) => m,
         };
-        let msg = match self.update_models(msg) {
-            Ok(t) => return t,
-            Err(m) => m,
-        };
         let msg = match self.update_part4(msg) {
-            Ok(t) => return t,
-            Err(m) => m,
-        };
-        let msg = match self.update_gateway_inject(msg) {
             Ok(t) => return t,
             Err(m) => m,
         };
@@ -336,20 +323,10 @@ impl DesktopApp {
             return Task::none();
         }
         if self.win.manage_open
-            && self.manage_tab == ManageTab::Models
-            && (self.models.target_client.is_some()
-                || self.models.preview_loading
-                || !self.models.previews.is_empty()
-                || !self.models.reports.is_empty()
-                || self.models.detail_id.is_some()
-                || self.models.client_detail.is_some())
+            && self.manage_tab == ManageTab::Vault
+            && self.vault_models.detail.is_some()
         {
-            self.models.target_client = None;
-            self.models.clear_preview();
-            self.models.reports.clear();
-            self.models.detail_id = None;
-            self.models.conceal_source_key();
-            self.models.client_detail = None;
+            self.vault_models.detail = None;
             return Task::none();
         }
         if self.win.manage_open && self.manage_tab != ManageTab::Index {

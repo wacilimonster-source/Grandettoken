@@ -17,18 +17,16 @@ param(
 . (Join-Path $PSScriptRoot 'release-common.ps1')
 Set-Location $script:Root
 $channel = Get-Channel 'desktop'
-$tauri = Join-Path $script:Root 'app\src-tauri'
+$desktopDir = Join-Path $script:Root 'app\desktop'
 
 function Get-DesktopVersion {
-  $conf = (Get-Content -Raw -Encoding utf8 (Join-Path $tauri 'tauri.conf.json') | ConvertFrom-Json).version
-  $cargo = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $tauri 'Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-  $lock = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $tauri 'Cargo.lock')), 'name = "tokenscope"\r?\nversion = "([^"]+)"').Groups[1].Value
-  $desktopCargo = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $script:Root 'app\desktop\Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-  if ($conf -ne $cargo -or $conf -ne $lock -or $conf -ne $desktopCargo) {
-    throw "version mismatch: tauri.conf.json=$conf src-tauri/Cargo.toml=$cargo Cargo.lock=$lock desktop/Cargo.toml=$desktopCargo"
+  $cargo = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $desktopDir 'Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+  $lock = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $desktopDir 'Cargo.lock')), 'name = "tokenscope-desktop"\r?\nversion = "([^"]+)"').Groups[1].Value
+  if ($cargo -ne $lock) {
+    throw "version mismatch: desktop/Cargo.toml=$cargo desktop/Cargo.lock=$lock"
   }
-  if ($conf -notmatch '^\d+\.\d+\.\d+$') { throw "invalid version $conf" }
-  return $conf
+  if ($cargo -notmatch '^\d+\.\d+\.\d+$') { throw "invalid version $cargo" }
+  return $cargo
 }
 
 $version = Get-DesktopVersion
@@ -68,10 +66,10 @@ function Invoke-Build {
 
   # Build pure-Rust native desktop binary + adjacent WebView2Loader.dll.
   Invoke-Native 'build-native' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-native.ps1') }
-  $desktopRel = Join-Path $script:Root 'app\desktop\target\release'
+  $desktopRel = Join-Path $desktopDir 'target\release'
   $nativeExe = Join-Path $desktopRel 'tokenscope-desktop.exe'
   $nativeDll = Join-Path $desktopRel 'WebView2Loader.dll'
-  $iconSrc = Join-Path $tauri 'icons\icon.ico'
+  $iconSrc = Join-Path $desktopDir 'icons\icon.ico'
   foreach ($p in @($nativeExe, $nativeDll, $iconSrc)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "missing native bundle input: $p" }
   }
@@ -88,7 +86,7 @@ function Invoke-Build {
   }
   if (-not $makensis) { throw 'makensis.exe not found (install NSIS or Tauri NSIS cache)' }
 
-  $nsis = Join-Path $tauri 'target\release\bundle\nsis'
+  $nsis = Join-Path $desktopDir 'target\release\bundle\nsis'
   New-Item -ItemType Directory -Force -Path $nsis | Out-Null
   $exePath = Join-Path $nsis $exe
   Remove-Item -LiteralPath $exePath, "$exePath.sig" -Force -ErrorAction SilentlyContinue

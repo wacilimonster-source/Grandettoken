@@ -14,7 +14,7 @@ const BIN: &str = "tokenscope-desktop";
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/app.manifest");
-    println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() != "windows" {
         return;
@@ -31,7 +31,7 @@ fn embed_windows_resources() {
         return;
     };
 
-    let icon = manifest_dir.join("../src-tauri/icons/icon.ico");
+    let icon = manifest_dir.join("icons/icon.ico");
     let manifest = manifest_dir.join("assets/app.manifest");
     for (label, path) in [("图标", &icon), ("Manifest", &manifest)] {
         if !path.is_file() {

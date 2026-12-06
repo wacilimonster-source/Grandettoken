@@ -2,7 +2,7 @@ use super::{params, Store};
 use std::sync::atomic::Ordering;
 
 /// 密钥箱的一条索引元数据。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultItem {
     pub id: String,
@@ -15,6 +15,12 @@ pub struct VaultItem {
     pub api_endpoint: String,
     #[serde(default)]
     pub website: String,
+    /// 模型探测接入类型：空 = 自动（OpenAI 兼容）/ `gemini_aistudio` / `agent_platform`
+    #[serde(default)]
+    pub api_kind: String,
+    /// 手动补充的常用模型名（逗号分隔），用于不支持 `/models` 的特殊端点
+    #[serde(default)]
+    pub manual_models: String,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -24,7 +30,7 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, platform, label, hint, note, created_at, updated_at, api_endpoint, website
+                "SELECT id, platform, label, hint, note, created_at, updated_at, api_endpoint, website, api_kind, manual_models
                  FROM vault_items ORDER BY platform COLLATE NOCASE, created_at DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -44,12 +50,13 @@ impl Store {
     fn write_vault_metadata(&self, it: &VaultItem) -> Result<(), String> {
         self.conn
             .execute(
-                "INSERT INTO vault_items (id, platform, label, hint, note, created_at, updated_at, api_endpoint, website)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO vault_items (id, platform, label, hint, note, created_at, updated_at, api_endpoint, website, api_kind, manual_models)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(id) DO UPDATE SET
                    platform = excluded.platform, label = excluded.label,
                    hint = excluded.hint, note = excluded.note, updated_at = excluded.updated_at,
-                   api_endpoint = excluded.api_endpoint, website = excluded.website",
+                   api_endpoint = excluded.api_endpoint, website = excluded.website,
+                   api_kind = excluded.api_kind, manual_models = excluded.manual_models",
                 params![
                     it.id,
                     it.platform,
@@ -59,7 +66,9 @@ impl Store {
                     it.created_at,
                     it.updated_at,
                     it.api_endpoint,
-                    it.website
+                    it.website,
+                    it.api_kind,
+                    it.manual_models
                 ],
             )
             .map_err(|e| format!("写密钥箱索引失败: {e}"))?;
@@ -211,7 +220,7 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, platform, label, hint, note, created_at, updated_at, api_endpoint, website
+                "SELECT id, platform, label, hint, note, created_at, updated_at, api_endpoint, website, api_kind, manual_models
                  FROM vault_items WHERE id = ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -242,5 +251,7 @@ fn row_to_vault(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultItem> {
         updated_at: r.get(6)?,
         api_endpoint: r.get(7)?,
         website: r.get(8)?,
+        api_kind: r.get(9)?,
+        manual_models: r.get(10)?,
     })
 }

@@ -3,16 +3,13 @@
 mod app;
 mod app_sizes;
 mod autostart;
-mod cleanup_inject;
 mod detail_state;
 mod gateway_state;
 mod handlers;
 mod hotkey;
 mod hotkey_record;
-mod inject_context;
 mod icons;
 mod logos;
-mod models_state;
 mod msg;
 mod notify;
 mod overlay_state;
@@ -23,6 +20,7 @@ mod theme;
 mod toast;
 mod tray;
 mod ui;
+mod vault_models_state;
 mod win32;
 mod window_form;
 
@@ -33,7 +31,6 @@ use iced::{Element, Length};
 use tokenscope_core::config::Config;
 
 pub use app::DesktopApp;
-use cleanup_inject::Launch;
 use crate::msg::Msg;
 use crate::theme::{scale_of, surface_style};
 
@@ -193,14 +190,11 @@ impl DesktopApp {
                         vault_sort: self.vault_sort,
                         vault_form: &self.vault_form,
                         vault_delete_pending: self.vault_delete_pending.as_ref(),
+                        vault_models: &self.vault_models,
                         gateway: &self.gateway,
-                        inject_states: &self.inject_states,
-                        inject_log: &self.inject_log,
-                        inject_loading: self.inject_loading,
                         ag_names: &self.ag_names,
                         ag_path: &self.ag_path,
                         folded: &self.folded,
-                        models: &self.models,
                         sync_state: &self.sync,
                         run_state: &self.run,
                         manage_focus: self.manage_focus,
@@ -231,7 +225,7 @@ impl DesktopApp {
             profile_sub_end: self.codex_profile.sub_end_at,
             profile_scope: self.codex_profile.scope.as_deref(),
             refreshing: self.refreshing,
-            model_counts: &self.models.source_counts,
+            model_counts: &self.channel_model_counts,
         }))
     }
 
@@ -305,22 +299,22 @@ fn toast_layer<'a>(t: theme::Tokens, u: f32, toast: &'a toast::Toast) -> Element
 }
 
 fn load_window_icon() -> Option<iced::window::Icon> {
-    const PNG_BYTES: &[u8] = include_bytes!("../../src-tauri/icons/32x32.png");
+    const PNG_BYTES: &[u8] = include_bytes!("../icons/32x32.png");
     iced::window::icon::from_file_data(PNG_BYTES, None).ok()
 }
 
 fn main() -> iced::Result {
     win32::enable_dpi_awareness();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match cleanup_inject::parse_args(&args) {
-        Launch::Capture { mode } => std::process::exit(tokenscope_webcapture::run_cli(mode)),
-        Launch::CleanupInject => std::process::exit(cleanup_inject::run()),
-        Launch::Gui { hidden } => run_gui(hidden),
+    if args.first().map(String::as_str) == Some("--capture") {
+        let mode = args.get(1).map(String::as_str).unwrap_or("");
+        std::process::exit(tokenscope_webcapture::run_cli(mode));
     }
+    let hidden = args.iter().any(|a| a == "--hidden");
+    run_gui(hidden)
 }
 
-/// 常规 GUI。单实例互斥体只在这里获取：`--capture` / `--cleanup-inject`
-/// 必须先于它执行，否则旧实例在跑时卸载清理会被直接跳过。
+/// 常规 GUI。单实例互斥体只在这里获取：`--capture` 必须先于它执行。
 fn run_gui(hidden: bool) -> iced::Result {
     let Some(_guard) = win32::try_acquire_single_instance() else {
         return Ok(());

@@ -96,7 +96,7 @@ impl HttpFixture {
         let store = Arc::new(Mutex::new(Store::open_memory().unwrap()));
         lock(&store).vault_upsert(&VaultItem {
             id:"v_http_fixture".into(), platform:"openai".into(), label:"fixture".into(), hint:"***".into(), note:String::new(),
-            api_endpoint:format!("http://{up_addr}/v1"), website:String::new(), created_at:1, updated_at:1,
+            api_endpoint:format!("http://{up_addr}/v1"), website:String::new(), created_at:1, updated_at:1, ..Default::default()
         }).unwrap();
         let g = Gateway::with_credentials(store, Arc::new(FixtureCredentials), Arc::new(FixtureCredentials)).unwrap();
         let channel: Published = serde_json::from_value(json!({
@@ -387,6 +387,7 @@ async fn agent_platform_gemini_sends_safety_off_and_repairs_400_without_dropping
             website: String::new(),
             created_at: 1,
             updated_at: 1,
+            ..Default::default()
         })
         .unwrap();
     let g = Gateway::with_credentials(store, Arc::new(FixtureCredentials), Arc::new(FixtureCredentials))

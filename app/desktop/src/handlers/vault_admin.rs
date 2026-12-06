@@ -51,7 +51,7 @@ impl DesktopApp {
         Task::perform(async move { rt.vault_snapshot().await }, Msg::VaultLoaded)
     }
 
-    pub fn vault_loaded(&mut self, res: Result<tokenscope_runtime::vault::VaultSnapshot, String>) {
+    pub fn vault_loaded(&mut self, res: Result<tokenscope_runtime::vault::VaultSnapshot, String>) -> Task<Msg> {
         match res {
             Ok(snap) => {
                 self.vault_items = snap.items;
@@ -59,12 +59,55 @@ impl DesktopApp {
                 self.vault_form.unavailable_defaults =
                     snap.unavailable_defaults.into_iter().collect();
                 self.vault_form.referrers = snap.referrers;
+                self.vault_form.gateway_refs = snap.gateway_refs;
                 self.vault_form.load_error = None;
+                self.refresh_channel_model_counts();
+                return self.resolve_pending_vault_channel();
             }
             Err(e) => {
                 self.vault_form.load_error = Some(e);
             }
         }
+        Task::none()
+    }
+
+    pub fn refresh_channel_model_counts(&mut self) {
+        let mut counts = std::collections::HashMap::new();
+        for (vid, ch) in &self.vault_form.default_channels {
+            if let Some(n) = self.vault_models.model_count(vid) {
+                counts.insert(ch.clone(), n);
+            }
+        }
+        for (vid, chs) in &self.vault_form.referrers {
+            if let Some(n) = self.vault_models.model_count(vid) {
+                for ch in chs {
+                    counts.insert(ch.clone(), n);
+                }
+            }
+        }
+        self.channel_model_counts = counts;
+    }
+
+    pub fn vault_pick_preset(&mut self, name: String) {
+        let prev_default_ep = crate::ui::manage::vault_form::find_platform_preset(&self.vault_form.platform)
+            .map(|p| p.api_endpoint);
+        let prev_default_web = crate::ui::manage::vault_form::find_platform_preset(&self.vault_form.platform)
+            .map(|p| p.website);
+        self.vault_form.platform = name.clone();
+        if let Some(p) = crate::ui::manage::vault_form::find_platform_preset(&name) {
+            if self.vault_form.api_endpoint.trim().is_empty()
+                || prev_default_ep.is_some_and(|e| self.vault_form.api_endpoint.trim() == e)
+            {
+                self.vault_form.api_endpoint = p.api_endpoint.into();
+            }
+            if self.vault_form.website.trim().is_empty()
+                || prev_default_web.is_some_and(|w| self.vault_form.website.trim() == w)
+            {
+                self.vault_form.website = p.website.into();
+            }
+            self.vault_form.api_kind = p.api_kind.into();
+        }
+        self.vault_form.editor_rev += 1;
     }
 
     pub fn vault_toggle_form(&mut self) {
@@ -82,12 +125,15 @@ impl DesktopApp {
     pub fn vault_clear_editor(&mut self) {
         self.vault_form.editor_rev += 1;
         self.vault_form.form_open = false;
+        self.vault_form.probe_open = false;
         self.vault_form.editing = None;
         self.vault_form.platform.clear();
         self.vault_form.label.clear();
         self.vault_form.note.clear();
         self.vault_form.api_endpoint.clear();
         self.vault_form.website.clear();
+        self.vault_form.api_kind.clear();
+        self.vault_form.manual_models.clear();
         self.vault_form.key.clear();
     }
 
@@ -108,6 +154,9 @@ impl DesktopApp {
         self.vault_form.note = item.note.clone();
         self.vault_form.api_endpoint = item.api_endpoint.clone();
         self.vault_form.website = item.website.clone();
+        self.vault_form.api_kind = item.api_kind.clone();
+        self.vault_form.manual_models = item.manual_models.clone();
+        self.vault_form.probe_open = !item.api_kind.is_empty() || !item.manual_models.is_empty();
         self.vault_form.key.clear();
     }
 
@@ -123,6 +172,8 @@ impl DesktopApp {
             note: self.vault_form.note.clone(),
             api_endpoint: self.vault_form.api_endpoint.clone(),
             website: self.vault_form.website.clone(),
+            api_kind: self.vault_form.api_kind.clone(),
+            manual_models: self.vault_form.manual_models.clone(),
             key: self.vault_form.key.clone(),
         };
         let rt = Arc::clone(&self.runtime);
@@ -146,6 +197,7 @@ impl DesktopApp {
                     }
                     self.vault_clear_editor();
                 }
+                self.vault_models.clear_for(&item.id);
                 self.toast(format!("已保存密钥 {}", item.label), false);
             }
             Err(e) => self.toast(format!("保存密钥失败：{e}"), true),

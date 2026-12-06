@@ -35,11 +35,6 @@ pub fn merge_backend_fields(cur: &Config, mut incoming: Config) -> Config {
     if incoming.win_y.is_none() {
         incoming.win_y = cur.win_y;
     }
-    let mut merged_prefix = cur.selection_prefix.clone();
-    for (k, v) in &incoming.selection_prefix {
-        merged_prefix.entry(k.clone()).or_insert_with(|| v.clone());
-    }
-    incoming.selection_prefix = merged_prefix;
 
     let now = now_ts();
     let mut ck = cur.checkin.clone();

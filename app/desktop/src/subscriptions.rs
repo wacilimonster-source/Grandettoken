@@ -177,17 +177,6 @@ impl DesktopApp {
                 }),
             ));
         }
-        if let Some(until) = self.models.source_key_reveal_until {
-            let gen = self.models.source_key_reveal_gen;
-            let wait = until.saturating_duration_since(Instant::now());
-            subs.push(Subscription::run_with_id(
-                ("gt-models-key", gen),
-                futures::stream::once(async move {
-                    tokio::time::sleep(wait).await;
-                    Msg::HideModelsSourceKey(gen)
-                }),
-            ));
-        }
         if let Some(until) = self.gateway.secret_reveal_until {
             let gen = self.gateway.secret_reveal_gen;
             let wait = until.saturating_duration_since(Instant::now());

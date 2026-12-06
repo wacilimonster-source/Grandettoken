@@ -126,6 +126,7 @@ impl Fixture {
                 website: String::new(),
                 created_at: 1,
                 updated_at: 1,
+                ..Default::default()
             })
             .unwrap();
         let settings = json!({"auth":false,"lan":false,"channels":[{"channelId":"vertex","vaultId":"vertex-vault",

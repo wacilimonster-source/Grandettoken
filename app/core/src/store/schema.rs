@@ -1,7 +1,7 @@
 use super::{params, Connection, Store};
 use std::path::Path;
 
-pub(super) const SCHEMA_VERSION: i64 = 10;
+pub(super) const SCHEMA_VERSION: i64 = 11;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -75,6 +75,8 @@ impl Store {
                     ("note", "TEXT NOT NULL DEFAULT ''"),
                     ("api_endpoint", "TEXT NOT NULL DEFAULT ''"),
                     ("website", "TEXT NOT NULL DEFAULT ''"),
+                    ("api_kind", "TEXT NOT NULL DEFAULT ''"),
+                    ("manual_models", "TEXT NOT NULL DEFAULT ''"),
                 ]
                 .as_slice(),
             ),
@@ -234,6 +236,8 @@ impl Store {
                 note       TEXT    NOT NULL DEFAULT '',
                 api_endpoint TEXT  NOT NULL DEFAULT '',
                 website    TEXT    NOT NULL DEFAULT '',
+                api_kind   TEXT    NOT NULL DEFAULT '',
+                manual_models TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );

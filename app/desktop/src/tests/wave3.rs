@@ -360,6 +360,7 @@ fn vault_unavailable_defaults_saving_guard_search_clear_ask_delete_and_conceal()
         website: String::new(),
         created_at: 100,
         updated_at: 200,
+        ..Default::default()
     };
     let mut snap = VaultSnapshot::default();
     snap.items = vec![item.clone()];
@@ -371,7 +372,10 @@ fn vault_unavailable_defaults_saving_guard_search_clear_ask_delete_and_conceal()
 
     // VaultAskDelete 首步不信任缓存 referrers，清空 referrers 以便走 VaultDelete(force: false)
     let _ = app.update(Msg::VaultAskDelete("v1".into()));
-    assert_eq!(app.vault_delete_pending, Some(("v1".into(), Vec::new())));
+    assert_eq!(
+        app.vault_delete_pending,
+        Some(("v1".into(), Vec::new(), Vec::new()))
+    );
 
     // 保存防重入 + 新条目被搜索词遮挡时自动清搜索
     use iced_runtime::task::into_stream;
@@ -433,6 +437,7 @@ fn vault_save_receipt_does_not_discard_a_new_draft() {
             website: String::new(),
             created_at: 1,
             updated_at: 1,
+            ..Default::default()
         })));
         assert!(into_stream(refresh).is_some());
         assert!(app.vault_form.form_open, "旧回执不能关闭用户正在编辑的表单");

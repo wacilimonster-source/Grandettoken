@@ -1,420 +1,487 @@
-//! 模型目录与客户端注入：价目表缓存、注入预览/应用/移除与台账。
+//! 密钥箱统一模型目录服务：按具体密钥探测可用模型、24 小时缓存与接入三件套拼装。
+//!
+//! 严格遵守「只列当前密钥可用模型」口径：无有效密文或 `/v1/models` 失败时直接报错，
+//! 绝不把 4SAPI 公开价目表模型当成可用模型列出。
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use serde_json::Value;
-use tokenscope_core::inject::{self, Client, ModelSpec, Opts};
-use tokenscope_core::models;
+use tokenscope_core::gateway::http::fetch_channel_models;
+use tokenscope_core::gateway_proto::sources::host_of_url;
+use tokenscope_core::gateway_proto::GatewaySourceKind;
+use tokenscope_core::models::{self, ApiProtocol, ModelCache};
 use tokenscope_core::secrets;
+use tokenscope_core::store::VaultItem;
+use tokenscope_core::vault;
+use tokenscope_core::vault_models::{
+    detect_adapter, effective_base_url, format_triple, resolve_model_endpoint, VaultModelAdapter,
+    VaultModelCatalog, VaultModelRow,
+};
 
 use crate::{lock_rw, AppRuntime};
 
-const CACHE_PREFIX: &str = "model_catalog_v2";
+const CACHE_PREFIX: &str = "vault_models_v1:";
 const CACHE_TTL: i64 = 86_400;
 
 impl AppRuntime {
-    /// 价目表：24h 缓存；`force` 强制重取。
-    ///
-    /// 4SAPI 有公开价目表 + 按密钥的 `/v1/models`；Hapi / OpenCode Go 只有 id 列表。
-    /// 后者不能走 `fetch_catalog`（没有 pricing_path），否则永远报“没有公开价目表”。
-    pub async fn model_catalog(&self, source: String, force: bool) -> Result<Value, String> {
-        let Some(def) = models::find_source(&source) else {
-            return Err(format!("未知模型来源：{source}"));
-        };
-        let cfg = lock_rw(&self.config).clone();
-        let wanted_group = cfg
-            .model_group
-            .as_deref()
-            .map(str::trim)
-            .filter(|g| !g.is_empty());
-        let key = format!("{CACHE_PREFIX}:{source}");
-        if !force {
-            if let Some(raw) = lock_rw(&self.read_store).get_setting(&key).ok().flatten() {
-                if let Ok(cached) = serde_json::from_str::<Value>(&raw) {
-                    let at = cached
-                        .get("fetchedAt")
-                        .or_else(|| cached.get("at"))
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0);
-                    let group_ok = def.pricing_path.is_none()
-                        || wanted_group.is_none()
-                        || cached.get("siteGroup").and_then(|v| v.as_str()) == wanted_group;
-                    if group_ok
-                        && cached.get("rows").is_some()
-                        && tokenscope_core::fetch::now_ts() - at < CACHE_TTL
-                    {
-                        return Ok(cached);
+    /// 读取所有已缓存的密钥箱模型目录（仅返回库里仍存在的密钥条目，零网络请求）。
+    pub async fn load_cached_vault_models(&self) -> HashMap<String, VaultModelCatalog> {
+        let store = Arc::clone(&self.read_store);
+        tokio::task::spawn_blocking(move || {
+            let s = lock_rw(&store);
+            let items = s.vault_list().unwrap_or_default();
+            let mut out = HashMap::new();
+            for item in items {
+                let key = format!("{CACHE_PREFIX}{}", item.id);
+                if let Ok(Some(raw)) = s.get_setting(&key) {
+                    if let Ok(cat) = serde_json::from_str::<VaultModelCatalog>(&raw) {
+                        out.insert(item.id, cat);
                     }
+                }
+            }
+            out
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// 按具体密钥箱条目拉取或读取 24h 缓存的可用模型目录。
+    pub async fn vault_models(
+        &self,
+        vault_id: String,
+        force: bool,
+    ) -> Result<VaultModelCatalog, String> {
+        let vid = vault_id.trim().to_string();
+        if vid.is_empty() {
+            return Err("密钥条目 ID 不能为空".into());
+        }
+        let item = {
+            let store = Arc::clone(&self.read_store);
+            let id = vid.clone();
+            tokio::task::spawn_blocking(move || lock_rw(&store).vault_get(&id))
+                .await
+                .map_err(|e| format!("读取密钥信息失败: {e}"))??
+                .ok_or_else(|| "密钥箱条目不存在".to_string())?
+        };
+        let key = self.read_vault_secret(&vid).await?;
+        let adapter = detect_adapter(&item);
+        let manual_ids = vault::parse_manual_models(&item.manual_models);
+        let base_opt = effective_base_url(&item);
+        if base_opt.is_none() && manual_ids.is_empty() {
+            return Err("请先编辑此密钥并填写 API 端点（或手动补充常用模型）".into());
+        }
+
+        let cache_key = format!("{CACHE_PREFIX}{vid}");
+        let now = tokenscope_core::fetch::now_ts();
+        if !force {
+            if let Some(cached) = self.read_cached_catalog(&cache_key).await {
+                let fresh = now - cached.fetched_at < CACHE_TTL;
+                let same_adapter = cached.adapter == adapter;
+                let same_base = base_opt.as_deref().unwrap_or("") == cached.base_url
+                    || adapter == VaultModelAdapter::FourSapi;
+                if fresh && same_adapter && same_base && manual_matches(&cached, &manual_ids) {
+                    return Ok(cached);
                 }
             }
         }
-        let client = self.fetcher.http.clone();
-        let now = tokenscope_core::fetch::now_ts();
-        let out = if def.pricing_path.is_none() {
-            // 只有 id 列表的来源：列表给什么就是什么，没有价、没有标签。
-            let key = self.source_key(def.id).await?;
-            let (ids, host) = models::fetch_source_ids(&client, def, key.as_deref()).await?;
-            build_id_catalog_payload(def, now, host, &ids, key.is_some())
-        } else {
-            let hosts = models::source_hosts(def.id);
-            let fetched = models::fetch_catalog(&client, &hosts).await?;
-            let mut catalog = fetched.catalog;
-            let key = self.source_key(def.id).await?;
-            let mut usable_at = 0;
-            let mut usable_host: Option<String> = None;
-            let mut usable_error = None;
-            if let Some(k) = key.as_deref() {
-                match models::fetch_usable(&client, &hosts, k).await {
-                    Ok((ids, host)) => {
-                        catalog.mark_usable(&ids);
-                        usable_at = tokenscope_core::fetch::now_ts();
-                        usable_host = Some(host);
-                    }
-                    Err(e) => usable_error = Some(e),
-                }
+
+        let catalog = match base_opt {
+            None => build_manual_only_catalog(&vid, adapter, now, &manual_ids),
+            Some(base_url) => {
+                self.fetch_live_catalog(&item, &key, adapter, &base_url, &manual_ids, now)
+                    .await?
             }
-            let group = wanted_group
-                .map(str::to_string)
-                .unwrap_or_else(|| catalog.default_group());
-            let endpoint = resolve_source_endpoint(
-                &cfg,
-                def,
-                &fetched.host,
-                usable_host.as_deref(),
-                usable_at,
-            );
-            build_priced_catalog_payload(
-                def,
-                &catalog,
-                &group,
-                &fetched.host,
-                &endpoint,
-                now,
-                usable_at,
-                key.is_some(),
-                usable_error,
-                fetched.raw,
-            )
         };
-        let raw = serde_json::to_string(&out).map_err(|e| e.to_string())?;
+
+        let raw = serde_json::to_string(&catalog).map_err(|e| e.to_string())?;
         let store = Arc::clone(&self.store);
-        let cache_key = key;
         tokio::task::spawn_blocking(move || lock_rw(&store).set_setting(&cache_key, &raw))
             .await
             .map_err(|e| format!("保存模型缓存失败: {e}"))??;
-        Ok(out)
+        Ok(catalog)
     }
 
-    /// 来源密钥（凭据管理器是外部 RPC，下沉到阻塞任务）。
-    async fn source_key(&self, id: &str) -> Result<Option<String>, String> {
-        let id = id.to_string();
-        let key = tokio::task::spawn_blocking(move || secrets::channel_key(&id))
+    /// 后端现读密文并拼装接入三件套，密钥不常驻前端。
+    pub async fn vault_copy_triple(
+        &self,
+        vault_id: String,
+        model: String,
+        proto: ApiProtocol,
+        base_url: String,
+        endpoint: String,
+    ) -> Result<String, String> {
+        let key = self.read_vault_secret(&vault_id).await?;
+        Ok(format_triple(proto, &base_url, &endpoint, &model, &key))
+    }
+
+    async fn read_vault_secret(&self, vault_id: &str) -> Result<String, String> {
+        let id = vault_id.to_string();
+        let key = tokio::task::spawn_blocking(move || secrets::vault_get(&id))
             .await
-            .map_err(|e| format!("读取密钥失败: {e}"))?
-            .map_err(|e| format!("凭据库读取失败: {e}"))?;
-        Ok(key.filter(|k| !k.trim().is_empty()))
+            .map_err(|e| format!("读取密钥失败: {e}"))??
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| "未配置密钥，无法获取可用模型".to_string())?;
+        Ok(key)
     }
 
-    pub async fn reveal_source_key(&self, source: String) -> Result<String, String> {
-        self.source_key(&source)
-            .await?
-            .ok_or_else(|| format!("{source} 尚未配置密钥"))
-    }
-
-    pub fn inject_states(&self) -> Vec<inject::ClientState> {
-        // 扫进程与客户端文件时不占配置锁，避免后台检测又挡住界面取配置。
-        let learned = lock_rw(&self.config).selection_prefix.clone();
-        inject::state(&learned)
-    }
-
-    fn resolve_inject_clients(target: Option<&str>) -> Vec<Client> {
-        Client::ALL
-            .into_iter()
-            .filter(|c| !matches!(c, Client::ClaudeCode | Client::Codex | Client::OpenCode))
-            .filter(|c| target.is_none_or(|t| t == c.id()))
-            .collect()
-    }
-
-    pub fn inject_preview(&self, spec: ModelSpec) -> Vec<inject::Preview> {
-        self.inject_preview_for(spec, None)
-    }
-
-    pub fn inject_preview_for(&self, spec: ModelSpec, target: Option<&str>) -> Vec<inject::Preview> {
-        let cfg = lock_rw(&self.config);
-        let clients = Self::resolve_inject_clients(target);
-        let mut out = Vec::new();
-        for client in clients {
-            let opts = Opts {
-                selection_prefix: cfg.selection_prefix.get(client.id()).cloned(),
-                trae_auto_select: false,
-            };
-            out.extend(inject::preview(client, &spec, &opts));
-        }
-        out
-    }
-
-    pub fn inject_apply(&self, spec: ModelSpec) -> Vec<inject::Report> {
-        self.inject_apply_for(spec, None)
-    }
-
-    pub fn inject_apply_for(&self, spec: ModelSpec, target: Option<&str>) -> Vec<inject::Report> {
-        let clients = Self::resolve_inject_clients(target);
-        // 更新中拒绝写入；同一时刻只允许一处注入（Drop 自动复位）。
-        let _guard = match self.acquire_injecting() {
-            Ok(guard) => guard,
-            Err(e) => return blocked_reports(&clients, &e),
-        };
-        let cfg = lock_rw(&self.config).clone();
-        let mut out = Vec::new();
-        for client in &clients {
-            let opts = Opts {
-                selection_prefix: cfg.selection_prefix.get(client.id()).cloned(),
-                trae_auto_select: false,
-            };
-            match inject::apply(*client, &spec, &opts) {
-                Ok(mut reports) => out.append(&mut reports),
-                Err(e) => out.push(inject::Report {
-                    client: client.id().into(),
-                    label: client.label().into(),
-                    error: Some(e),
-                    ..Default::default()
-                }),
-            }
-        }
-        let store = lock_rw(&self.store);
-        record_inject_log(&store, &spec.id, &mut out);
-        out
-    }
-
-    pub fn inject_remove(&self, spec: ModelSpec) -> Vec<inject::Report> {
-        self.inject_remove_for(spec, None)
-    }
-
-    pub fn inject_remove_for(&self, spec: ModelSpec, target: Option<&str>) -> Vec<inject::Report> {
-        let clients = Self::resolve_inject_clients(target);
-        let _guard = match self.acquire_injecting() {
-            Ok(guard) => guard,
-            Err(e) => return blocked_reports(&clients, &e),
-        };
-        let mut out = Vec::new();
-        for client in &clients {
-            match inject::remove(*client, &spec) {
-                Ok(mut reports) => out.append(&mut reports),
-                Err(e) => out.push(inject::Report {
-                    client: client.id().into(),
-                    label: client.label().into(),
-                    error: Some(e),
-                    ..Default::default()
-                }),
-            }
-        }
-        let store = lock_rw(&self.store);
-        record_inject_log(&store, &spec.id, &mut out);
-        out
-    }
-
-    pub fn inject_log(&self) -> Vec<inject::InjectRecord> {
-        inject::load_log(&lock_rw(&self.read_store))
-    }
-
-    /// 客户端回滚与接入写入共用互斥闸，避免备份和恢复交错。
-    pub async fn inject_rollback(&self, backup_path: String) -> Result<String, String> {
-        let guard = self.acquire_injecting()?;
-        guard.run_blocking(move || {
-            inject::restore_client_backup(std::path::Path::new(backup_path.trim()))
+    async fn read_cached_catalog(&self, cache_key: &str) -> Option<VaultModelCatalog> {
+        let store = Arc::clone(&self.read_store);
+        let key = cache_key.to_string();
+        tokio::task::spawn_blocking(move || {
+            lock_rw(&store)
+                .get_setting(&key)
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str::<VaultModelCatalog>(&s).ok())
         })
         .await
-        .map_err(|e| format!("回滚任务失败: {e}"))?
+        .ok()
+        .flatten()
     }
 
-    pub fn model_spec(
+    async fn fetch_live_catalog(
         &self,
-        source: String,
-        model: String,
-        base_url: String,
-        vault_id: String,
-    ) -> Result<ModelSpec, String> {
-        let key = if vault_id.trim().is_empty() {
-            tokenscope_core::secrets::channel_key(&source)?.unwrap_or_default()
-        } else {
-            tokenscope_core::secrets::vault_get(vault_id.trim())?
-                .ok_or_else(|| "密钥箱条目不存在".to_string())?
-        };
-        if key.trim().is_empty() {
-            return Err("该来源未配置默认密钥，请先在渠道管理填写或在下方选一把密钥箱密钥".into());
+        item: &VaultItem,
+        key: &str,
+        adapter: VaultModelAdapter,
+        base_url: &str,
+        manual_ids: &[String],
+        now: i64,
+    ) -> Result<VaultModelCatalog, String> {
+        let client = self.fetcher.http.clone();
+        match adapter {
+            VaultModelAdapter::FourSapi => {
+                self.fetch_4sapi_catalog(&client, item, key, base_url, manual_ids, now)
+                    .await
+            }
+            VaultModelAdapter::OpenCodeGo => {
+                let def = models::find_source("opencode-go").ok_or("OpenCode Go 定义缺失")?;
+                let (ids, host) = models::fetch_source_ids(&client, def, Some(key)).await?;
+                Ok(build_id_catalog(
+                    &item.id,
+                    adapter,
+                    now,
+                    host,
+                    base_url.to_string(),
+                    &ids,
+                    manual_ids,
+                    None,
+                ))
+            }
+            VaultModelAdapter::GeminiAiStudio => {
+                let res = fetch_channel_models(
+                    &client,
+                    GatewaySourceKind::GeminiAiStudio,
+                    base_url,
+                    Some(key),
+                    &BTreeMap::new(),
+                )
+                .await?;
+                Ok(build_id_catalog(
+                    &item.id,
+                    adapter,
+                    now,
+                    res.host,
+                    base_url.to_string(),
+                    &res.fetched,
+                    manual_ids,
+                    res.probe_note,
+                ))
+            }
+            VaultModelAdapter::AgentPlatform => {
+                let res = fetch_channel_models(
+                    &client,
+                    GatewaySourceKind::AgentPlatform,
+                    base_url,
+                    Some(key),
+                    &BTreeMap::new(),
+                )
+                .await?;
+                Ok(build_id_catalog(
+                    &item.id,
+                    adapter,
+                    now,
+                    res.host,
+                    base_url.to_string(),
+                    &res.fetched,
+                    manual_ids,
+                    res.probe_note,
+                ))
+            }
+            VaultModelAdapter::OpenAiCompat => {
+                match fetch_channel_models(
+                    &client,
+                    GatewaySourceKind::OpenAiCompat,
+                    base_url,
+                    Some(key),
+                    &BTreeMap::new(),
+                )
+                .await
+                {
+                    Ok(res) => Ok(build_id_catalog(
+                        &item.id,
+                        adapter,
+                        now,
+                        res.host,
+                        base_url.to_string(),
+                        &res.fetched,
+                        manual_ids,
+                        res.probe_note,
+                    )),
+                    Err(e) if !manual_ids.is_empty() => Ok(build_id_catalog(
+                        &item.id,
+                        adapter,
+                        now,
+                        host_of_url(base_url),
+                        base_url.to_string(),
+                        &[],
+                        manual_ids,
+                        Some(format!("自动拉取失败（{e}），仅显示手动模型")),
+                    )),
+                    Err(e) => Err(e),
+                }
+            }
         }
-        Ok(ModelSpec::new(&source, &model, &base_url, &key, None, false)
-            .with_api_protocol(models::api_protocol(&source, &model)))
+    }
+
+    async fn fetch_4sapi_catalog(
+        &self,
+        client: &reqwest::Client,
+        item: &VaultItem,
+        key: &str,
+        base_url: &str,
+        manual_ids: &[String],
+        now: i64,
+    ) -> Result<VaultModelCatalog, String> {
+        let mut hosts = Vec::new();
+        let custom_host = host_of_url(base_url);
+        if !custom_host.is_empty() {
+            hosts.push(custom_host);
+        }
+        for h in models::source_hosts("4sapi") {
+            if !hosts.iter().any(|x| x.eq_ignore_ascii_case(&h)) {
+                hosts.push(h);
+            }
+        }
+        // 严格要求：必须拿当前密钥拉取 /v1/models 成功，绝不把公开价目表当可用模型展示。
+        let (usable_ids, usable_host) = models::fetch_usable(client, &hosts, key).await?;
+        let effective_base = format!("https://{usable_host}/v1");
+
+        // 尝试刷新公开价目表并同步回写 ModelCache，供网关台账估算 4SAPI 费用。
+        let pricing_cat = match models::fetch_catalog(client, &hosts).await {
+            Ok(fetched) => {
+                let raw_str = serde_json::to_string(&fetched.raw).unwrap_or_default();
+                let store = Arc::clone(&self.store);
+                let cache_obj = ModelCache {
+                    version: fetched.catalog.version.clone(),
+                    fetched_at: now,
+                    pricing: raw_str,
+                    usable: usable_ids.clone(),
+                    usable_at: now,
+                    host: fetched.host.clone(),
+                    usable_host: usable_host.clone(),
+                    sources: HashMap::new(),
+                };
+                let _ = tokio::task::spawn_blocking(move || {
+                    let s = lock_rw(&store);
+                    let _ = cache_obj.save(&s);
+                })
+                .await;
+                Some(fetched.catalog)
+            }
+            Err(_) => {
+                let store = Arc::clone(&self.read_store);
+                tokio::task::spawn_blocking(move || {
+                    ModelCache::load(&lock_rw(&store)).and_then(|c| c.catalog().ok())
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+        };
+
+        let wanted_group = lock_rw(&self.config)
+            .model_group
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .map(str::to_string);
+
+        Ok(build_4sapi_catalog(
+            &item.id,
+            now,
+            usable_host,
+            effective_base,
+            &usable_ids,
+            pricing_cat.as_ref(),
+            wanted_group.as_deref(),
+            manual_ids,
+        ))
     }
 }
 
-fn blocked_reports(clients: &[Client], message: &str) -> Vec<inject::Report> {
-    clients
+fn manual_matches(cached: &VaultModelCatalog, manual_ids: &[String]) -> bool {
+    let cached_manual: HashSet<&str> = cached
+        .rows
         .iter()
-        .map(|c| inject::Report {
-            client: c.id().into(),
-            label: c.label().into(),
-            error: Some(message.to_string()),
-            ..Default::default()
-        })
-        .collect()
+        .filter(|r| r.manual)
+        .map(|r| r.id.as_str())
+        .collect();
+    let expected: HashSet<&str> = manual_ids.iter().map(String::as_str).collect();
+    // 若某个手动模型也在自动探测结果里，它不标 manual，因此只要求每个手动模型都在 rows 中。
+    let all_present: HashSet<&str> = cached.rows.iter().map(|r| r.id.as_str()).collect();
+    expected.iter().all(|m| all_present.contains(m))
+        && cached_manual.iter().all(|m| expected.contains(m))
 }
 
-/// 逐条写入台账：真实的客户端与备份路径，回滚按钮才找得到目录。
-fn record_inject_log(
-    store: &tokenscope_core::store::Store,
-    model: &str,
-    reports: &mut [inject::Report],
-) {
-    for r in reports.iter_mut() {
-        // 没写成、或本来就没动盘：没有可回滚的东西，别塞空备份路径。
-        if r.error.is_some() || r.backup_path.is_empty() {
-            continue;
-        }
-        let rec = inject::InjectRecord {
-            backup_ok: true,
-            stamp: r.stamp.clone(),
-            at: tokenscope_core::fetch::now_ts(),
-            client: r.client.clone(),
-            label: r.label.clone(),
-            model: model.to_string(),
-            backup: r.backup.clone(),
-            backup_path: r.backup_path.clone(),
-            added: r.added,
-            updated: r.updated,
-            removed: r.removed,
-            selected: r.selected,
-        };
-        if let Err(e) = inject::push_log(store, rec) {
-            r.notes.push(format!(
-                "台账没写进去:{e} —— 这次写入以后可能无法从界面回滚,备份目录仍在 {}",
-                r.backup
-            ));
-        }
-    }
-}
-
-fn resolve_source_endpoint(
-    cfg: &tokenscope_core::config::Config,
-    def: &models::SourceDef,
-    host: &str,
-    usable_host: Option<&str>,
-    usable_at: i64,
-) -> String {
-    if def.id != "4sapi" {
-        return def.base_url.to_string();
-    }
-    if let Some(u) = cfg.model_base_url.as_deref() {
-        let t = u.trim().trim_end_matches('/');
-        if !t.is_empty() {
-            return t.to_string();
-        }
-    }
-    if usable_at > 0 {
-        if let Some(h) = usable_host.filter(|h| !h.trim().is_empty()) {
-            return format!("https://{h}/v1");
-        }
-    }
-    if !host.trim().is_empty() {
-        return format!("https://{host}/v1");
-    }
-    def.base_url.to_string()
-}
-
-fn build_id_catalog_payload(
-    def: &models::SourceDef,
+fn build_manual_only_catalog(
+    vault_id: &str,
+    adapter: VaultModelAdapter,
     now: i64,
-    host: String,
-    ids: &[String],
-    has_key: bool,
-) -> Value {
-    let rows_vec = models::rows_from_source_ids(def.id, ids, ids, true);
-    let total = rows_vec.len();
-    let usable_count = rows_vec.iter().filter(|r| r.usable == Some(true)).count();
-    let row_views = models::row_views_of(rows_vec, &[], "");
-    let catalog = serde_json::json!({
-        "version": "",
-        "autoGroups": [],
-        "groups": [],
-        "rows": row_views,
-    });
-    serde_json::json!({
-        "at": now,
-        "fetchedAt": now,
-        "host": host,
-        "endpoint": def.base_url,
-        "baseUrl": def.base_url,
-        "source": def.id,
-        "sourceName": def.name,
-        "hasPrice": false,
-        "listPublic": def.list_public,
-        "version": "",
-        "group": "",
-        "siteGroup": "",
-        "groups": [],
-        "usableAt": now,
-        "hasKey": has_key,
-        "usableError": Value::Null,
-        "total": total,
-        "chatCount": total,
-        "usableCount": usable_count,
-        "rows": row_views,
-        "catalog": catalog,
-        "raw": Value::Null,
-    })
+    manual_ids: &[String],
+) -> VaultModelCatalog {
+    build_id_catalog(
+        vault_id,
+        adapter,
+        now,
+        String::new(),
+        String::new(),
+        &[],
+        manual_ids,
+        Some("未填写 API 端点，仅显示手动补充模型".into()),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_priced_catalog_payload(
-    def: &models::SourceDef,
-    catalog: &models::Catalog,
-    group: &str,
-    host: &str,
-    endpoint: &str,
+pub(crate) fn build_4sapi_catalog(
+    vault_id: &str,
     now: i64,
-    usable_at: i64,
-    has_key: bool,
-    usable_error: Option<String>,
-    raw: Value,
-) -> Value {
-    let row_views = models::row_views(catalog, group);
-    let total = catalog.rows.len();
-    let chat_count = catalog.chat_count();
-    let usable_count = catalog
-        .rows
-        .iter()
-        .filter(|r| r.usable == Some(true))
-        .count();
-    let catalog_view = serde_json::json!({
-        "version": catalog.version,
-        "autoGroups": catalog.auto_groups,
-        "groups": catalog.groups,
-        "rows": row_views,
+    host: String,
+    base_url: String,
+    usable_ids: &[String],
+    pricing: Option<&models::Catalog>,
+    wanted_group: Option<&str>,
+    manual_ids: &[String],
+) -> VaultModelCatalog {
+    let group = pricing.map(|c| {
+        wanted_group
+            .map(str::to_string)
+            .unwrap_or_else(|| c.default_group())
     });
-    serde_json::json!({
-        "at": now,
-        "fetchedAt": now,
-        "host": host,
-        "endpoint": endpoint,
-        "baseUrl": endpoint,
-        "source": def.id,
-        "sourceName": def.name,
-        "hasPrice": true,
-        "listPublic": def.list_public,
-        "version": catalog.version,
-        "group": group,
-        "siteGroup": group,
-        "groups": catalog.groups,
-        "usableAt": usable_at,
-        "hasKey": has_key,
-        "usableError": usable_error,
-        "total": total,
-        "chatCount": chat_count,
-        "usableCount": usable_count,
-        "rows": row_views,
-        "catalog": catalog_view,
-        "raw": raw,
-    })
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    for id in usable_ids {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let (proto, row_base, ep) =
+            resolve_model_endpoint(VaultModelAdapter::FourSapi, &base_url, id);
+        let mut row = VaultModelRow {
+            id: id.clone(),
+            api_protocol: proto,
+            base_url: row_base,
+            endpoint: ep,
+            ..Default::default()
+        };
+        if let (Some(cat), Some(grp)) = (pricing, group.as_deref()) {
+            if let Some(meta) = cat.find(id) {
+                row.vendor = meta.vendor.clone();
+                row.context = meta.context.clone();
+                row.multimodal = Some(meta.multimodal);
+                row.tags = meta.tags.clone();
+                row.description = meta.description.clone();
+                let p = models::price_of(meta, &cat.groups, grp);
+                row.apply_price(&p);
+            }
+        }
+        rows.push(row);
+    }
+    append_manual_rows(&mut rows, &mut seen, VaultModelAdapter::FourSapi, &base_url, manual_ids);
+    let has_price = pricing.is_some();
+    if has_price {
+        rows.sort_by(|a, b| {
+            b.price_rank()
+                .partial_cmp(&a.price_rank())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    } else {
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    VaultModelCatalog {
+        vault_id: vault_id.to_string(),
+        adapter: VaultModelAdapter::FourSapi,
+        fetched_at: now,
+        host,
+        base_url,
+        has_price,
+        note: None,
+        rows,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_id_catalog(
+    vault_id: &str,
+    adapter: VaultModelAdapter,
+    now: i64,
+    host: String,
+    base_url: String,
+    fetched_ids: &[String],
+    manual_ids: &[String],
+    note: Option<String>,
+) -> VaultModelCatalog {
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    for id in fetched_ids {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let (proto, row_base, ep) = resolve_model_endpoint(adapter, &base_url, id);
+        rows.push(VaultModelRow {
+            id: id.clone(),
+            api_protocol: proto,
+            base_url: row_base,
+            endpoint: ep,
+            ..Default::default()
+        });
+    }
+    append_manual_rows(&mut rows, &mut seen, adapter, &base_url, manual_ids);
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    VaultModelCatalog {
+        vault_id: vault_id.to_string(),
+        adapter,
+        fetched_at: now,
+        host,
+        base_url,
+        has_price: false,
+        note,
+        rows,
+    }
+}
+
+fn append_manual_rows(
+    rows: &mut Vec<VaultModelRow>,
+    seen: &mut HashSet<String>,
+    adapter: VaultModelAdapter,
+    base_url: &str,
+    manual_ids: &[String],
+) {
+    for id in manual_ids {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let (proto, row_base, ep) = resolve_model_endpoint(adapter, base_url, id);
+        rows.push(VaultModelRow {
+            id: id.clone(),
+            api_protocol: proto,
+            base_url: row_base,
+            endpoint: ep,
+            manual: true,
+            ..Default::default()
+        });
+    }
 }
 
 #[cfg(test)]

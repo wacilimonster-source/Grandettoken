@@ -227,13 +227,17 @@ fn vault_group_allows_multiple_accounts_and_preserves_addresses() {
         id: id.into(), platform: "4SAPI".into(), label: "工作".into(),
         hint: String::new(), note: account.into(),
         api_endpoint: "https://example.com/v1".into(), website: "https://example.com".into(),
+        api_kind: "agent_platform".into(), manual_models: "m1, m2".into(),
         created_at: 1, updated_at: 1,
     };
     s.vault_upsert(&mk("a", "alice")).unwrap();
     s.vault_upsert(&mk("b", "bob")).unwrap();
     let list = s.vault_list().unwrap();
     assert_eq!(list.len(), 2);
-    assert_eq!(s.vault_get("a").unwrap().unwrap().api_endpoint, "https://example.com/v1");
+    let a = s.vault_get("a").unwrap().unwrap();
+    assert_eq!(a.api_endpoint, "https://example.com/v1");
+    assert_eq!(a.api_kind, "agent_platform");
+    assert_eq!(a.manual_models, "m1, m2");
     assert_eq!(s.vault_get("b").unwrap().unwrap().website, "https://example.com");
 }
 

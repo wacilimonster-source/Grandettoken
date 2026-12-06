@@ -2,11 +2,9 @@
 
 mod promo_navigation;
 
-use tokenscope_core::inject::ClientState;
 use tokenscope_runtime::sync_svc::SyncBrief;
 
 use super::test_app;
-use crate::inject_context::InjectContext;
 use crate::Msg;
 
 #[test]
@@ -15,32 +13,6 @@ fn legacy_light_preference_cannot_change_native_theme() {
     app.cfg.theme = "light".into();
     assert_eq!(crate::theme::iced_theme(&app), iced::Theme::Dark);
     assert_eq!(app.cfg.theme, "light", "不改写原版能读到的主题偏好");
-}
-
-#[test]
-fn late_client_scan_does_not_replace_newer_data_or_clear_loading() {
-    let mut app = test_app("inject-context");
-    let response = |client: &str| Box::new(InjectContext {
-        states: vec![ClientState { client: client.into(), ..Default::default() }],
-        ..Default::default()
-    });
-    let _first = app.update(Msg::GatewayInjectStates);
-    let old_gen = app.inject_gen;
-    let _second = app.update(Msg::GatewayInjectStates);
-    let new_gen = app.inject_gen;
-
-    let _ = app.update(Msg::InjectContextLoaded(old_gen, Ok(response("old"))));
-    assert!(app.inject_loading);
-    assert!(app.inject_states.is_empty());
-    let _ = app.update(Msg::InjectContextLoaded(new_gen, Ok(response("fresh"))));
-    assert!(!app.inject_loading);
-    assert_eq!(app.inject_states[0].client, "fresh");
-
-    let _retry = app.update(Msg::GatewayInjectStates);
-    let _ = app.update(Msg::InjectContextLoaded(app.inject_gen, Err("读取失败".into())));
-    assert!(!app.inject_loading);
-    assert_eq!(app.inject_states[0].client, "fresh");
-    assert!(app.toast.current.as_ref().is_some_and(|toast| toast.is_error));
 }
 
 #[test]

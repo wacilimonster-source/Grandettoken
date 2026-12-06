@@ -11,15 +11,14 @@ use crate::theme::{self, body_px, txt as text, Tokens};
 use crate::ui::manage::ManageTab;
 use crate::Msg;
 
-/// 原版设置索引固定 10 项与顺序（优惠只在底栏浮层，不重复进设置索引）。
+/// 设置索引 9 项与顺序（「密钥箱」融合模型目录后提至第 2 位，紧贴渠道管理）。
 pub const INDEX_TABS: &[ManageTab] = &[
     ManageTab::Channels,
-    ManageTab::Models,
+    ManageTab::Vault,
     ManageTab::Commander,
     ManageTab::Checkin,
     ManageTab::Display,
     ManageTab::Run,
-    ManageTab::Vault,
     ManageTab::Gateway,
     ManageTab::Sync,
     ManageTab::About,
@@ -29,7 +28,6 @@ pub(super) fn index_title(tab: ManageTab) -> &'static str {
     match tab {
         ManageTab::Index => "设置与管理",
         ManageTab::Channels => "渠道管理",
-        ManageTab::Models => "模型与客户端",
         ManageTab::Commander => "Gemini 本机代理",
         ManageTab::Checkin => "每日签到",
         ManageTab::Display => "外观与显示",
@@ -81,7 +79,6 @@ pub(crate) fn index_subtitle(
                 "尚未配置渠道".into()
             }
         }
-        ManageTab::Models => "4SAPI · Hapi · OpenCode Go".into(),
         ManageTab::Commander => "在 Gemini 网页版连接这台电脑".into(),
         ManageTab::Checkin => {
             let now = tokenscope_core::fetch::now_ts();
@@ -121,7 +118,7 @@ pub(crate) fn index_subtitle(
             idx_min(cfg.idle_interval_sec),
             if cfg.autostart { " · 开机自启" } else { "" }
         ),
-        ManageTab::Vault => "查看、新增与管理本机密钥".into(),
+        ManageTab::Vault => "查看密钥、端点与当前可用模型".into(),
         ManageTab::Gateway => "汇总模型 · 本机或局域网调用".into(),
         ManageTab::Sync => sync_summary(Some(sync), tokenscope_core::fetch::now_ts()),
         ManageTab::About => {

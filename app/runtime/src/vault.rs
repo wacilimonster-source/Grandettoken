@@ -23,6 +23,10 @@ pub struct VaultInput {
     #[serde(default)]
     pub website: String,
     #[serde(default)]
+    pub api_kind: String,
+    #[serde(default)]
+    pub manual_models: String,
+    #[serde(default)]
     pub key: String,
 }
 
@@ -31,6 +35,7 @@ pub struct VaultInput {
 pub struct VaultDeleteResult {
     pub deleted: bool,
     pub referrers: Vec<String>,
+    pub gateway_referrers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -38,6 +43,8 @@ pub struct VaultSnapshot {
     pub items: Vec<VaultItem>,
     pub default_channels: HashMap<String, String>,
     pub referrers: HashMap<String, Vec<String>>,
+    /// 每把密钥正被哪些本地网关渠道别名使用。
+    pub gateway_refs: HashMap<String, Vec<String>>,
     /// 凭据实际不可用（未配置或为空）的渠道默认条目 id 列表。
     pub unavailable_defaults: Vec<String>,
 }
@@ -57,7 +64,7 @@ impl AppRuntime {
             .and_then(|slot| slot.as_ref().ok().cloned());
         tokio::task::spawn_blocking(move || {
             let _ = crate::vault_sync::sync_channel_defaults(&store, &cfg, gateway.as_ref());
-            let (items, default_channels, referrers) = {
+            let (items, default_channels, referrers, gateway_refs) = {
                 let s = lock_rw(&store);
                 let items = s.vault_list()?;
                 let mut default_channels = HashMap::new();
@@ -72,18 +79,20 @@ impl AppRuntime {
                         referrers.entry(vid).or_default().push(ch);
                     }
                 }
-                (items, default_channels, referrers)
+                let gateway_refs = load_gateway_vault_refs(&s);
+                (items, default_channels, referrers, gateway_refs)
             };
             let unavailable_defaults = find_unavailable_defaults(&default_channels, |ch| {
-                secrets::channel_key(ch)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|k| !k.trim().is_empty())
+                matches!(
+                    secrets::resolve(ch),
+                    Ok(secrets::Resolved::Inline(k)) if !k.trim().is_empty()
+                )
             });
             Ok(VaultSnapshot {
                 items,
                 default_channels,
                 referrers,
+                gateway_refs,
                 unavailable_defaults,
             })
         })
@@ -124,6 +133,8 @@ impl AppRuntime {
             let label = vault::valid_label(&input.label)?;
             let api_endpoint = vault::vault_url(&input.api_endpoint)?;
             let website = vault::vault_url(&input.website)?;
+            let api_kind = vault::valid_api_kind(&input.api_kind)?;
+            let manual_models = vault::normalize_manual_models(&input.manual_models);
             let key = input.key.trim().to_string();
             if existing.is_none() && key.is_empty() {
                 return Err("新建时要填密钥".into());
@@ -149,6 +160,8 @@ impl AppRuntime {
                 note: input.note.trim().to_string(),
                 api_endpoint,
                 website,
+                api_kind,
+                manual_models,
                 created_at: existing.as_ref().map(|e| e.created_at).unwrap_or(now),
                 updated_at: now,
             };
@@ -203,10 +216,17 @@ impl AppRuntime {
         })
         .await
         .map_err(|e| format!("检查引用失败: {e}"))?;
-        if !referrers.is_empty() && !force {
+        let gateway_referrers = {
+            let store = lock_rw(&self.store);
+            load_gateway_vault_refs(&store)
+                .remove(&id)
+                .unwrap_or_default()
+        };
+        if (!referrers.is_empty() || !gateway_referrers.is_empty()) && !force {
             return Ok(VaultDeleteResult {
                 deleted: false,
                 referrers,
+                gateway_referrers,
             });
         }
         let store = Arc::clone(&self.store);
@@ -241,6 +261,7 @@ impl AppRuntime {
         Ok(VaultDeleteResult {
             deleted: true,
             referrers,
+            gateway_referrers,
         })
     }
 
@@ -283,6 +304,25 @@ impl AppRuntime {
         ids.dedup();
         ids
     }
+}
+
+fn load_gateway_vault_refs(store: &tokenscope_core::store::Store) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let Some(raw) = store.get_setting("local_gateway_v1").ok().flatten() else {
+        return out;
+    };
+    let Ok(settings) = serde_json::from_str::<tokenscope_core::gateway::Settings>(&raw) else {
+        return out;
+    };
+    for ch in settings.channels {
+        if !ch.no_upstream_key && !ch.vault_id.trim().is_empty() {
+            let entry = out.entry(ch.vault_id).or_default();
+            if !entry.iter().any(|a| a == &ch.alias) {
+                entry.push(ch.alias);
+            }
+        }
+    }
+    out
 }
 
 fn find_unavailable_defaults(
@@ -344,6 +384,8 @@ mod tests {
                     note: String::new(),
                     api_endpoint: String::new(),
                     website: String::new(),
+                    api_kind: String::new(),
+                    manual_models: String::new(),
                     created_at: 1,
                     updated_at: 1,
                 })
@@ -359,6 +401,8 @@ mod tests {
                 note: String::new(),
                 api_endpoint: String::new(),
                 website: String::new(),
+                api_kind: String::new(),
+                manual_models: String::new(),
                 key: String::new(),
             })
             .await;

@@ -13,10 +13,12 @@ const crypto = require('crypto');
 const OWNER = 'wacilimonster-source';
 const REPO = 'Grandettoken';
 const root = path.join(__dirname, '..');
-const nsis = path.join(root, 'app', 'src-tauri', 'target', 'release', 'bundle', 'nsis');
+const desktopDir = path.join(root, 'app', 'desktop');
+const nsis = path.join(desktopDir, 'target', 'release', 'bundle', 'nsis');
 
-const conf = JSON.parse(fs.readFileSync(path.join(root, 'app', 'src-tauri', 'tauri.conf.json'), 'utf8'));
-const VERSION = conf.version;
+const cargo = fs.readFileSync(path.join(desktopDir, 'Cargo.toml'), 'utf8');
+const VERSION = (cargo.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];
+if (!VERSION) throw new Error('无法从 app/desktop/Cargo.toml 读取版本号');
 const TAG = `v${VERSION}`;
 const EXE = `Grandettoken_${VERSION}_x64-setup.exe`;
 const ENDPOINT = `https://github.com/${OWNER}/${REPO}/releases/latest/download/latest.json`;

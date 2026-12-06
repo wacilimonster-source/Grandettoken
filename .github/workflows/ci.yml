@@ -1,16 +1,5 @@
-# CI:core 单测 + 旧壳与原生三 crate 的 check/test。
-#
-# 本项目是 Windows-GNU 非官方路径(Tauri 官方只覆盖 MSVC),所以 runner 上要自己
-# 装 GNU 工具链。core 是纯逻辑层(不依赖 Tauri/WebView2),测试秒级跑完;
-# src-tauri 的 check 不链接 WebView2 运行时也能过 —— 正式发版改由本机通过
-# build/release-desktop.ps1 / build/release-android.ps1 走 NW 共享工具链完成。
-# 原生三 crate(tokenscope-runtime / tokenscope-webcapture / tokenscope-desktop)
-# 与旧壳并存,同样进 CI;它们串行 check/test,避免同一源码树上的 cargo 互相抢 target。
-#
-# 为什么 release 构建不进 CI:单 exe 交付依赖 build/make-webview2-static.ps1 从
-# cargo registry 现成产物重打静态加载器归档(那个归档是 gitignore 的),
-# 而 Windows runner 上的 GNU ld 链接整套 Tauri 依赖树既慢又耗时。正式发版走本机
-# 门禁与签名验签流程(见 RELEASE.md),GitHub 只负责源码与门禁校验及 Release 分发。
+# CI: 纯 Rust 桌面端四 crate（core / runtime / webcapture / desktop）串行 test + check 与零依赖静态门禁。
+# 正式发版由本机通过 build/release-desktop.ps1 / build/release-android.ps1 走 NW 共享工具链完成。
 name: ci
 
 on:
@@ -30,15 +19,12 @@ on:
       - '.gitignore'
   workflow_dispatch:
 
-# 同一分支上新的 push 取消上一轮:这个仓库单人开发,频繁 push 时排队没有意义。
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  # GNU 工具链是硬约束:MSVC 会让链接阶段失败(LNK2019 ___chkstk_ms),
-  # 单 exe 的静态加载器也只有 GNU ld 才能吃下。
   RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
 
 jobs:
@@ -55,8 +41,6 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
           rustc -vV
 
-      # Tauri 官方镜像带 mingw-w64(LLVM+MinGW),免去自己下 winlibs 那一大步。
-      # install-toolchain.ps1 走的是 winlibs zip,CI 走镜像 —— 产出等价,别混。
       - name: Install MinGW-w64 (LLVM+MinGW distribution)
         uses: msys2/setup-msys2@v2
         with:
@@ -69,60 +53,18 @@ jobs:
         run: |
           $mingw = (Get-Command gcc.exe).Source | Split-Path -Parent
           echo "mingw bin: $mingw"
-          # GNU ld/windres 必须比 MSVC 的 link.exe 先被找到,否则 crate-type 与
-          # 资源编译都会走错工具。RUSTFLAGS 也钉一遍链接器,双保险。
           echo "$mingw" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           echo "CC=$mingw\gcc.exe"   | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           echo "CXX=$mingw\g++.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           echo "RUSTFLAGS=-C linker=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           gcc -v
 
-      # 用例数量不要写死在注释里:每加一条测试这行就过时一次,
-      # 而「文档与实测不一致」比没有这行注释更误导人。以 cargo 输出为准。
-      - name: cargo test (core)
-        shell: pwsh
-        working-directory: app/core
-        # #[ignore] 是真机用例 / 基准(要读本机凭据、要打真接口、要写真实文件),
-        # doc-test 里另有 1 条忽略的示例。runner 上没有这些前提,跳过是对的。
-        # 它们在任何环境都不该自动跑 —— 见各用例的注释。
-        run: cargo test --locked
-
-      - name: cargo check --all-targets (core)
-        shell: pwsh
-        working-directory: app/core
-        run: cargo check --all-targets --locked
-
-      # src-tauri 的 check 需要静态 WebView2 加载器归档,而那个归档是 gitignore 的。
-      # make-webview2-static.ps1 从 cargo registry 里 Cargo.lock 钉住的那一版
-      # webview2-com-sys 取 WebView2LoaderStatic.lib 重打 —— 所以必须先 cargo fetch。
-      #
-      # 两个坑(第一版在 runner 上就是这么挂的,已修):
-      #   ① cargo fetch 必须**带 working-directory**。仓库根目录没有 Cargo.toml,
-      #      cargo 会沿目录往上找,找到 app/src-tauri 的那份,然后想改它的 lock ——
-      #      `--locked` 当场报 "cannot update the lock file"。
-      #   ② pwsh 里 `./build/xxx.ps1` 不能直接执行(不是命令名),要写 `pwsh -File <绝对路径>`。
-      #      相对路径也不行:这一步的 working-directory 是 app/src-tauri,`./build/...` 指不到。
-      - name: cargo fetch (src-tauri) + static WebView2 loader archive
-        shell: pwsh
-        working-directory: app/src-tauri
-        run: |
-          cargo fetch --locked
-          pwsh -File ${{ github.workspace }}/build/make-webview2-static.ps1
-
-      - name: cargo check --all-targets (src-tauri)
-        shell: pwsh
-        working-directory: app/src-tauri
-        run: cargo check --all-targets --locked
-        # 这里只 check 不 build:check 也要过 build.rs,也就是会真的去链接静态加载器
-        # 并把导入表走一遍 —— 单 exe 那条约束在编译期就能发现问题,不必跑完整 release。
-
-      # 原生三 crate 是纯 Rust 新壳(Iced + tiny-skia / runtime / webcapture),与旧壳并存。
-      # 串行执行,避免多份 cargo 在同一源码树上争抢 target 与链接器(AGENTS.md 6.7)。
-      # PowerShell 里原生命令失败不会中断循环,必须每步显式查 $LASTEXITCODE。
-      - name: cargo test (native crates)
+      # 串行执行四个 Rust crate，避免并发争抢资源与假红（AGENTS.md 6.7）。
+      - name: cargo test (core / runtime / webcapture / desktop)
         shell: pwsh
         run: |
-          foreach ($crate in @('runtime', 'webcapture', 'desktop')) {
+          $env:NO_PROXY = '127.0.0.1,localhost,::1'
+          foreach ($crate in @('core', 'runtime', 'webcapture', 'desktop')) {
             Push-Location "app/$crate"
             try {
               cargo test --locked
@@ -132,10 +74,10 @@ jobs:
             }
           }
 
-      - name: cargo check --all-targets (native crates)
+      - name: cargo check --all-targets (core / runtime / webcapture / desktop)
         shell: pwsh
         run: |
-          foreach ($crate in @('runtime', 'webcapture', 'desktop')) {
+          foreach ($crate in @('core', 'runtime', 'webcapture', 'desktop')) {
             Push-Location "app/$crate"
             try {
               cargo check --all-targets --locked
@@ -145,134 +87,38 @@ jobs:
             }
           }
 
-      - name: node --check (front-end scripts)
-        shell: pwsh
-        run: |
-          Get-ChildItem app/src/*.js, app/src-tauri/src/google_cloud_capture.js | ForEach-Object {
-            node --check $_.FullName
-            if ($LASTEXITCODE -ne 0) { throw "node --check failed: $($_.FullName)" }
-          }
-          node --check build/verify-form.js
-          node --check build/verify-ui-0923.js
-          node --check build/shot-panel.js
-          node --check build/make-latest-json.js
-          node --check build/check-css-forms.js
-          node --check build/check-ipc-contract.js
-          node --check build/check-silent-failures.js
-          node --check build/check-file-size.js
-          node --check build/check-app-split.js
-
-      - name: app-*.js split integrity gate
-        shell: pwsh
-        run: |
-          node build/check-app-split.js --self-test
-          node build/check-app-split.js
-
-      # 前端 invoke() 的桩在 jsdom 冒烟里对未知命令一律返回 null —— 命令名拼错、
-      # 定义漏注册都能「全绿」。这道门从源码实时比对「调用 / 定义 / 注册」三方,
-      # 零外部依赖;下面另装 jsdom 跑渲染冒烟。两道门覆盖的是不同层面,都要留。
       - name: Reject tracked QA artifacts
+        shell: pwsh
         run: |
           node build/check-tracked-artifacts.js --self-test
           node build/check-tracked-artifacts.js
 
-      - name: IPC contract gate
-        shell: pwsh
-        run: node build/check-ipc-contract.js
-
-      - name: Expiry summary and filter gate
-        shell: pwsh
-        run: node build/verify-expiry.js
-
-      - name: Qoder expiry verifier self-test
-        shell: pwsh
-        run: node build/verify-qoder-expiry.js --self-test
-
-      - name: Subscription usage plan and regression sentinels
-        shell: pwsh
-        run: node build/verify-quota-plan.js
-
-      # launcher 以 include_str! 编进 exe,不在 app/src 语法门覆盖范围;
-      # DC_ 哨兵与 commander.rs 白名单只靠字符串约定对齐,见 build/verify-commander.js 头注释。
-      - name: Desktop Commander launcher gate
-        shell: pwsh
-        run: |
-          node build/verify-commander.js --self-test
-          node build/verify-commander.js
-
-      # 以前 jsdom 冒烟只在某台装了 jsdom 的机器上手工跑,文档却写「182/182 通过」——
-      # 换个 clone 目录连脚本都起不来(它曾写死 G:/game/...)。这里把开发期依赖装上再跑,
-      # 让前端渲染路径真正进 CI。node_modules 已 gitignore,不会被提交。
-      - name: install jsdom (dev-only, not a product dependency)
-        shell: pwsh
-        run: npm install jsdom --no-save --no-audit --no-fund
-      - name: front-end smoke (jsdom)
-        shell: pwsh
-        run: node build/jsdom-smoke.js
-
-      - name: vault interaction smoke (jsdom)
-        shell: pwsh
-        run: node build/verify-vault.js
-
-      # Codex 重置顾问是独立模块,jsdom-smoke 只加载 index.html + app.js,
-      # 这条专门覆盖重置卡区入口、页签切换、滑块透传与「不自动兑换」。
-      - name: Codex reset advisor smoke (jsdom)
-        shell: pwsh
-        run: node build/verify-codex-reset.js
-
-      - name: Google Cloud credits smoke (jsdom)
-        shell: pwsh
-        run: node build/verify-google-cloud.js
-
-      - name: Antigravity callback whitelist
-        shell: pwsh
-        run: node build/verify-antigravity-capture.js
-
-      # 网关页是独立模块,纳入推送门禁与发版前门禁保持一致。
-      - name: Gateway view smoke (jsdom)
-        shell: pwsh
-        run: |
-          node build/verify-gateway.js
-          node build/verify-gateway-magpie.js
-
-      # 形态门守卫:吸附条 / 胶囊 / 紧凑条控件这些"整块容器"的 display 必须挂在
-      # body.<状态> 下。v0.1.56 的吸附条漏了这道门(.dock-body{display:flex!important}),
-      # 面板里它 height:100% 抢走 415px,列表被压成 0 高,整页只剩底栏 ——
-      # 纯 CSS 的错,jsdom 不参与布局,所以单独一道闸。
-      - name: CSS form gate guard
-        shell: pwsh
-        run: |
-          node build/check-css-forms.js --self-test
-          node build/check-css-forms.js
-
-      # 空 catch 门禁。2026-11-12 全量治理时 app.js 里还有 14 处空 catch,其中 5 处
-      # 是 IPC **写操作** —— 保存失败时界面回到"看起来没事"的状态,重启才发现设置没生效。
-      # 纪律写进 AGENTS.md 三次都没拦住(靠人记),所以改成机器判定:空 catch 必须带
-      # `silent: <理由>`,写不出理由说明它不该被吞。--self-test 先证明门禁自己会变红。
-      - name: silent-failure gate (empty catch must be claimed)
-        shell: pwsh
-        run: |
-          node build/check-silent-failures.js --self-test
-          node build/check-silent-failures.js
-
-      # 文件规模棘轮:app.js 9176 行、inject.rs 7248 行这类文件已经是"改一处不知道
-      # 影响哪里"的状态,而每轮自动化改动都会顺手再塞几十行。上限只许下调 ——
-      # 清理后不调低,等于把清理出来的空间又送回去。
-      - name: file-size guard (do not pile into oversized files)
+      - name: file-size guard
         shell: pwsh
         run: |
           node build/check-file-size.js --self-test
           node build/check-file-size.js
 
-      - name: Rust lock unwrap guard (must recover poisoned mutexes)
+      - name: UTF-8 encoding guard
+        shell: pwsh
+        run: |
+          node build/check-encoding.js --self-test
+          node build/check-encoding.js
+
+      - name: Rust lock unwrap guard
         shell: pwsh
         run: |
           node build/check-lock-unwrap.js --self-test
           node build/check-lock-unwrap.js
 
-      # 推送前扫凭据。以前只在本地手动跑 —— 而"只在本地跑"等于"忘了就不跑",
-      # 这一步恰恰是最不该忘的。它扫的是 git ls-files,所以 untracked 的文件不会
-      # 被算进去(那是设计:只关心真正会推上去的东西)。
+      - name: Qoder expiry verifier self-test
+        shell: pwsh
+        run: node build/verify-qoder-expiry.js --self-test
+
+      - name: Antigravity callback whitelist
+        shell: pwsh
+        run: node build/verify-antigravity-capture.js
+
       - name: scan for credentials
         shell: pwsh
         run: |

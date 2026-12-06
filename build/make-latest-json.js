@@ -1,54 +1,42 @@
 // 生成更新清单 latest.json。
 //
 // 用法: node build/make-latest-json.js
-// 输出: app/src-tauri/target/release/bundle/nsis/latest.json
+// 输出: app/desktop/target/release/bundle/nsis/latest.json
 //
-// 这个文件要和应用一起上传到 GitHub Release,更新插件靠它知道"有没有新版、
+// 这个文件要和应用一起上传到 GitHub Release,更新器靠它知道"有没有新版、
 // 从哪下载、签名是多少"。signature 是 .sig 文件的**内容**,不是路径。
-// 平台键必须与插件认定的 OS-ARCH 一致(Windows x64 = windows-x86_64)。
+// 平台键必须与更新器认定的 OS-ARCH 一致(Windows x64 = windows-x86_64)。
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const src = path.join(root, 'app', 'src-tauri');
-const conf = JSON.parse(fs.readFileSync(path.join(src, 'tauri.conf.json'), 'utf8'));
-const version = conf.version;
-// 仓库名从更新端点里取,不再第三处硬编码:改名时 endpoint 与清单必须一起改,
-// 分两处写迟早有一处忘(P3-22)。
-const endpoint = ((conf.plugins || {}).updater || {}).endpoints?.[0] || '';
+const desktopDir = path.join(root, 'app', 'desktop');
+const updaterRs = fs.readFileSync(path.join(root, 'app', 'runtime', 'src', 'updater.rs'), 'utf8');
+const endpoint = (updaterRs.match(/LATEST_JSON_URL:\s*&str\s*=\s*"([^"]+)"/) || [])[1] || '';
 const repoFromEndpoint = (endpoint.match(/https:\/\/github\.com\/([^/]+\/[^/]+)\//) || [])[1];
 if (!repoFromEndpoint) {
-  console.error('无法从 tauri.conf.json 的 plugins.updater.endpoints 推出仓库名,检查端点写法:', endpoint);
+  console.error('无法从 app/runtime/src/updater.rs 的 LATEST_JSON_URL 推出仓库名:', endpoint);
   process.exit(1);
 }
 const REPO = repoFromEndpoint;
-const nsisDir = path.join(src, 'target', 'release', 'bundle', 'nsis');
+const nsisDir = path.join(desktopDir, 'target', 'release', 'bundle', 'nsis');
 
-// 版本号两处必须一致:Cargo.toml 是 Rust 侧 env!("CARGO_PKG_VERSION") 的来源,
-// tauri.conf.json 是安装包文件名与更新清单的来源。不一致会导致"装完检测到自己
-// 是新版本"或者永远检测不到 —— 发版前先断言。
-const cargo = fs.readFileSync(path.join(src, 'Cargo.toml'), 'utf8');
-const cargoVersion = (cargo.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];
-if (cargoVersion !== version) {
-  console.error(`版本号不一致:Cargo.toml=${cargoVersion}  tauri.conf.json=${version}`);
+const cargo = fs.readFileSync(path.join(desktopDir, 'Cargo.toml'), 'utf8');
+const version = (cargo.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];
+if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
+  console.error(`无法从 app/desktop/Cargo.toml 读取合法版本号: ${version}`);
   process.exit(1);
 }
 
-// **第三处:Cargo.lock。** 升版本号时最容易漏的就是它 —— 改了 Cargo.toml 却没重新
-// 生成 lock,cargo 会在下一次带 --locked 的调用(fetch / check / build)上报
-// "cannot update the lock file",而那时往往已经在 CI runner 上、离发版只差一步。
-// 2026-10-20 的 v0.1.45 就因为这个在 runner 上白跑一次(release workflow 第 8 步挂),
-// 而且本地复现不了是因为本地早已 cargo fetch 过、lock 被悄悄改好了。
-// 治本不靠记住:这里直接断言,漏了就在本地这步红掉。
-const lock = fs.readFileSync(path.join(src, 'Cargo.lock'), 'utf8');
-const lockVersion = (lock.match(/name = "tokenscope"\r?\nversion = "([^"]+)"/) || [])[1];
+const lock = fs.readFileSync(path.join(desktopDir, 'Cargo.lock'), 'utf8');
+const lockVersion = (lock.match(/name = "tokenscope-desktop"\r?\nversion = "([^"]+)"/) || [])[1];
 if (lockVersion !== version) {
-  console.error(`Cargo.lock 里 tokenscope 的版本号是 ${lockVersion},与 tauri.conf.json=${version} 不一致`);
-  console.error('升版本后要在 app/src-tauri 里跑一次 `cargo fetch` 让 lock 跟上');
+  console.error(`Cargo.lock 里 tokenscope-desktop 的版本号是 ${lockVersion},与 Cargo.toml=${version} 不一致`);
+  console.error('升版本后要在 app/desktop 里跑一次 `cargo fetch` 让 lock 跟上');
   process.exit(1);
 }
 
-const product = conf.productName;
+const product = 'Grandettoken';
 const exe = `${product}_${version}_x64-setup.exe`;
 const sigPath = path.join(nsisDir, `${exe}.sig`);
 if (!fs.existsSync(sigPath)) {

@@ -133,6 +133,7 @@ mod tests {
             note: String::new(),
             website: String::new(),
             api_endpoint: String::new(),
+            ..Default::default()
         })
         .unwrap();
         let cache = |ratio| ModelCache {

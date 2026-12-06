@@ -148,7 +148,7 @@ fn open_detail_skips_ledger_and_grants_when_no_key_or_untracked() {
 }
 
 #[test]
-fn open_manage_channel_and_open_models_for_route_context() {
+fn open_manage_channel_and_open_vault_for_channel_route_context() {
     let mut app = test_app("w2-nav");
     let _ = app.update(Msg::OpenManageChannel(
         "antigravity:0123456789abcdef01234567".into(),
@@ -157,9 +157,15 @@ fn open_manage_channel_and_open_models_for_route_context() {
     assert_eq!(app.manage_tab, ManageTab::Channels);
     assert!(app.channel_form.open_cards.contains("antigravity"));
 
-    let _ = app.update(Msg::OpenModelsFor("hapi".into()));
-    assert_eq!(app.manage_tab, ManageTab::Models);
-    assert_eq!(app.models.source, "hapi");
+    let _ = app.update(Msg::OpenVaultForChannel("hapi".into()));
+    assert_eq!(app.manage_tab, ManageTab::Vault);
+    assert_eq!(app.vault_models.pending_channel.as_deref(), Some("hapi"));
+
+    let mut snap = tokenscope_runtime::vault::VaultSnapshot::default();
+    snap.default_channels.insert("v-hapi".into(), "hapi".into());
+    let _ = app.update(Msg::VaultLoaded(Ok(snap)));
+    assert!(app.vault_form.open_ids.contains("v-hapi"));
+    assert!(app.vault_models.pending_channel.is_none());
 }
 
 #[test]

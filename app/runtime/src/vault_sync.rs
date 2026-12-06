@@ -12,10 +12,11 @@ use tokenscope_core::vault::transaction::{self, CredentialStore, ImportResult, N
 
 use crate::lock_rw;
 
-const DEFAULT_CHANNELS: [(&str, &str, &str); 3] = [
+const DEFAULT_CHANNELS: [(&str, &str, &str); 4] = [
     ("4sapi", "4SAPI", "https://4sapi.com"),
     ("hapi", "Hapi", "https://ai.yuchuantest.com"),
     ("opencode-go", "OpenCode Go", "https://opencode.ai"),
+    ("deepseek", "DeepSeek", "https://platform.deepseek.com"),
 ];
 
 pub(crate) fn vault_defaults_lock() -> &'static Mutex<()> {
@@ -23,7 +24,13 @@ pub(crate) fn vault_defaults_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn source_endpoint(cfg: &Config, cache: Option<&models::ModelCache>, def: &models::SourceDef) -> String {
+fn source_endpoint(cfg: &Config, cache: Option<&models::ModelCache>, id: &str) -> String {
+    if id == "deepseek" {
+        return "https://api.deepseek.com/v1".into();
+    }
+    let Some(def) = models::find_source(id) else {
+        return String::new();
+    };
     if def.id != "4sapi" {
         return def.base_url.to_string();
     }
@@ -59,7 +66,7 @@ fn import_one_with(
     cfg: &Config,
     gateway: Option<&Arc<Gateway>>,
     creds: &dyn CredentialStore,
-    read_channel_key: &dyn Fn(&str) -> Result<Option<String>, String>,
+    resolve_channel_key: &dyn Fn(&str) -> Result<secrets::Resolved, String>,
     id: &str,
     platform: &str,
     website: &str,
@@ -88,8 +95,9 @@ fn import_one_with(
         .as_ref()
         .and_then(|vid| items.iter().find(|v| &v.id == vid))
         .cloned();
-    let key = match read_channel_key(id)? {
-        Some(key) if !key.trim().is_empty() => key,
+    // 只有直接手填的渠道密钥才投影为只读默认条目；已引用密钥箱自建条目时直接复用原条目，避免一钥两条。
+    let key = match resolve_channel_key(id)? {
+        secrets::Resolved::Inline(key) if !key.trim().is_empty() => key,
         _ => {
             if let Some(mut item) = existing {
                 if creds.get(&item.id)?.is_some() {
@@ -120,18 +128,19 @@ fn import_one_with(
             note: String::new(),
             api_endpoint: String::new(),
             website: website.into(),
+            api_kind: String::new(),
+            manual_models: String::new(),
             created_at: now,
             updated_at: now,
         }
     };
     let is_new = !items.iter().any(|v| v.id == item.id);
     let old_key = creds.get(&item.id)?;
-    let def = models::find_source(id).ok_or("渠道配置缺失")?;
     let cache = {
         let s = lock_rw(store);
         models::ModelCache::load(&s)
     };
-    let endpoint = source_endpoint(cfg, cache.as_ref(), def);
+    let endpoint = source_endpoint(cfg, cache.as_ref(), id);
     let mask = secrets::mask_of(&key);
     let changed = old_key.as_deref() != Some(key.as_str())
         || item.api_endpoint != endpoint
@@ -168,7 +177,7 @@ pub(crate) fn sync_channel_defaults(
                 cfg,
                 gateway,
                 &NativeVault,
-                &secrets::channel_key,
+                &secrets::resolve,
                 id,
                 platform,
                 website,
@@ -239,7 +248,7 @@ mod tests {
             &cfg,
             None,
             &creds,
-            &|_| Ok(Some("sk-live-secret-9999".into())),
+            &|_| Ok(secrets::Resolved::Inline("sk-live-secret-9999".into())),
             "4sapi",
             "4SAPI",
             "https://4sapi.com",
@@ -256,13 +265,13 @@ mod tests {
             .expect("mapping");
         assert_eq!(mapped.as_deref(), Some(created.as_str()));
 
-        // 渠道密钥移除后，清空 vault 密文与尾号提示，但保留只读索引记录。
+        // 渠道改为引用密钥箱条目时，清除冗余默认密文副本，避免一钥两条。
         let cleared = import_one_with(
             &store,
             &cfg,
             None,
             &creds,
-            &|_| Ok(None),
+            &|_| Ok(secrets::Resolved::Vault { id: "user-vault-1".into(), key: "sk-live-secret-9999".into() }),
             "4sapi",
             "4SAPI",
             "https://4sapi.com",
@@ -276,6 +285,22 @@ mod tests {
             .expect("item")
             .expect("exists");
         assert!(item.hint.is_empty());
+
+        // DeepSeek 默认渠道也能正确同步端点。
+        let ds_id = import_one_with(
+            &store,
+            &cfg,
+            None,
+            &creds,
+            &|_| Ok(secrets::Resolved::Inline("sk-ds-1234".into())),
+            "deepseek",
+            "DeepSeek",
+            "https://platform.deepseek.com",
+        )
+        .expect("import deepseek")
+        .expect("deepseek id");
+        let ds_item = lock_rw(&store).vault_get(&ds_id).unwrap().unwrap();
+        assert_eq!(ds_item.api_endpoint, "https://api.deepseek.com/v1");
 
         let _ = std::fs::remove_file(&path);
     }

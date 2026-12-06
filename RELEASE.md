@@ -45,14 +45,14 @@
 
 ## 桌面端发版
 
-### 1. 同步版本号(三处)
+### 1. 同步版本号(两处)
 
-`app/src-tauri/Cargo.toml`、`app/src-tauri/tauri.conf.json` 与 `app/src-tauri/Cargo.lock` 必须相等:
+`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock` 必须相等:
 
 ```bash
-cd app/src-tauri && cargo fetch --offline && cd ../..
-git diff app/src-tauri/Cargo.lock                        # 正常只应看到本包 tokenscope 的 version 行
-cd app/src-tauri && cargo fetch --locked && cd ../..
+cd app/desktop && cargo fetch --offline && cd ../..
+git diff app/desktop/Cargo.lock                        # 正常只应看到本包 tokenscope-desktop 的 version 行
+cd app/desktop && cargo fetch --locked && cd ../..
 ```
 
 > 第一步不能直接 `--locked`:刚改完 `Cargo.toml` 版本号时 lock 必须更新本包这一行,`--offline` 用本机缓存刷新后再用 `--locked` 复核。

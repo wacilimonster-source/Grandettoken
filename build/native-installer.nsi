@@ -103,10 +103,6 @@ Section "Uninstall"
   nsExec::ExecToLog 'taskkill /IM "tokenscope-desktop.exe" /F'
   Sleep 500
 
-  ; Clean managed CLI gateway injections before removing files (AGENTS.md 8.6).
-  IfFileExists "$INSTDIR\${MAINEXE}" 0 +2
-    nsExec::ExecToLog '"$INSTDIR\${MAINEXE}" --cleanup-inject'
-
   Delete "$INSTDIR\${MAINEXE}"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\uninstall.exe"

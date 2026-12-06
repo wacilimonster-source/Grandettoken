@@ -34,25 +34,8 @@ const SOFT_LIMIT = 1500;
 // 2026-11-30 停用网关路由组并合并重复的接入表单后，下调前端目录预算；
 // 同日新增底栏本地服务状态条（app/src/app-services.js，独立的 3 秒轮询模块），
 // 文件总量越过旧上限；按当前总量 + 约 1% 的应急余量上调，后续清理时再收回。
-const BUDGETS = {
-  "app/src/index.html": 697,
-};
-
-// 分组预算:拆分后单文件受 SOFT_LIMIT 约束,同时整组总行数仍受原上限约束(只许下调)。
-const GROUP_BUDGETS = [
-  {
-    label: "app/src/app*.js",
-    dir: "app/src",
-    pattern: /^app(?:-.+)?\.js$/,
-    limit: 8881,
-  },
-  {
-    label: "app/src/**/*.js",
-    dir: "app/src",
-    pattern: /\.js$/,
-    limit: 13669,
-  },
-];
+const BUDGETS = {};
+const GROUP_BUDGETS = [];
 
 // 不参与判定的路径:构建产物、依赖、测试夹具
 const SKIP_DIRS = new Set(["node_modules", "target", "build", "dist", ".git", "docs", "android"]);
@@ -113,13 +96,13 @@ function collectOversizedNativeRs(absDirs) {
 }
 
 function selfTest() {
-  const tmp = path.join(ROOT, "build", "__size_probe__.js");
-  const tmp2 = path.join(ROOT, "build", "__size_probe_2__.js");
-  const limit = GROUP_BUDGETS[0].limit;
+  const probeDir = path.join(ROOT, "build", "tmp");
+  fs.mkdirSync(probeDir, { recursive: true });
+  const tmp = path.join(probeDir, "__size_probe__.rs");
   const cases = [
-    { name: "超预算文件被判红", lines: limit + 1, budget: limit, wantBad: true },
-    { name: "正好等于上限不判红", lines: limit, budget: limit, wantBad: false },
-    { name: "低于上限不判红", lines: 100, budget: limit, wantBad: false },
+    { name: "超软上限文件被判红", lines: SOFT_LIMIT + 1, budget: SOFT_LIMIT, wantBad: true },
+    { name: "正好等于软上限不判红", lines: SOFT_LIMIT, budget: SOFT_LIMIT, wantBad: false },
+    { name: "低于软上限不判红", lines: 100, budget: SOFT_LIMIT, wantBad: false },
   ];
   let fail = 0;
   for (const c of cases) {
@@ -131,31 +114,6 @@ function selfTest() {
     } else {
       console.log(`  ✓ ${c.name}`);
     }
-  }
-  const part1 = Math.floor(limit / 2) + 1;
-  const part2 = limit - part1 + 1;
-  fs.writeFileSync(tmp, "// x\n".repeat(part1), "utf8");
-  fs.writeFileSync(tmp2, "// x\n".repeat(part2), "utf8");
-  const groupSum = countLines(tmp) + countLines(tmp2);
-  if (!(groupSum > limit)) {
-    console.error("  ✗ 自检失败:分组预算合计超标被判红");
-    fail++;
-  } else {
-    console.log("  ✓ 分组预算合计超标被判红");
-  }
-  const group = GROUP_BUDGETS[1];
-  const probeDir = path.join(ROOT, "build", "tmp");
-  fs.mkdirSync(probeDir, { recursive: true });
-  const probe = fs.mkdtempSync(path.join(probeDir, "front-budget-"));
-  const feature = path.join(probe, "feature-ui.js");
-  try {
-    fs.writeFileSync(feature, "// x\n".repeat(group.limit + 1), "utf8");
-    const exceeds = groupFiles(probe, group.pattern).reduce((sum, file) => sum + countLines(file), 0) > group.limit;
-    if (!exceeds) { console.error("  ✗ 独立前端模块绕过了总量预算"); fail++; }
-    else console.log("  ✓ 预算计入独立前端模块");
-  } finally {
-    fs.unlinkSync(feature);
-    fs.rmdirSync(probe);
   }
   const nativeProbe = fs.mkdtempSync(path.join(probeDir, "native-rs-"));
   try {
@@ -190,7 +148,6 @@ function selfTest() {
     fs.rmSync(nativeProbe, { recursive: true, force: true });
   }
   try { fs.unlinkSync(tmp); } catch {}
-  try { fs.unlinkSync(tmp2); } catch {}
   return fail === 0;
 }
 
@@ -240,7 +197,7 @@ function main() {
   // 表外的文件:超过软上限就要先拆
   const known = new Set(Object.keys(BUDGETS).map((p) => path.join(ROOT, p)));
   const extra = [];
-  for (const dir of ["app/src", "app/core/src", "app/src-tauri/src"]) {
+  for (const dir of ["app/core/src"]) {
     const abs = path.join(ROOT, dir);
     if (!fs.existsSync(abs)) continue;
     for (const f of walk(abs, [])) {

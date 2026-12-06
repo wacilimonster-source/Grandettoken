@@ -100,9 +100,8 @@ consumption(t0,t1) = Σ max(0, remaining[i-1] - remaining[i])
 
 ## 界面(PC 视觉 V2)
 
-- 主题：纯 Rust 原生版固定深石墨，不显示主题切换，也不会改写旧版保存的主题偏好。
-  原版（Tauri）仍在「外观与显示」提供深色/浅色切换，配色见 `app/src/styles-tokens.css`；
-  切换走 `set_config`，保存失败会回滚。
+- 主题：纯 Rust 原生桌面端（`app/desktop` + `app/runtime` + `app/webcapture` + `app/core`）固定深石墨主题。旧版 Tauri 前端（`app/src`、`app/src-tauri`）已于 2026-12-06 退役删除。
+- 密钥箱与可用模型：统一在设置 → 密钥箱管理 API Key、端点与当前密钥可用模型（含 4SAPI 单价、OpenCode Go 按模型协议映射、Gemini AI Studio、Vertex Agent Platform 及自建 OpenAI 兼容端点，支持手动补充模型），提供模型名、接入地址、完整端点、不含密钥配置与三件套一键复制，不再写入外部客户端配置文件。
 - 首页:标题栏下直接是三格摘要(未来 7 天临期积分 / 最先到期 / 每日签到),
   不再放页面头、筛选芯片、搜索或同步标记,减少高度占用;渠道卡单列 / 双列按
   `内容宽 / 字号倍率 >= 720` 切换,卡片底部状态轨常驻到期或重置信息。
@@ -114,10 +113,11 @@ consumption(t0,t1) = Σ max(0, remaining[i-1] - remaining[i])
 ## 构建
 
 ```powershell
-.\build\install-toolchain.ps1   # 一次性:装 Rust GNU 工具链 + MinGW(免管理员)
-.\build\build.ps1 test          # 跑单元测试
-.\build\build.ps1 build         # 出 release 二进制
-.\build\build.ps1 bundle        # 出 NSIS 安装包
+.\build\install-toolchain.ps1      # 一次性:装 Rust GNU 工具链 + MinGW(免管理员)
+.\build\run-gates.ps1              # 跑全量门禁与四 crate 单测
+.\build\build-native.ps1           # 出纯 Rust release 二进制 + WebView2Loader.dll
+.\build\release-desktop.ps1 -Stage Preflight  # 发版前门禁检查
+```
 ```
 
 工具链装在用户目录,不需要管理员权限。Windows 上走系统 SChannel 做 TLS,

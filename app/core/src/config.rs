@@ -146,13 +146,6 @@ pub struct Config {
     pub model_group: Option<String>,
     /// 模型页是否显示全部类型。默认关 = 只显示能当编码/对话模型用的(排掉图像/视频/音频/向量)。
     pub model_show_all: bool,
-    /// 学到的「选中项前缀」口径(client id → 前缀)。WorkBuddy 的 `custom-local:` 前缀
-    /// 由服务端特性开关决定,只能从它自己的选中值里现读现学;学不到就不写选中项
-    /// (见 `inject::learn_prefix`)。
-    pub selection_prefix: HashMap<String, String>,
-    /// Trae 的「选中项」写入。默认关:条目写入是确定性的,选中项的口径虽然已破译,
-    /// 但客户端认不认只有真机能验,所以留成显式开关。
-    pub trae_auto_select: bool,
     /// 每日签到(Trae / WorkBuddy / Qoder):渠道 id → 配置。
     ///
     /// **默认开**(2026-10-20 用户裁决):首次装上就直接每天自动领,不用先去点一次。
@@ -293,8 +286,6 @@ impl Default for Config {
             model_base_url: None,
             model_group: None,
             model_show_all: false,
-            selection_prefix: HashMap::new(),
-            trae_auto_select: false,
             checkin: default_checkins(),
             checkin_notify: true,
             notify_on_crit: false,
@@ -639,26 +630,18 @@ mod tests {
     /// 默认不显示全部类型、Trae 选中项开关默认关),学到的前缀要能往返。
     #[test]
     fn model_fields_default_and_roundtrip() {
-        let old = r#"{"activeIntervalSec":60,"form":"panel","sort":"percent"}"#;
+        let old = r#"{"activeIntervalSec":60,"form":"panel","sort":"percent","selectionPrefix":{"workbuddy":"custom-local:"},"traeAutoSelect":true}"#;
         let c: Config = serde_json::from_str(old).unwrap();
         assert!(c.model_base_url.is_none());
         assert!(c.model_group.is_none());
         assert!(!c.model_show_all);
-        assert!(!c.trae_auto_select, "Trae 选中项是实验开关,默认必须关");
-        assert!(c.selection_prefix.is_empty());
 
         let mut c2 = Config::default();
         c2.model_base_url = Some("https://4sapi.cn/v1".into());
         c2.model_group = Some("国产全模型".into());
-        c2.selection_prefix
-            .insert("workbuddy".into(), "custom-local:".into());
         let back: Config = serde_json::from_str(&serde_json::to_string(&c2).unwrap()).unwrap();
         assert_eq!(back.model_base_url.as_deref(), Some("https://4sapi.cn/v1"));
         assert_eq!(back.model_group.as_deref(), Some("国产全模型"));
-        assert_eq!(
-            back.selection_prefix.get("workbuddy").map(String::as_str),
-            Some("custom-local:")
-        );
     }
 
     /// 紧凑条开关:老配置缺字段必须兜成关(默认关是 2026-10-23 的裁决),

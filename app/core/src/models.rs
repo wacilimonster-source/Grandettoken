@@ -94,15 +94,6 @@ impl ApiProtocol {
             }
         }
     }
-
-    pub fn dsh_api(self) -> Option<&'static str> {
-        match self {
-            Self::OpenAiChatCompletions => Some("openai-completions"),
-            Self::OpenAiResponses => Some("openai-responses"),
-            Self::AnthropicMessages => Some("anthropic-messages"),
-            Self::GoogleGenerative => None,
-        }
-    }
 }
 
 /// Protocol documented for a source/model pair. OpenCode Go's model-list API

@@ -62,15 +62,6 @@ impl DesktopApp {
         self.update(Msg::OpenManageTab(crate::ui::manage::ManageTab::Channels))
     }
 
-    pub(super) fn open_models_for(&mut self, id: String) -> Task<Msg> {
-        self.models.source = id.clone();
-        self.models.catalog = self.models.catalogs.get(&id).cloned();
-        self.models.selected.clear();
-        self.models.detail_id = None;
-        self.models.conceal_source_key();
-        self.update(Msg::OpenManageTab(crate::ui::manage::ManageTab::Models))
-    }
-
     pub(crate) fn refresh_need_freshness(&mut self, now: i64) {
         let same_day = self.detail.need_kind != "soon"
             || self

@@ -1,4 +1,4 @@
-//! 密钥箱（1:1 对齐原版 `vault.js`：搜索+右上角「+ 新增」、统计与 4 种排序、折叠卡片、只读渠道默认标、引用人名与 8 秒明文）。
+//! 密钥箱（融合方案 B：搜索含跨卡模型名、实时渠道余量、网关上架感知、卡片内嵌当前密钥可用模型与一键复制）。
 
 use std::collections::{HashMap, HashSet};
 
@@ -6,17 +6,24 @@ use iced::widget::{button, column, container, row, text_input, Space};
 use iced::{Alignment, Border, Element, Length};
 use tokenscope_core::fetch::ChannelView;
 use tokenscope_core::store::VaultItem;
+use tokenscope_core::vault_models::effective_base_url;
+use tokenscope_runtime::gateway_svc::GatewayStatus;
 
 use crate::theme::{self, body_px, card_style, px, semibold, text_btn, txt as text, Tokens};
 use crate::ui::manage::helpers::fmt_datetime;
 use crate::ui::manage::vault_form::{
-    channel_display_name, editor_form, meta_text, sort_items,
+    channel_display_name, delete_confirm_bar, editor_form, linked_channel_badge, meta_text,
+    sort_items,
 };
+use crate::ui::manage::vault_models_ui::models_section;
+use crate::ui::manage::ManageTab;
+use crate::vault_models_state::VaultModelsState;
 use crate::Msg;
 
 #[derive(Debug, Clone, Default)]
 pub struct VaultFormState {
     pub form_open: bool,
+    pub probe_open: bool,
     pub help_open: bool,
     pub editor_rev: u64,
     pub saving_rev: Option<u64>,
@@ -25,12 +32,15 @@ pub struct VaultFormState {
     pub default_channels: HashMap<String, String>,
     pub unavailable_defaults: HashSet<String>,
     pub referrers: HashMap<String, Vec<String>>,
+    pub gateway_refs: HashMap<String, Vec<String>>,
     pub editing: Option<String>,
     pub platform: String,
     pub label: String,
     pub note: String,
     pub api_endpoint: String,
     pub website: String,
+    pub api_kind: String,
+    pub manual_models: String,
     pub key: String,
 }
 
@@ -41,17 +51,19 @@ pub struct VaultCtx<'a> {
     pub channels: &'a [ChannelView],
     pub revealed: Option<&'a (String, String)>,
     pub form: &'a VaultFormState,
-    pub delete_pending: Option<&'a (String, Vec<String>)>,
+    pub delete_pending: Option<&'a (String, Vec<String>, Vec<String>)>,
+    pub vault_models: &'a VaultModelsState,
+    pub gateway: Option<&'a GatewayStatus>,
 }
 
 pub fn view<'a>(t: Tokens, u: f32, ctx: VaultCtx<'a>) -> Element<'a, Msg> {
     let f = ctx.form;
     let q = ctx.query.trim().to_lowercase();
-    let filtered = sort_items(ctx.items, &q, ctx.sort);
+    let filtered = sort_items(ctx.items, &q, ctx.sort, ctx.vault_models);
     let meta_label = meta_text(ctx.items, filtered.len(), ctx.query, f.load_error.is_some());
 
     let mut search_bar = row![
-        text_input("搜索平台 / 分组 / 账号 / 地址…", ctx.query)
+        text_input("搜索平台 / 分组 / 端点 / 已缓存模型名…", ctx.query)
             .on_input(Msg::VaultQuery)
             .width(Length::Fill)
             .style(theme::input_style(t)),
@@ -116,7 +128,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: VaultCtx<'a>) -> Element<'a, Msg> {
     if f.help_open {
         col = col.push(
             container(
-                text("密文保存在 Windows 凭据管理器（当前 Windows 账户可解密），SQLite 只存平台/分组/尾号索引；密钥箱不导出、不同步上云、不会自动发送。")
+                text("密文保存在 Windows 凭据管理器（当前 Windows 账户可解密），SQLite 只存平台/分组/尾号索引；展开卡片可查看当前密钥可用模型并一键复制模型名、端点与三件套。")
                     .size(body_px(10.5, u))
                     .color(t.tx3),
             )
@@ -152,62 +164,20 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: VaultCtx<'a>) -> Element<'a, Msg> {
         );
     }
 
-    // 新增 / 编辑表单（置顶在列表上方，对齐原版）
     if f.form_open || f.editing.is_some() {
         col = col.push(editor_form(t, u, f));
     }
 
-    // 删除内联确认条（带渠道人名）
-    if let Some((id, referrers)) = ctx.delete_pending {
-        let item_name = ctx
-            .items
-            .iter()
-            .find(|x| x.id == *id)
-            .map(|x| format!("{} · {}", x.platform, x.label))
-            .unwrap_or_else(|| id.clone());
-        let (message, confirm_label, confirm_msg) = if referrers.is_empty() {
-            (
-                format!("确认删除「{item_name}」？删除后密文无法恢复。"),
-                "确认删除",
-                Msg::VaultDelete(id.clone()),
-            )
-        } else {
-            let names: Vec<String> = referrers
-                .iter()
-                .map(|c| channel_display_name(ctx.channels, c))
-                .collect();
-            (
-                format!("「{item_name}」正被 {} 个渠道引用：{}", names.len(), names.join("、")),
-                "仍然删除",
-                Msg::VaultDeleteForce,
-            )
-        };
-        let tone = if referrers.is_empty() { t.bad } else { t.warn };
-        let bg = if referrers.is_empty() { t.bad_bg } else { t.warn_bg };
-        col = col.push(
-            container(
-                row![
-                    text(message).size(body_px(11.0, u)).color(tone).width(Length::Fill),
-                    button(text(confirm_label).size(body_px(10.5, u)))
-                        .on_press(confirm_msg)
-                        .style(theme::btn_tone(t, theme::BtnTone::Danger))
-                        .padding([3, 8]),
-                    button(text("取消").size(body_px(10.5, u)))
-                        .on_press(Msg::VaultCancelDelete)
-                        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                        .padding([3, 6]),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .padding([7, 10])
-            .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(bg.into()),
-                border: Border { color: tone, width: 1.0, radius: 8.0.into() },
-                ..Default::default()
-            }),
-        );
+    if let Some((id, referrers, gw_refs)) = ctx.delete_pending {
+        col = col.push(delete_confirm_bar(
+            t,
+            u,
+            id,
+            referrers,
+            gw_refs,
+            ctx.items,
+            ctx.channels,
+        ));
     }
 
     if filtered.is_empty() && f.load_error.is_none() {
@@ -215,7 +185,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: VaultCtx<'a>) -> Element<'a, Msg> {
             container(
                 column![
                     semibold("密钥箱还是空的", body_px(12.5, u)).color(t.tx2),
-                    text("点右上角「+ 新增」保存 API Key，之后可在渠道管理或模型网关中直接引用。")
+                    text("点右上角「+ 新增」保存 API Key 与端点，即可查看可用模型并在渠道管理或本地网关中引用。")
                         .size(body_px(11.0, u))
                         .color(t.tx3),
                 ]
@@ -227,7 +197,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: VaultCtx<'a>) -> Element<'a, Msg> {
         } else {
             container(
                 row![
-                    text(format!("没有匹配「{}」的密钥", ctx.query.trim()))
+                    text(format!("没有匹配「{}」的密钥或模型", ctx.query.trim()))
                         .size(body_px(11.5, u))
                         .color(t.tx3)
                         .width(Length::Fill),
@@ -245,25 +215,31 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: VaultCtx<'a>) -> Element<'a, Msg> {
         col = col.push(empty);
     }
 
-    // 折叠卡片列表（1:1 对齐 legacy_vault.png）
     for item in filtered {
-        col = col.push(vault_card(t, u, item, &ctx));
+        col = col.push(vault_card(t, u, item, &q, &ctx));
     }
 
     col = col.push(
-        text("密文存放在 Windows 凭据管理器（绑定当前 Windows 账户），不上传、不导出、不会自动使用 · 默认只显示尾号，明文 8 秒自动隐藏 · 复制后剪贴板对其他程序可见")
+        text("密文存放在 Windows 凭据管理器（绑定当前 Windows 账户），不上传、不导出 · 默认只显示尾号，明文 8 秒自动隐藏 · 复制后剪贴板对其他程序可见")
             .size(body_px(10.0, u))
             .color(t.tx4),
     );
     col.into()
 }
 
-fn vault_card<'a>(t: Tokens, u: f32, item: &'a VaultItem, ctx: &VaultCtx<'a>) -> Element<'a, Msg> {
+fn vault_card<'a>(
+    t: Tokens,
+    u: f32,
+    item: &'a VaultItem,
+    q_lower: &str,
+    ctx: &VaultCtx<'a>,
+) -> Element<'a, Msg> {
     let f = ctx.form;
     let open = f.open_ids.contains(&item.id);
     let is_default = f.default_channels.contains_key(&item.id);
     let unavailable = is_default && f.unavailable_defaults.contains(&item.id);
     let refs = f.referrers.get(&item.id);
+    let gw_aliases = f.gateway_refs.get(&item.id);
     let plain = ctx
         .revealed
         .filter(|(id, _)| id == &item.id)
@@ -279,6 +255,14 @@ fn vault_card<'a>(t: Tokens, u: f32, item: &'a VaultItem, ctx: &VaultCtx<'a>) ->
     ]
     .spacing(7)
     .align_y(Alignment::Center);
+
+    if let Some((badge, is_err)) = linked_channel_badge(&item.id, f, ctx.channels) {
+        head_row = head_row.push(
+            text(badge)
+                .size(body_px(10.5, u))
+                .color(if is_err { t.warn } else { t.ok }),
+        );
+    }
     if !unavailable {
         head_row = head_row.push(text(item.hint.as_str()).size(body_px(11.0, u)).color(t.tx4));
     }
@@ -304,17 +288,29 @@ fn vault_card<'a>(t: Tokens, u: f32, item: &'a VaultItem, ctx: &VaultCtx<'a>) ->
             .collect();
         sub_parts.push(format!("正被 {} 使用", names.join("、")));
     }
+    if let Some(gw) = gw_aliases.filter(|g| !g.is_empty()) {
+        sub_parts.push(format!("网关:{}", gw.join("/")));
+    }
+    let hit_models = ctx.vault_models.matching_model_count(&item.id, q_lower);
+    if hit_models > 0 {
+        sub_parts.push(format!("命中 {hit_models} 个模型"));
+    }
 
-    let has_endpoint = !item.api_endpoint.trim().is_empty();
-    let copy_ep = button(text("复制端点").size(body_px(10.5, u)))
-        .on_press_maybe(has_endpoint.then(|| Msg::CopyText(item.api_endpoint.clone())))
-        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-        .padding([3, 8]);
+    let ep_str = effective_base_url(item).unwrap_or_else(|| item.api_endpoint.trim().to_string());
+    let has_endpoint = !ep_str.is_empty();
+    let can_models = !unavailable && (has_endpoint || !item.manual_models.trim().is_empty());
+    let model_btn_lbl = match ctx.vault_models.model_count(&item.id) {
+        Some(n) => format!("模型 ({n})"),
+        None => "模型".into(),
+    };
+
     let summary_row = row![
         text(sub_parts.join(" · "))
             .size(body_px(10.5, u))
             .color(if unavailable {
                 t.bad
+            } else if hit_models > 0 {
+                t.ac
             } else if is_default {
                 t.tx4
             } else {
@@ -324,10 +320,20 @@ fn vault_card<'a>(t: Tokens, u: f32, item: &'a VaultItem, ctx: &VaultCtx<'a>) ->
         button(text("复制密钥").size(body_px(10.5, u)))
             .on_press_maybe((!unavailable).then(|| Msg::CopyVaultSecret(item.id.clone())))
             .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-            .padding([3, 8]),
-        copy_ep,
+            .padding([3, 7]),
+        button(text("复制端点").size(body_px(10.5, u)))
+            .on_press_maybe(has_endpoint.then(|| Msg::CopyText(ep_str)))
+            .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+            .padding([3, 7]),
+        button(text(model_btn_lbl).size(body_px(10.5, u)))
+            .on_press_maybe(can_models.then(|| Msg::VaultOpenModels(item.id.clone())))
+            .style(theme::btn_tone(
+                t,
+                if open { theme::BtnTone::Chip(true) } else { theme::BtnTone::Quiet },
+            ))
+            .padding([3, 7]),
     ]
-    .spacing(5)
+    .spacing(4)
     .align_y(Alignment::Center);
 
     let mut card = column![head, summary_row].spacing(6);
@@ -362,6 +368,32 @@ fn vault_card<'a>(t: Tokens, u: f32, item: &'a VaultItem, ctx: &VaultCtx<'a>) ->
                 .spacing(6)
                 .align_y(Alignment::Center),
             );
+        }
+        if let Some(gw) = gw_aliases.filter(|g| !g.is_empty()) {
+            let mut gw_row = row![
+                text(format!("本地网关：已上架（{}）", gw.join("、")))
+                    .size(body_px(10.5, u))
+                    .color(t.ok)
+                    .width(Length::Fill),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center);
+            if let Some(st) = ctx.gateway {
+                let gw_url = format!("http://127.0.0.1:{}/v1", st.settings.port);
+                gw_row = gw_row.push(
+                    button(text("复制网关地址").size(body_px(10.0, u)))
+                        .on_press(Msg::CopyText(gw_url))
+                        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                        .padding([2, 7]),
+                );
+            }
+            gw_row = gw_row.push(
+                button(text("管理网关").size(body_px(10.0, u)))
+                    .on_press(Msg::SelectManageTab(ManageTab::Gateway))
+                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                    .padding([2, 7]),
+            );
+            card = card.push(gw_row);
         }
         if !item.note.is_empty() {
             card = card.push(
@@ -430,6 +462,18 @@ fn vault_card<'a>(t: Tokens, u: f32, item: &'a VaultItem, ctx: &VaultCtx<'a>) ->
                 }),
             );
         }
+
+        // 下半段：当前密钥可用模型目录与一键复制
+        card = card.push(models_section(
+            t,
+            u,
+            item,
+            unavailable,
+            ctx.query,
+            ctx.vault_models,
+            ctx.gateway,
+            plain,
+        ));
     }
 
     container(card)

@@ -4,7 +4,7 @@
  *
  * 规则:
  *   `app/core/src`、`app/runtime/src`、`app/webcapture/src`、`app/desktop/src`
- *   与 `app/src-tauri/src` 的生产代码(排除 `*_tests*.rs`、`tests.rs`
+ *   的生产代码(排除 `*_tests*.rs`、`tests.rs`
  *   以及 `#[cfg(test)]` 修饰的模块/函数项)中,禁止出现:
  *     - `.lock().unwrap()` / `.lock().expect(...)`
  *     - `.read().unwrap()` / `.read().expect(...)`
@@ -25,7 +25,6 @@ const SCAN_DIRS = [
   path.join(ROOT, "app", "runtime", "src"),
   path.join(ROOT, "app", "webcapture", "src"),
   path.join(ROOT, "app", "desktop", "src"),
-  path.join(ROOT, "app", "src-tauri", "src"),
 ];
 
 function isTestFileName(filePath) {

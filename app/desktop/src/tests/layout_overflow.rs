@@ -29,14 +29,13 @@ use crate::theme;
 use crate::ui::manage::ManageTab;
 use crate::window_form::{PanelLayout, WindowForm};
 
-const TABS: [ManageTab; 12] = [
+const TABS: [ManageTab; 11] = [
     ManageTab::Index,
     ManageTab::Channels,
     ManageTab::Checkin,
     ManageTab::Display,
     ManageTab::Run,
     ManageTab::Vault,
-    ManageTab::Models,
     ManageTab::Gateway,
     ManageTab::Commander,
     ManageTab::Sync,
@@ -44,14 +43,13 @@ const TABS: [ManageTab; 12] = [
     ManageTab::About,
 ];
 
-const TAB_NAMES: [&str; 12] = [
+const TAB_NAMES: [&str; 11] = [
     "索引",
     "渠道",
     "签到",
     "显示",
     "运行",
     "密钥箱",
-    "模型",
     "网关",
     "代理",
     "同步",

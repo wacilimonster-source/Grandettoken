@@ -14,12 +14,6 @@ use crate::Msg;
 pub struct GatewayCtx<'a> {
     pub state: &'a GatewayState,
     pub vault_items: &'a [VaultItem],
-    #[allow(dead_code)]
-    pub inject_states: &'a [tokenscope_core::inject::ClientState],
-    #[allow(dead_code)]
-    pub inject_log: &'a [tokenscope_core::inject::InjectRecord],
-    #[allow(dead_code)]
-    pub inject_loading: bool,
 }
 
 pub(super) fn chip_owned<'a>(

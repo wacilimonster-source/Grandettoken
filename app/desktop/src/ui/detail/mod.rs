@@ -51,7 +51,7 @@ pub struct DetailCtx<'a> {
 }
 
 pub(crate) fn model_source(id: &str) -> bool {
-    matches!(id, "4sapi" | "opencode-go" | "hapi")
+    matches!(id, "4sapi" | "opencode-go" | "hapi" | "deepseek") || id.starts_with("custom-")
 }
 
 pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
@@ -145,14 +145,14 @@ pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
         body = body.push(antigravity::snapshot_notice(t, u, c, ctx.now));
         if model_source(&c.id) {
             let label = match ctx.model_counts.get(&c.id) {
-                Some(n) => format!("模型配置 · {n} 个可用"),
-                None => "模型配置".into(),
+                Some(n) => format!("模型与端点 · {n} 个可用"),
+                None => "模型与端点".into(),
             };
             body = body.push(
                 row![
                     Space::with_width(Length::Fill),
                     button(text(label).size(body_px(11.0, u)).color(t.tx2))
-                        .on_press(Msg::OpenModelsFor(c.id.clone()))
+                        .on_press(Msg::OpenVaultForChannel(c.id.clone()))
                         .style(theme::btn_style(t, false))
                         .padding([4, 9]),
                 ]

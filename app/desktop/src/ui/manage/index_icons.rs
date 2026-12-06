@@ -10,7 +10,7 @@ use crate::Msg;
 pub(super) fn entry(u: f32, tab: ManageTab) -> Element<'static, Msg> {
     let icon = match tab {
         ManageTab::Channels | ManageTab::Gateway => PngIcon::ManageLayers,
-        ManageTab::Models | ManageTab::Promo => PngIcon::ManageSpark,
+        ManageTab::Promo => PngIcon::ManageSpark,
         ManageTab::Commander | ManageTab::Display => PngIcon::ManageDisplay,
         ManageTab::Checkin => PngIcon::ManageCalendar,
         ManageTab::Run => PngIcon::ManageRefresh,

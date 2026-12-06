@@ -412,71 +412,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn maintenance_reservation_drains_writer_without_an_idle_gap() {
-        let rt = runtime("injecting-release");
-        let writer = rt.acquire_injecting().expect("first writer");
-        let reservation = rt.maintenance.reserve().expect("reserve maintenance");
-        assert!(rt.acquire_injecting().is_err());
-        assert!(rt.begin_maintenance().is_err());
-        let mut drain = std::pin::pin!(reservation.drain(Duration::from_secs(5)));
-        assert!(futures::poll!(drain.as_mut()).is_pending());
-        drop(writer);
-        assert!(rt.acquire_injecting().is_err());
-        drop(drain.await.expect("drained"));
-        assert!(rt.acquire_injecting().is_ok());
-    }
-
-    #[tokio::test]
-    async fn maintenance_timeout_releases_only_its_reservation() {
-        let rt = runtime("injecting-timeout");
-        let writer = rt.acquire_injecting().expect("first writer");
-        let reservation = rt.maintenance.reserve().expect("reserve maintenance");
-        let message = reservation.drain(Duration::ZERO).await.err().expect("must time out");
-        assert!(message.contains("客户端配置") && message.contains("退出已取消"));
-        assert!(rt.refuse_while_updating("fixture").is_ok());
-        assert!(rt.acquire_injecting().is_err());
-        drop(writer);
-        assert!(rt.acquire_injecting().is_ok());
-    }
-
-    #[tokio::test]
-    async fn aborted_client_write_waiter_keeps_gate_until_worker_finishes() {
-        let rt = runtime("injecting-cancelled-waiter");
-        let worker_rt = Arc::clone(&rt);
-        let (started, entered) = tokio::sync::oneshot::channel();
-        let (release, resume) = std::sync::mpsc::channel();
-        let waiter = tokio::spawn(async move {
-            worker_rt.acquire_injecting().expect("first writer")
-                .run_blocking(move || {
-                    started.send(()).expect("notify test");
-                    resume.recv_timeout(Duration::from_secs(10)).expect("release worker");
-                })
-                .await
-        });
-        tokio::time::timeout(Duration::from_secs(10), entered)
-            .await.expect("worker starts").expect("worker signal");
-        waiter.abort();
-        assert!(waiter.await.expect_err("waiter cancelled").is_cancelled());
-        let rejected = rt.acquire_injecting().is_err();
-        release.send(()).expect("release worker");
-        assert!(rejected, "取消等待不代表后台写入已经结束");
-    }
-
-    #[tokio::test]
     async fn install_handoff_keeps_gate_through_launch_and_exit() {
         let rt = runtime("install-handoff");
         for succeeds in [false, true] {
             let permit = rt.maintenance.reserve().expect("reserve maintenance")
-                .drain(Duration::from_secs(5)).await.expect("drain writers");
+                .drain(Duration::from_secs(5)).await.expect("drain");
             let prepared = PreparedUpdate { path: "合成安装包.exe".into(), permit };
-            assert!(rt.acquire_injecting().is_err());
+            assert!(rt.refuse_while_updating("fixture").is_err());
             let result = prepared.launch_with(|path| {
                 assert_eq!(path, Path::new("合成安装包.exe"));
-                assert!(rt.acquire_injecting().is_err());
+                assert!(rt.refuse_while_updating("fixture").is_err());
                 if succeeds { Ok(()) } else { Err("fixture launch rejected".into()) }
             });
             assert_eq!(result.is_ok(), succeeds);
-            assert_eq!(rt.acquire_injecting().is_err(), succeeds);
+            assert_eq!(rt.refuse_while_updating("fixture").is_err(), succeeds);
         }
         assert!(rt.begin_maintenance().is_err());
     }
@@ -485,7 +434,7 @@ mod tests {
     async fn prepare_exit_commits_gate_without_services() {
         let rt = runtime("prepare-exit");
         rt.begin_maintenance().expect("reserve exit").prepare_exit().await.expect("ready to quit");
-        assert!(rt.acquire_injecting().is_err());
+        assert!(rt.refuse_while_updating("fixture").is_err());
     }
 
     #[test]

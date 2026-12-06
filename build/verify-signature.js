@@ -19,8 +19,13 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
-const conf = JSON.parse(fs.readFileSync(path.join(root, 'app', 'src-tauri', 'tauri.conf.json'), 'utf8'));
-const V = conf.version;
+const desktopDir = path.join(root, 'app', 'desktop');
+const cargo = fs.readFileSync(path.join(desktopDir, 'Cargo.toml'), 'utf8');
+const V = (cargo.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];
+if (!V) throw new Error('无法从 app/desktop/Cargo.toml 读取版本号');
+const updaterRs = fs.readFileSync(path.join(root, 'app', 'runtime', 'src', 'updater.rs'), 'utf8');
+const DEFAULT_PUBKEY_B64 = (updaterRs.match(/UPDATER_PUBKEY_B64:\s*&str\s*=\s*"([^"]+)"/) || [])[1] || '';
+if (!DEFAULT_PUBKEY_B64) throw new Error('无法从 app/runtime/src/updater.rs 读取 UPDATER_PUBKEY_B64');
 const TAG = `v${V}`;
 const EXE = `Grandettoken_${V}_x64-setup.exe`;
 const BASE = `https://github.com/wacilimonster-source/Grandettoken/releases/download/${TAG}`;
@@ -73,7 +78,7 @@ function parseArgs(argv) {
 }
 
 function parsePubkeyKeyLine(pubkeySpec) {
-  let rawText = pubkeySpec ? pubkeySpec.trim() : conf.plugins.updater.pubkey.trim();
+  let rawText = pubkeySpec ? pubkeySpec.trim() : DEFAULT_PUBKEY_B64.trim();
   if (pubkeySpec && fs.existsSync(pubkeySpec)) {
     rawText = fs.readFileSync(pubkeySpec, 'utf8').trim();
   }
@@ -113,7 +118,7 @@ function buildCargoEnv() {
 }
 
 function ensureVerifierProj() {
-  const lock = fs.readFileSync(path.join(root, 'app', 'src-tauri', 'Cargo.lock'), 'utf8');
+  const lock = fs.readFileSync(path.join(desktopDir, 'Cargo.lock'), 'utf8');
   const pinned = /^name = "minisign-verify"\s*\nversion = "([\d.]+)"/m.exec(lock)?.[1];
   if (!pinned) throw new Error('在 Cargo.lock 里找不到 minisign-verify');
   const proj = path.join(tmp, `miniverify-${pinned}`);

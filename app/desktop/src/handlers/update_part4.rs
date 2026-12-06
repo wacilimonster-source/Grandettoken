@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+
 use iced::Task;
 
 use super::gateway_helpers::{apply_field_prefill, form_allowed_models, format_probe_result};
@@ -13,10 +15,6 @@ impl DesktopApp {
         Ok(match msg {
             Msg::GatewayField(field, value) => {
                 let to_test = field == GatewayField::TestChannel;
-                if field == GatewayField::TestModel {
-                    self.gateway.inject_previews.clear();
-                    self.gateway.inject_confirm = false;
-                }
                 self.gateway.set_field(field, value);
                 apply_field_prefill(&mut self.gateway, field, &self.vault_items);
                 if to_test {
@@ -34,8 +32,6 @@ impl DesktopApp {
             Msg::GatewayPickModel(cid, model) => {
                 self.gateway.test_channel = cid;
                 self.gateway.test_model = model;
-                self.gateway.inject_previews.clear();
-                self.gateway.inject_confirm = false;
                 if self.gateway.tab == 0 {
                     self.gateway.tab = 2;
                     return Ok(Task::batch([self.load_gateway(), self.load_gateway_diag()]));
@@ -369,6 +365,80 @@ impl DesktopApp {
                         self.toast(format!("清空账本失败：{e}"), true);
                     }
                 }
+                Task::none()
+            }
+            Msg::GatewayToggleMasking(bit) => {
+                let Some(mut mask) = self
+                    .gateway
+                    .status
+                    .as_ref()
+                    .map(|s| s.settings.masking.clone())
+                else {
+                    return Ok(Task::none());
+                };
+                match bit {
+                    0 => mask.enabled = !mask.enabled,
+                    1 => mask.sticky = !mask.sticky,
+                    2 => mask.mask_api_keys = !mask.mask_api_keys,
+                    3 => mask.mask_emails = !mask.mask_emails,
+                    4 => mask.mask_private_keys = !mask.mask_private_keys,
+                    5 => mask.mask_passwords = !mask.mask_passwords,
+                    _ => {}
+                }
+                match self.runtime.gateway_save_masking(mask) {
+                    Ok(()) => self.load_gateway(),
+                    Err(e) => {
+                        self.toast(format!("保存脱敏设置失败：{e}"), true);
+                        Task::none()
+                    }
+                }
+            }
+            Msg::GatewaySaveCustomPatterns => self.gateway_save_custom_patterns(),
+            Msg::CommanderRefresh => {
+                self.commander_snap = self.commander.status();
+                Task::none()
+            }
+            Msg::CommanderStart => {
+                if self.run.commander_busy.is_some() {
+                    return Ok(Task::none());
+                }
+                self.run.commander_busy = Some("启动中…");
+                let cmd = Arc::clone(&self.commander);
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || cmd.start())
+                            .await
+                            .map_err(|e| format!("启动代理任务异常：{e}"))?
+                    },
+                    Msg::CommanderStartDone,
+                )
+            }
+            Msg::CommanderStartDone(res) => {
+                self.run.commander_busy = None;
+                self.commander_snap = self.commander.status();
+                match res {
+                    Ok(()) => self.toast("代理已启动", false),
+                    Err(e) => self.toast(format!("启动代理失败：{e}"), true),
+                }
+                Task::none()
+            }
+            Msg::CommanderStop => {
+                if self.run.commander_busy.is_some() {
+                    return Ok(Task::none());
+                }
+                self.run.commander_busy = Some("停止中…");
+                let cmd = Arc::clone(&self.commander);
+                Task::perform(
+                    async move {
+                        let _ = tokio::task::spawn_blocking(move || cmd.stop()).await;
+                    },
+                    |()| Msg::CommanderStopDone,
+                )
+            }
+            Msg::CommanderStopDone => {
+                self.run.commander_busy = None;
+                self.commander_snap = self.commander.status();
+                self.toast("代理已停止", false);
                 Task::none()
             }
             other => return Err(other),

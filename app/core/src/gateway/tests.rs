@@ -149,7 +149,7 @@ fn edit_fixture(store: Store) -> Gateway {
     lock(&store).vault_upsert(&crate::store::VaultItem {
         id:"v".into(), platform:"openai".into(), label:"keep-label".into(), hint:"***".into(),
         note:"keep-note".into(), api_endpoint:"https://old.example/v1".into(),
-        website:"https://old.example".into(), created_at:1, updated_at:10,
+        website:"https://old.example".into(), created_at:1, updated_at:10, ..Default::default()
     }).unwrap();
     let g = Gateway::new(store).unwrap();
     lock(&g.inner).settings.channels.push(edit_fixture_channel());
@@ -305,6 +305,7 @@ fn publish_settings_failure_rolls_back_endpoint_and_retry_commits_only_metadata(
                 website: String::new(),
                 created_at: 10,
                 updated_at: 20, // 已更新，比已发布渠道的 updated_at=10 更新
+                ..Default::default()
             })
             .unwrap();
         let g = Gateway::new(store.clone()).unwrap();

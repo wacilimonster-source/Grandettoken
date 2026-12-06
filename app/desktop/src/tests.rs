@@ -20,7 +20,6 @@ mod wave3;
 mod wave3_ui;
 mod wave4;
 mod wave4_gateway_save;
-mod wave4_models_preview;
 mod wave4_ui;
 
 use std::sync::atomic::AtomicBool;
@@ -83,6 +82,8 @@ fn test_app(name: &str) -> DesktopApp {
         vault_sort: 0,
         vault_delete_pending: None,
         vault_items: Vec::new(),
+        vault_models: crate::vault_models_state::VaultModelsState::default(),
+        channel_model_counts: Default::default(),
         vault_revealed: None,
         vault_reveal_until: None,
         vault_reveal_gen: 0,
@@ -108,11 +109,6 @@ fn test_app(name: &str) -> DesktopApp {
         checkin_busy: None,
         checkin_note: String::new(),
         gateway: crate::gateway_state::GatewayState::default(),
-        inject_states: Vec::new(),
-        inject_log: Vec::new(),
-        inject_loading: false,
-        inject_gen: 0,
-        models: crate::models_state::ModelsState::default(),
         sync: crate::sync_state::SyncUiState::default(),
         run: crate::run_state::RunState::default(),
         visible_flag: Arc::new(AtomicBool::new(true)),
@@ -279,9 +275,9 @@ fn escape_walks_the_full_stack_in_order() {
     let _ = app.update(Msg::KeyEscape);
     assert!(app.detail_id.is_none());
 
-    // 3. 模型页 -> 设置索引
+    // 3. 密钥箱页 -> 设置索引
     app.win.manage_open = true;
-    app.manage_tab = ManageTab::Models;
+    app.manage_tab = ManageTab::Vault;
     let _ = app.update(Msg::KeyEscape);
     assert_eq!(app.manage_tab, ManageTab::Index);
 
@@ -387,6 +383,7 @@ fn vault_delete_with_referrers_waits_for_confirmation() {
     let res = tokenscope_runtime::vault::VaultDeleteResult {
         deleted: false,
         referrers: vec!["codex".into(), "trae".into()],
+        gateway_referrers: vec![],
     };
     let _ = app.update(Msg::VaultDeleted("v1".into(), Ok(res)));
     let pending = app.vault_delete_pending.as_ref().expect("等待确认");

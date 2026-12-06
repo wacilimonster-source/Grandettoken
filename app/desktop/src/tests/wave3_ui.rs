@@ -306,6 +306,7 @@ fn channel_order_subtitle_probe_and_vault_sorting_render_cleanly() {
             website: String::new(),
             updated_at: 10,
             created_at: 10,
+            ..Default::default()
         },
         VaultItem {
             id: "a".into(),
@@ -317,9 +318,11 @@ fn channel_order_subtitle_probe_and_vault_sorting_render_cleanly() {
             website: String::new(),
             updated_at: 5,
             created_at: 20,
+            ..Default::default()
         },
     ];
-    let sorted = sort_items(&items, "", 3);
+    let vm_state = crate::vault_models_state::VaultModelsState::default();
+    let sorted = sort_items(&items, "", 3, &vm_state);
     assert_eq!(sorted[0].id, "a");
     assert_eq!(meta_text(&items, 1, "a", false), "匹配 1 把 / 共 2 把");
     assert_eq!(meta_text(&items, 0, "", true), "读取失败");
@@ -379,6 +382,8 @@ fn channel_order_subtitle_probe_and_vault_sorting_render_cleanly() {
             revealed: None,
             form: &vform,
             delete_pending: None,
+            vault_models: &vm_state,
+            gateway: None,
         },
     );
     let mut rstate = RunState::from_cfg(&cfg);
