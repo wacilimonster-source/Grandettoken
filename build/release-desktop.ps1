@@ -62,7 +62,8 @@ function Invoke-Build {
   Use-Toolchain $channel.toolchain | Out-Null
   $keyPath = Expand-ConfigPath $channel.signingKey
   if (-not (Test-Path -LiteralPath $keyPath)) { throw "updater signing key missing: $keyPath" }
-  $env:TAURI_SIGNING_PRIVATE_KEY = $keyPath
+  # cargo-tauri signer sign maps TAURI_SIGNING_PRIVATE_KEY to --private-key, which conflicts with -f.
+  Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
   $env:CI = 'true'
 
   # Build pure-Rust native desktop binary + adjacent WebView2Loader.dll.
