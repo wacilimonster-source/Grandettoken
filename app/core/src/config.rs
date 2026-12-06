@@ -267,8 +267,8 @@ impl Default for Config {
             always_on_top: true,
             form: "panel".into(),
             compact_enabled: false,
-            sort: "percent".into(),
-            font_scale: "md".into(),
+            sort: "custom".into(),
+            font_scale: "lg".into(),
             theme: "dark".into(),
             panel_layout: "single".into(),
             pill_channels: Vec::new(),
@@ -294,7 +294,7 @@ impl Default for Config {
             trae_auto_select: false,
             checkin: default_checkins(),
             checkin_notify: true,
-            notify_on_crit: true,
+            notify_on_crit: false,
             sound_on: false,
             custom_channels: Vec::new(),
             peek_on_click: true,
@@ -360,8 +360,8 @@ impl Config {
             }
             c.min_interval_days = c.min_interval_days.clamp(1, 365);
         }
-        if self.font_scale != "lg" && self.font_scale != "xl" {
-            self.font_scale = "md".into();
+        if !matches!(self.font_scale.as_str(), "md" | "lg" | "xl") {
+            self.font_scale = "lg".into();
         }
         if self.theme != "light" {
             self.theme = "dark".into();
@@ -372,8 +372,8 @@ impl Config {
         if self.form != "compact" && self.form != "pill" {
             self.form = "panel".into();
         }
-        if self.sort != "balance" && self.sort != "dayUsage" && self.sort != "custom" {
-            self.sort = "percent".into();
+        if !matches!(self.sort.as_str(), "balance" | "dayUsage" | "percent" | "urgency" | "custom") {
+            self.sort = "custom".into();
         }
         if self.sync_relay_kind != "gist" {
             self.sync_relay_kind = "gist".into();
@@ -467,8 +467,8 @@ mod tests {
         assert!(c.pill_channels.is_empty());
         assert!(c.hibernate_webview_on_hide);
         assert_eq!(c.form, "compact");
-        // 老配置同样没有 fontScale:必须兜成「标准」,不能报错也不能变空串
-        assert_eq!(c.font_scale, "md");
+        // 老配置没有 fontScale:默认「大」,不能报错也不能变空串
+        assert_eq!(c.font_scale, "lg");
         // 老配置没有 hiddenChannels:默认全部显示
         assert!(c.hidden_channels.is_empty());
         // 老配置没有 alertPulse:呼吸动画默认关

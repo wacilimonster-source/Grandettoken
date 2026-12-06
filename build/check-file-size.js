@@ -10,7 +10,9 @@
  * 规则(棘轮):
  *   - 预算表里的文件不得超过上限;
  *   - **上限只许下调**。清理掉代码后应同步下调,把空间收回去,不许因为"这次要加功能"上调;
- *   - 表外的文件一旦超过 SOFT_LIMIT 也失败,提示先拆模块再加功能。
+ *   - 表外的文件一旦超过 SOFT_LIMIT 也失败,提示先拆模块再加功能;
+ *   - 原生三 crate(`app/desktop/src`、`app/runtime/src`、`app/webcapture/src`)的
+ *     单个 `.rs` 文件不得超过 NATIVE_RS_LIMIT(500 行,排除 `target/`)。
  *
  * 双向验证:`--self-test` 会构造一个超限文件,必须判红。
  */
@@ -55,6 +57,10 @@ const GROUP_BUDGETS = [
 // 不参与判定的路径:构建产物、依赖、测试夹具
 const SKIP_DIRS = new Set(["node_modules", "target", "build", "dist", ".git", "docs", "android"]);
 
+// 原生三 crate 是纯 Rust 新壳,按单文件 500 行硬红线拆模块;构建产物目录由 SKIP_DIRS 排除。
+const NATIVE_RS_LIMIT = 500;
+const NATIVE_RS_DIRS = ["app/desktop/src", "app/runtime/src", "app/webcapture/src"];
+
 function countLines(file) {
   const s = fs.readFileSync(file, "utf8");
   // 与 wc -l 对齐:数换行符,不把文件末尾的空行算成一行
@@ -77,6 +83,33 @@ function walk(dir, out) {
 
 function groupFiles(dir, pattern) {
   return walk(dir, []).filter(file => pattern.test(path.basename(file)));
+}
+
+/**
+ * 原生 crate 红线:逐目录收集 `.rs` 并判定单文件行数。
+ * 目录不存在时跳过(兼容还没有原生 crate 的分支);目录存在却没有 `.rs` 说明路径写错。
+ */
+function collectOversizedNativeRs(absDirs) {
+  const checked = [];
+  const bad = [];
+  let max = { file: "", lines: 0 };
+  for (const absDir of absDirs) {
+    if (!fs.existsSync(absDir)) continue;
+    const files = walk(absDir, []).filter((file) => file.endsWith(".rs"));
+    if (!files.length) {
+      bad.push(`${path.relative(ROOT, absDir)}  原生 crate 目录下没有任何 .rs 文件 —— 路径是否写错?`);
+      continue;
+    }
+    for (const file of files) {
+      const n = countLines(file);
+      checked.push(file);
+      if (n > max.lines) max = { file, lines: n };
+      if (n > NATIVE_RS_LIMIT) {
+        bad.push(`${path.relative(ROOT, file)}  ${n} 行 > 原生单文件红线 ${NATIVE_RS_LIMIT}`);
+      }
+    }
+  }
+  return { checked, bad, max };
 }
 
 function selfTest() {
@@ -123,6 +156,38 @@ function selfTest() {
   } finally {
     fs.unlinkSync(feature);
     fs.rmdirSync(probe);
+  }
+  const nativeProbe = fs.mkdtempSync(path.join(probeDir, "native-rs-"));
+  try {
+    const exact = path.join(nativeProbe, "exact.rs");
+    const over = path.join(nativeProbe, "over.rs");
+    fs.writeFileSync(exact, "// x\n".repeat(NATIVE_RS_LIMIT), "utf8");
+    fs.writeFileSync(over, "// x\n".repeat(NATIVE_RS_LIMIT + 1), "utf8");
+    const got = collectOversizedNativeRs([nativeProbe]);
+    if (!got.bad.some((line) => line.includes("over.rs"))) {
+      console.error("  ✗ 原生 .rs 超过 500 行未判红");
+      fail++;
+    } else {
+      console.log("  ✓ 原生 .rs 超过 500 行判红");
+    }
+    if (got.bad.some((line) => line.includes("exact.rs"))) {
+      console.error("  ✗ 原生 .rs 正好 500 行被误判红");
+      fail++;
+    } else {
+      console.log("  ✓ 原生 .rs 正好 500 行不判红");
+    }
+    const targetDir = path.join(nativeProbe, "target");
+    fs.mkdirSync(targetDir);
+    fs.writeFileSync(path.join(targetDir, "huge.rs"), "// x\n".repeat(NATIVE_RS_LIMIT + 1), "utf8");
+    const withTarget = collectOversizedNativeRs([nativeProbe]);
+    if (withTarget.bad.some((line) => line.includes("huge.rs"))) {
+      console.error("  ✗ target/ 下的构建产物被计入红线");
+      fail++;
+    } else {
+      console.log("  ✓ target/ 下的构建产物不参与红线");
+    }
+  } finally {
+    fs.rmSync(nativeProbe, { recursive: true, force: true });
   }
   try { fs.unlinkSync(tmp); } catch {}
   try { fs.unlinkSync(tmp2); } catch {}
@@ -185,6 +250,14 @@ function main() {
     }
   }
 
+  // 原生三 crate:单文件 500 行硬红线(比 SOFT_LIMIT 更严,先拆模块再合入)。
+  const native = collectOversizedNativeRs(NATIVE_RS_DIRS.map((dir) => path.join(ROOT, dir)));
+  for (const b of native.bad) bad.push(b);
+  if (native.checked.length) {
+    const relMax = path.relative(ROOT, native.max.file).replace(/\\/g, "/");
+    notes.push(`原生三 crate .rs 单文件 ≤ ${NATIVE_RS_LIMIT}（${native.checked.length} 个文件,最大 ${native.max.lines} 行:${relMax}）`);
+  }
+
   if (bad.length || extra.length) {
     for (const b of bad) console.error("✗ " + b);
     for (const e of extra) console.error("✗ " + e);
@@ -192,6 +265,7 @@ function main() {
     console.error("  1. 新增功能拆到新模块,不要继续往已超标的文件里堆;");
     console.error("  2. 清理后请把 BUDGETS 的上限**下调**,把空间收回去;");
     console.error("  3. 上调上限需要在本文件注释里写明理由(会被 review 看到)。");
+    console.error("  4. 原生三 crate 单个 .rs 超过 500 行请拆子模块(app/desktop|runtime|webcapture/src)。");
     process.exit(1);
   }
 

@@ -186,63 +186,11 @@ pub(crate) async fn inject_state(state: State<'_, AppState>) -> Result<InjectOve
     Ok(InjectOverview { clients, log })
 }
 
-/// 回滚一次写入:把备份目录里的文件放回原处。目标在跑就拒回滚(同写入的规矩)。
+/// 台账会裁剪，备份归属由实际客户端目录判定，不靠台账是否还能找到。
 #[tauri::command]
-pub(crate) async fn inject_rollback(state: State<'_, AppState>, backup: String) -> Result<String, String> {
-    let store = state.store.clone();
+pub(crate) async fn inject_rollback(backup: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let path = std::path::PathBuf::from(backup.trim());
-        if !path.is_dir() {
-            return Err(format!("备份目录不存在: {}", path.display()));
-        }
-        let log = {
-            let s = lock_rw(&store);
-            inject::load_log(&s)
-        };
-        // 归属由"这条备份落在哪个客户端配置目录的 backup-inject 下"决定,而不是只查台账:
-        // 台账只留 20 条、以前 Trae 的记录备份路径干脆是空 —— 查不到时以前**直接跳过**
-        // 运行检查(fail-open),等于给前端一个"把任意目录里的文件拷到别处"的原语(P2-36)。
-        //
-        // 旧实现是"字符串前缀 + 不解析 ..":`…\backup-inject\..\..\..\Temp\evil` 与
-        // `…\backup-injectXYZ` 都能通过。现在:拒 `..`、要求父目录真叫 backup-inject、
-        // 两侧归一成真实路径再比。
-        if path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            return Err("备份路径里不允许出现 ..".to_string());
-        }
-        let in_backup = path
-            .parent()
-            .and_then(|p| p.file_name())
-            .map(|n| n.eq_ignore_ascii_case("backup-inject"))
-            .unwrap_or(false);
-        if !in_backup {
-            return Err(
-                "这条备份不在任何客户端的 backup-inject 目录下,来历不明,挂件不执行回滚"
-                    .to_string(),
-            );
-        }
-        let canon = std::fs::canonicalize(&path).map_err(|e| format!("备份路径无效: {e}"))?;
-        let owner = inject::sites().into_iter().find(|site| {
-            std::fs::canonicalize(site.root.join("backup-inject"))
-                .map(|b| canon.starts_with(&b))
-                .unwrap_or(false)
-        });
-        let Some(site) = owner else {
-            return Err(
-                "这条备份不在任何客户端的 backup-inject 目录下,来历不明,挂件不执行回滚"
-                    .to_string(),
-            );
-        };
-        if site.running && site.client.blocks_when_running() {
-            return Err(format!(
-                "{} 正在运行,先退出它再回滚(否则回滚会被它的内存态覆盖)",
-                site.label
-            ));
-        }
-        let _ = &log;
-        inject::restore(&path)
+        inject::restore_client_backup(std::path::Path::new(backup.trim()))
     })
     .await
     .map_err(|e| format!("回滚失败: {e}"))?

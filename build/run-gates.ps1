@@ -58,6 +58,15 @@ if ($SkipRust) {
   # src-tauri cannot run cargo test on this machine (STATUS_ENTRYPOINT_NOT_FOUND, AGENTS.md 6.7).
   Push-Location app/src-tauri
   try { Gate 'src-tauri cargo check' { cargo check --all-targets --locked } } finally { Pop-Location }
+  # Native crates (Iced GUI + runtime + webcapture): same GNU toolchain, serial on purpose.
+  # Concurrent cargo invocations share one source tree and turn real failures into flaky ones.
+  foreach ($crate in @('runtime', 'webcapture', 'desktop')) {
+    Push-Location "app/$crate"
+    try {
+      Gate "$crate cargo test" { cargo test --locked }
+      Gate "$crate cargo check" { cargo check --all-targets --locked }
+    } finally { Pop-Location }
+  }
 }
 
 Write-Step 'secret scan'

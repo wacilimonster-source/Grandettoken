@@ -47,6 +47,12 @@ impl HttpFixture {
                         }}))).into_response()
                     }
                     "noncompletion" => Json(json!({"metadata":"not a completion"})).into_response(),
+                    "empty-json" => ([(header::CONTENT_TYPE, "application/json")], Body::empty()).into_response(),
+                    "thinking-only" if body["stream"] == true => (
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"working\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
+                    ).into_response(),
+                    "thinking-only" => Json(json!({"choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"working"},"finish_reason":"length"}]})).into_response(),
                     "error-sse" => (
                         [(header::CONTENT_TYPE, "text/event-stream")],
                         format!("data: {}\n\n", json!({"error": {
@@ -97,7 +103,7 @@ impl HttpFixture {
             "channelId":"http_fixture", "vaultId":"v_http_fixture", "source":"openai_compat", "alias":"fixture",
             "baseUrl":format!("http://{up_addr}/v1"), "systemProxy":false,
             "customHeaders":{"X-Api-Key":HEADER_KEY},
-            "models":["normal","error-json","http-error","noncompletion","error-sse","refusal","missing-choice","large-json","large-error","waiting","waiting-sse"]
+            "models":["normal","error-json","http-error","noncompletion","empty-json","thinking-only","error-sse","refusal","missing-choice","large-json","large-error","waiting","waiting-sse"]
         })).unwrap();
         {
             let mut inner = lock(&g.inner);
@@ -150,9 +156,62 @@ async fn http_errors_redact_request_credentials_without_clearing_normal_body() {
 }
 
 #[tokio::test]
+async fn http_stream_request_delivers_a_complete_json_fallback() {
+    let f = HttpFixture::new().await;
+    let response = f.request("normal", true).await;
+    assert!(response.status().is_success());
+    assert!(response.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/event-stream"));
+    let text = response.text().await.unwrap();
+    assert!(text.contains("normal "), "the client did not receive the completion: {text}");
+    assert!(text.contains("\"finish_reason\":\"stop\""));
+    assert!(text.ends_with("data: [DONE]\n\n"));
+    assert!(!text.contains("gateway_protocol"));
+    let probe = f.test_chat("normal", true).await;
+    assert!(probe.ok && probe.content.starts_with("normal "));
+    let inner = lock(&f.g.inner);
+    assert_eq!(inner.diagnostics.len(), 2);
+    let entry = &inner.diagnostics[0];
+    assert_eq!(entry.status, 200);
+    assert!(entry.first_byte_ms.is_some());
+    assert!(entry.content_chars > 0);
+    assert!(entry.error.is_none());
+}
+
+#[tokio::test]
+async fn http_anthropic_stream_can_deliver_json_fallback() {
+    let f = HttpFixture::new().await;
+    let url = f.url.replace("/v1/chat/completions", "/v1/messages");
+    let response = f.client.post(url).json(&json!({
+        "model":"fixture/normal", "messages":[{"role":"user","content":"fixture"}],
+        "stream":true, "max_tokens":256
+    })).send().await.unwrap();
+    assert!(response.status().is_success());
+    let text = response.text().await.unwrap();
+    for fragment in ["event: message_start", "normal ", "event: message_stop"] {
+        assert!(text.contains(fragment), "missing {fragment}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn http_missing_body_and_reasoning_only_do_not_pass_test_chat() {
+    let f = HttpFixture::new().await;
+    let result = f.test_chat("empty-json", false).await;
+    assert!(!result.ok && result.first_byte_ms.is_none());
+    assert!(lock(&f.g.inner).diagnostics[0].first_byte_ms.is_none());
+    for stream in [false, true] {
+        let result = f.test_chat("thinking-only", stream).await;
+        assert_eq!(result.status, 200);
+        assert!(!result.ok && result.first_byte_ms.is_some() && result.content.is_empty());
+        assert!(result.diag_note.as_deref().is_some_and(|n| n.contains("只返回了推理") && n.contains("输出上限")));
+    }
+}
+
+#[tokio::test]
 async fn http_noncompletion_200_is_protocol_failure_and_test_chat_is_not_ok() {
     let f = HttpFixture::new().await;
     assert_eq!(f.request("noncompletion",false).await.status(), StatusCode::BAD_GATEWAY);
+    let first_byte_recorded = lock(&f.g.inner).diagnostics[0].first_byte_ms.is_some();
+    assert!(first_byte_recorded, "bad JSON still arrived from upstream");
     let result = f.test_chat("noncompletion",false).await;
     assert!(!result.ok);
     assert_eq!(result.status, 502);

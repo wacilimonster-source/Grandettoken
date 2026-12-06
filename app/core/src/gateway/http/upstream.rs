@@ -23,9 +23,13 @@ pub(super) fn prepare_request(
             *body = converted;
             transforms
         }
-        OpenAiWire::VertexNative => {
-            vertex::from_chat_request(body, &channel.base_url, model, channel.thought_policy)?
-        }
+        OpenAiWire::VertexNative => vertex::from_chat_request(
+            body,
+            &channel.base_url,
+            model,
+            channel.thought_policy,
+            channel.safety_policy,
+        )?,
     };
     Ok((url, transforms))
 }

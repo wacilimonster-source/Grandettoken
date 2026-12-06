@@ -3,12 +3,14 @@
  * Rust 生产代码锁中毒棘轮门禁 (T-C1)
  *
  * 规则:
- *   `app/core/src` 与 `app/src-tauri/src` 的生产代码(排除 `*_tests*.rs`、`tests.rs`
+ *   `app/core/src`、`app/runtime/src`、`app/webcapture/src`、`app/desktop/src`
+ *   与 `app/src-tauri/src` 的生产代码(排除 `*_tests*.rs`、`tests.rs`
  *   以及 `#[cfg(test)]` 修饰的模块/函数项)中,禁止出现:
  *     - `.lock().unwrap()` / `.lock().expect(...)`
  *     - `.read().unwrap()` / `.read().expect(...)`
  *     - `.write().unwrap()` / `.write().expect(...)`
- *   常驻进程应统一走 `crate::lockx::lock(&m)` 或 `lock_rw(&m)` 做中毒恢复并记诊断日志。
+ *   常驻进程应统一走中毒恢复封装(core 为 `crate::lockx::lock(&m)` / `lock_rw(&m)`,
+ *   runtime 为 `crate::lock_rw(&m)`),避免一次 panic 让后续命令永久卡死。
  *
  * 用法:
  *   node build/check-lock-unwrap.js --self-test
@@ -20,6 +22,9 @@ const path = require("path");
 const ROOT = path.resolve(__dirname, "..");
 const SCAN_DIRS = [
   path.join(ROOT, "app", "core", "src"),
+  path.join(ROOT, "app", "runtime", "src"),
+  path.join(ROOT, "app", "webcapture", "src"),
+  path.join(ROOT, "app", "desktop", "src"),
   path.join(ROOT, "app", "src-tauri", "src"),
 ];
 
@@ -30,6 +35,8 @@ function isTestFileName(filePath) {
 
 function walkRustFiles(dir) {
   const out = [];
+  // 原生 crate 只存在于新分支时,旧分支仍要能跑这道门。
+  if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -263,6 +270,13 @@ function selfTest() {
       console.log(`  ✓ ${c.name}`);
     }
   }
+  const missingDir = path.join(ROOT, "app", "__missing_crate_probe__", "src");
+  if (walkRustFiles(missingDir).length !== 0) {
+    console.error("  ✗ 扫描目录不存在时应安全跳过");
+    failed++;
+  } else {
+    console.log("  ✓ 扫描目录不存在时安全跳过");
+  }
   return failed === 0;
 }
 
@@ -288,7 +302,7 @@ function main() {
 
   if (total > 0) {
     console.error(`\nRust 锁中毒棘轮门禁 FAIL: 发现 ${total} 处未做中毒恢复的锁 unwrap/expect。`);
-    console.error("请改用 crate::lockx::lock(&m) 或 lock_rw(&m)。");
+    console.error("请改用 crate::lockx::lock(&m) / lock_rw(&m)(runtime 为 crate::lock_rw(&m))。");
     process.exit(1);
   }
 

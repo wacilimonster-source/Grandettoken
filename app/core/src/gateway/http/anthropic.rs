@@ -1,7 +1,8 @@
 //! Anthropic `/v1/messages` 与 `/v1/messages/count_tokens` HTTP 入口。
 
-use super::dispatch::{attach_upstream_header, execute_dispatched, DispatchedSuccess};
+use super::dispatch::{attach_upstream_header, execute_dispatched, stream_response, DispatchedSuccess};
 use super::responses::{ChatSse, DiagnosticGuard};
+use super::{next_stream_chunk, stream_timeout_error_frames, NextChunk, StreamTimeouts};
 use crate::gateway::{peer_allowed, Gateway};
 use crate::gateway_proto::{
     anthropic::{
@@ -14,13 +15,12 @@ use crate::gateway_proto::{
 use axum::{
     body::{Body, Bytes},
     extract::{ConnectInfo, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
-use futures::StreamExt;
 use serde_json::{json, Value};
-use std::{collections::VecDeque, net::SocketAddr};
+use std::{collections::VecDeque, net::SocketAddr, time::Instant};
 
 pub(super) fn anthropic_json_error(status: StatusCode, err_type: &str, message: &str) -> Response {
     (status, Json(anthropic_error_value(err_type, message))).into_response()
@@ -161,6 +161,15 @@ pub(super) async fn messages(
             }
             Err(msg) => anthropic_json_error(StatusCode::BAD_GATEWAY, "api_error", &msg),
         },
+        Ok(DispatchedSuccess::BufferedStream { frames, channel }) => {
+            let mut translator = AnthropicSseTranslator::new(&meta.requested_model, &msg_id);
+            let mut events = String::new();
+            for frame in frames {
+                events.extend(translator.push_openai_frame(&frame));
+            }
+            events.extend(translator.finish());
+            stream_response(Body::from(events), &channel)
+        }
         Ok(DispatchedSuccess::Stream {
             upstream,
             channel,
@@ -179,6 +188,8 @@ pub(super) async fn messages(
                 finished: bool,
                 sensitive: Vec<String>,
                 guard: DiagnosticGuard,
+                started: Instant,
+                timeouts: StreamTimeouts,
             }
 
             let state = AnthropicStreamState {
@@ -197,6 +208,8 @@ pub(super) async fn messages(
                 finished: false,
                 sensitive,
                 guard,
+                started: Instant::now(),
+                timeouts: StreamTimeouts::default(),
             };
 
             let body_stream = futures::stream::unfold(state, |mut st| async move {
@@ -207,22 +220,47 @@ pub(super) async fn messages(
                     if st.finished {
                         return None;
                     }
-                    let transport_error = match st.stream.next().await {
-                        Some(Ok(chunk)) => {
-                            for oai_frame in st.normalizer.push_bytes(&chunk) {
-                                st.pending.extend(st.translator.push_openai_frame(&oai_frame));
+                    let (transport_error, timed_out) =
+                        match next_stream_chunk(&mut st.stream, st.started, st.timeouts).await {
+                            NextChunk::Item(chunk) => {
+                                for oai_frame in st.normalizer.push_bytes(&chunk) {
+                                    st.pending.extend(st.translator.push_openai_frame(&oai_frame));
+                                }
+                                st.guard.observe(st.normalizer.stats(), !chunk.is_empty());
+                                if !st.normalizer.is_terminal() {
+                                    continue;
+                                }
+                                (None, false)
                             }
-                            st.guard.observe(st.normalizer.stats(), !chunk.is_empty());
-                            if !st.normalizer.is_terminal() {
-                                continue;
+                            NextChunk::TransportError(e) => {
+                                (Some(redact_known(&format!("流式传输中断：{e}"), &st.sensitive)), false)
                             }
-                            None
-                        }
-                        Some(Err(e)) => Some(redact_known(&format!("流式传输中断：{e}"), &st.sensitive)),
-                        None => None,
-                    };
+                            NextChunk::IdleTimeout => (
+                                Some(format!(
+                                    "流式传输空闲超时（超过 {} 秒未收到新数据）",
+                                    st.timeouts.chunk_idle.as_secs()
+                                )),
+                                true,
+                            ),
+                            NextChunk::TotalTimeout => (
+                                Some(format!(
+                                    "流式传输超过最长时限（{} 分钟）",
+                                    st.timeouts.max_total.as_secs() / 60
+                                )),
+                                true,
+                            ),
+                            NextChunk::Eof => (None, false),
+                        };
                     st.finished = true;
-                    for oai_frame in st.normalizer.finish() {
+                    let tail_frames = if timed_out && st.normalizer.stats().frame_count == 0 {
+                        transport_error
+                            .as_deref()
+                            .map(stream_timeout_error_frames)
+                            .unwrap_or_default()
+                    } else {
+                        st.normalizer.finish()
+                    };
+                    for oai_frame in tail_frames {
                         st.pending.extend(st.translator.push_openai_frame(&oai_frame));
                     }
                     st.pending.extend(st.translator.finish());
@@ -239,17 +277,7 @@ pub(super) async fn messages(
                 }
             });
 
-            let mut response = Response::new(Body::from_stream(body_stream));
-            *response.status_mut() = StatusCode::OK;
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/event-stream; charset=utf-8"),
-            );
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-            attach_upstream_header(response.headers_mut(), &channel);
-            response
+            stream_response(Body::from_stream(body_stream), &channel)
         }
     }
 }

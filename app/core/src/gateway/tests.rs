@@ -326,6 +326,7 @@ fn publish_settings_failure_rolls_back_endpoint_and_retry_commits_only_metadata(
             custom_headers: BTreeMap::new(),
             thinking_mode: ThinkingMode::Auto,
             thought_policy: ThoughtRequestPolicy::FollowClient,
+            safety_policy: Default::default(),
             last_status: "ok".into(),
             last_error: None,
             last_checked_at: Some(10),

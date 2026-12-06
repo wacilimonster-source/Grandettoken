@@ -1,4 +1,4 @@
-use super::output::{chat_id, chat_usage, created, prompt_blocked, refusal_choice, ChoiceState};
+use super::output::{chat_id, chat_usage, created, prompt_block_reason, refusal_choice, ChoiceState};
 use crate::gateway_proto::{
     error::openai_error_value,
     stream::{SseEventBuffer, SseLineReader},
@@ -144,9 +144,11 @@ impl VertexChatStream {
                 }
             }
         }
-        if choices.is_empty() && self.choices.is_empty() && prompt_blocked(&response) {
-            choices.push(refusal_choice(0, true));
-            self.refused = true;
+        if choices.is_empty() && self.choices.is_empty() {
+            if let Some(reason) = prompt_block_reason(&response) {
+                choices.push(refusal_choice(0, true, Some(reason)));
+                self.refused = true;
+            }
         }
         if !choices.is_empty() {
             frames.push(self.frame(choices));

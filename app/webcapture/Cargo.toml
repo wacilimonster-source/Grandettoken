@@ -1,0 +1,22 @@
+[package]
+name = "tokenscope-webcapture"
+version = "0.1.0"
+edition = "2021"
+description = "Grandettoken 按需拉起、用完即退的网页登录与赠金抓包子进程协议层"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.35"
+wry = "0.55"
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Win32_Foundation"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

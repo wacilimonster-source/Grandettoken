@@ -81,6 +81,7 @@ async fn http_router_bridges_chat_clients_to_a_responses_only_upstream() {
             custom_headers: BTreeMap::new(),
             thinking_mode: ThinkingMode::Auto,
             thought_policy: ThoughtRequestPolicy::FollowClient,
+            safety_policy: Default::default(),
             last_status: "ok".into(),
             last_error: None,
             last_checked_at: Some(1),

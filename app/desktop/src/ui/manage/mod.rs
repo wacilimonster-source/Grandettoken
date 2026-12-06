@@ -1,0 +1,342 @@
+//! 设置与管理页（1:1 对齐原版 10 项索引 + 渠道/模型/代理/签到/外观/运行/密钥箱/网关/同步/关于）。
+
+pub mod about;
+pub mod advanced;
+pub mod channels;
+mod channels_custom;
+mod channels_extra;
+mod channels_keyring;
+pub(crate) mod channels_order;
+pub mod checkin;
+pub(crate) mod checkin_sections;
+pub(crate) mod checkin_text;
+pub mod display;
+pub mod gateway;
+mod gateway_access;
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) mod gateway_access_inject;
+pub(crate) mod gateway_channels;
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) mod gateway_diag;
+mod gateway_publish_form;
+pub(crate) mod gateway_usage;
+pub mod helpers;
+mod index_icons;
+pub mod models;
+pub(crate) mod models_client;
+pub(crate) mod models_sheets;
+pub mod run;
+#[cfg(test)]
+mod scroll_tests;
+pub mod sync;
+mod sync_cards;
+mod sync_channels;
+pub(crate) mod sync_recovery;
+pub mod vault;
+pub(crate) mod vault_form;
+
+use iced::widget::{button, column, container, row, stack, Space};
+use iced::{Alignment, Border, Element, Length};
+use tokenscope_core::config::Config;
+use tokenscope_core::fetch::ChannelView;
+use tokenscope_core::store::VaultItem;
+use tokenscope_core::view::HomeView;
+use tokenscope_runtime::commander::CommanderSnapshot;
+use tokenscope_runtime::sync_svc::SyncBrief;
+use tokenscope_runtime::updater::UpdateState;
+
+use crate::theme::{self, body_px, px, semibold, text_btn, txt as text, Tokens};
+use crate::Msg;
+use helpers::{index_subtitle, index_title, INDEX_TABS};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManageTab {
+    Index,
+    Channels,
+    Checkin,
+    Display,
+    Run,
+    Vault,
+    Models,
+    Gateway,
+    Commander,
+    Sync,
+    Promo,
+    About,
+}
+
+pub struct ManageCtx<'a> {
+    pub cfg: &'a Config,
+    pub home: Option<&'a HomeView>,
+    pub channels: &'a [ChannelView],
+    pub channel_form: &'a channels::ChannelFormState,
+    pub update: Option<&'a UpdateState>,
+    pub update_phase: crate::overlay_state::UpdatePhase,
+    pub update_msg: &'a str,
+    pub update_progress: Option<(u64, Option<u64>)>,
+    pub log_tail: &'a str,
+    pub vault_query: &'a str,
+    pub vault_items: &'a [VaultItem],
+    pub vault_revealed: Option<&'a (String, String)>,
+    pub commander: &'a CommanderSnapshot,
+    pub sync_brief: &'a SyncBrief,
+    pub promo_text: &'a str,
+    pub promo_items: &'a [tokenscope_runtime::promo::PromoItem],
+    pub checkin_days: &'a [(String, Vec<tokenscope_core::store::CheckinDayAgg>)],
+    pub checkin_history: &'a [(String, tokenscope_core::store::CheckinRow)],
+    pub checkin_first_ts: &'a std::collections::HashMap<String, i64>,
+    pub checkin_month_credits: f64,
+    pub checkin_error: Option<&'a str>,
+    pub checkin_filter: &'a str,
+    pub checkin_busy: Option<&'a str>,
+    pub checkin_note: &'a str,
+    pub gc_busy: bool,
+    pub vault_sort: u8,
+    pub vault_form: &'a vault::VaultFormState,
+    pub vault_delete_pending: Option<&'a (String, Vec<String>)>,
+    pub gateway: &'a crate::gateway_state::GatewayState,
+    pub inject_states: &'a [tokenscope_core::inject::ClientState],
+    pub inject_log: &'a [tokenscope_core::inject::InjectRecord],
+    /// 注入现场首次读取中：列表为空时要显示「正在读取」而不是「没检测到」。
+    pub inject_loading: bool,
+    pub ag_names: &'a std::collections::HashMap<String, String>,
+    pub ag_path: &'a str,
+    pub folded: &'a [String],
+    pub models: &'a crate::models_state::ModelsState,
+    pub sync_state: &'a crate::sync_state::SyncUiState,
+    pub run_state: &'a crate::run_state::RunState,
+    pub manage_focus: Option<usize>,
+    pub return_home: bool,
+}
+
+pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Element<'a, Msg> {
+    let title = index_title(tab);
+    let back_msg = if tab == ManageTab::Index || ctx.return_home {
+        Msg::CloseManage
+    } else {
+        Msg::SelectManageTab(ManageTab::Index)
+    };
+    // 原版 `.mhead`：全宽 `bg2` 顶条 + 底部分割线 + `←` 返回按钮 + 粗体标题。
+    let header = row![
+        button(text("←").size(body_px(14.5, u)).color(t.tx2))
+            .on_press(back_msg)
+            .style(text_btn(t))
+            .padding([3, 7]),
+        semibold(title, body_px(14.0, u)).color(t.tx),
+        Space::with_width(Length::Fill),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    let body: Element<'a, Msg> = match tab {
+        ManageTab::Index => index_view(t, u, &ctx),
+        ManageTab::Channels => channels::view(
+            t,
+            u,
+            channels::ChannelsCtx {
+                cfg: ctx.cfg,
+                home: ctx.home,
+                channels: ctx.channels,
+                form: ctx.channel_form,
+                vault_items: ctx.vault_items,
+                ag_names: ctx.ag_names,
+                ag_path: ctx.ag_path,
+                gc_busy: ctx.gc_busy,
+                checkin_busy: ctx.checkin_busy,
+            },
+        ),
+        ManageTab::Checkin => checkin::view(
+            t,
+            u,
+            checkin::CheckinCtx {
+                cfg: ctx.cfg,
+                days_by_channel: ctx.checkin_days,
+                history: ctx.checkin_history,
+                first_ts: ctx.checkin_first_ts,
+                month_credits: ctx.checkin_month_credits,
+                load_error: ctx.checkin_error,
+                filter: ctx.checkin_filter,
+                act_filter: ctx.run_state.ck_act_filter,
+                busy: ctx.checkin_busy,
+                note: ctx.checkin_note,
+                act_open: ctx.run_state.ck_act_open,
+                hist_open: ctx.run_state.ck_hist_open,
+                cfg_open: ctx.run_state.ck_cfg_open,
+            },
+        ),
+        ManageTab::Display => display::view(t, u, ctx.cfg, ctx.channels, ctx.folded),
+        ManageTab::Run => run::view(
+            t,
+            u,
+            run::RunCtx {
+                cfg: ctx.cfg,
+                state: ctx.run_state,
+            },
+        ),
+        ManageTab::Vault => vault::view(
+            t,
+            u,
+            vault::VaultCtx {
+                query: ctx.vault_query,
+                sort: ctx.vault_sort,
+                items: ctx.vault_items,
+                channels: ctx.channels,
+                revealed: ctx.vault_revealed,
+                form: ctx.vault_form,
+                delete_pending: ctx.vault_delete_pending,
+            },
+        ),
+        ManageTab::Models => models::view(
+            t,
+            u,
+            models::ModelsCtx {
+                state: ctx.models,
+                vault_items: ctx.vault_items,
+                clients: ctx.inject_states,
+                inject_log: ctx.inject_log,
+                inject_loading: ctx.inject_loading,
+            },
+        ),
+        ManageTab::Gateway => gateway::view(
+            t,
+            u,
+            gateway::GatewayCtx {
+                state: ctx.gateway,
+                vault_items: ctx.vault_items,
+                inject_states: ctx.inject_states,
+                inject_log: ctx.inject_log,
+                inject_loading: ctx.inject_loading,
+            },
+        ),
+        ManageTab::Commander => advanced::commander_view(
+            t,
+            u,
+            ctx.commander,
+            ctx.cfg.commander_autostart,
+            ctx.run_state.commander_guide_open,
+            ctx.run_state.commander_busy,
+        ),
+        ManageTab::Sync => sync::view(
+            t,
+            u,
+            sync::SyncCtx {
+                state: ctx.sync_state,
+                cfg: ctx.cfg,
+                channels: ctx.channels,
+            },
+        ),
+        ManageTab::Promo => advanced::promo_view(t, u, ctx.promo_text, ctx.promo_items),
+        ManageTab::About => about::view(
+            t,
+            u,
+            about::AboutCtx {
+                cfg: ctx.cfg,
+                state: ctx.run_state,
+                update: ctx.update,
+                update_phase: ctx.update_phase,
+                update_msg: ctx.update_msg,
+                update_progress: ctx.update_progress,
+                log_tail: ctx.log_tail,
+            },
+        ),
+    };
+
+    // 滚动区从 y=0 起始（header 叠在上方、内容顶部留出 header 高度），规避 Iced 0.13 命中偏移。
+    let body_scroll = manage_scroll(t, tab, column![
+        Space::with_height(Length::Fixed(px(46.0, u))),
+        container(body).padding(iced::Padding {
+            top: px(8.0, u),
+            right: px(14.0, u),
+            bottom: px(14.0, u),
+            left: px(14.0, u),
+        }),
+    ]
+    .width(Length::Fill).into());
+    let header_layer = column![
+        container(header)
+            .padding(iced::Padding {
+                top: px(8.0, u),
+                right: px(12.0, u),
+                bottom: px(8.0, u),
+                left: px(10.0, u),
+            })
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(t.bg2.into()),
+                ..Default::default()
+            }),
+        container(Space::with_height(Length::Fixed(1.0)))
+            .width(Length::Fill)
+            .height(Length::Fixed(1.0))
+            .style(move |_| container::Style {
+                background: Some(t.line.into()),
+                ..Default::default()
+            }),
+    ]
+    .spacing(0);
+    stack![body_scroll, iced::widget::opaque(header_layer)]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn manage_scroll<'a>(t: Tokens, tab: ManageTab, body: Element<'a, Msg>) -> Element<'a, Msg> {
+    crate::ui::smooth_scroll::vscroll_page(t, tab as u8, body)
+}
+
+fn index_view<'a>(t: Tokens, u: f32, ctx: &ManageCtx<'a>) -> Element<'a, Msg> {
+    let mut col = column![].spacing(px(9.0, u));
+    for (idx, &target) in INDEX_TABS.iter().enumerate() {
+        let name = index_title(target);
+        let sub = index_subtitle(target, ctx.cfg, ctx.channels, ctx.home, ctx.sync_brief);
+        let focused = ctx.manage_focus == Some(idx);
+        let icon_tile = container(index_icons::entry(u, target))
+            .center_x(Length::Fixed(px(30.0, u)))
+            .center_y(Length::Fixed(px(30.0, u)))
+            .style(move |_| container::Style {
+                background: Some(t.ac_bg.into()),
+                border: Border {
+                    radius: px(8.0, u).into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        let row_body = row![
+            icon_tile,
+            column![
+                semibold(name, body_px(13.0, u)).color(t.tx),
+                text(sub).size(body_px(11.0, u)).color(t.tx3),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            index_icons::chevron(u),
+        ]
+        .spacing(px(10.0, u))
+        .align_y(Alignment::Center);
+        let card = button(container(row_body).padding([px(13.0, u), px(12.0, u)]).width(Length::Fill))
+            .on_press(Msg::SelectManageTab(target))
+            .style(move |th, status| {
+                let mut s = theme::card_btn_style(t)(th, status);
+                s.border.radius = px(11.0, u).into();
+                if focused {
+                    s.border.color = t.ac;
+                    s.border.width = 1.5;
+                }
+                s
+            })
+            .padding(0)
+            .width(Length::Fill);
+        col = col.push(card);
+    }
+    col = col.push(
+        container(
+            text("设置只影响本机 · 密钥在 Windows 凭据管理器")
+                .size(body_px(10.5, u))
+                .color(t.tx4),
+        )
+        .padding([px(6.0, u), px(4.0, u)]),
+    );
+    col.into()
+}

@@ -329,9 +329,22 @@ pub fn capture(
 }
 
 pub fn set_error(store: &Store, account: &str) -> Result<(), String> {
+    set_error_message(
+        store,
+        account,
+        "Google 赠金刷新失败，请打开结算页面检查登录与表格",
+    )
+}
+
+pub fn set_error_message(store: &Store, account: &str, message: &str) -> Result<(), String> {
     let mut ledger = load(store)?;
     if let Some(a) = ledger.accounts.get_mut(account) {
-        a.error = Some("Google 赠金刷新失败，请打开结算页面检查登录与表格".into());
+        let msg = message.trim();
+        a.error = Some(if msg.is_empty() {
+            "Google 赠金刷新失败，请打开结算页面检查登录与表格".into()
+        } else {
+            msg.into()
+        });
         save(store, &ledger)?;
     }
     Ok(())

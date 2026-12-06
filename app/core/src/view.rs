@@ -749,11 +749,17 @@ pub fn build_home(vs: &[ChannelView], cks: &[CheckinInput], input: &ViewInput) -
                 .then(a.id.cmp(&b.id))
         }),
         "balance" => rows.sort_by(|a, b| {
-            let r = |id: &str| idx.get(id).and_then(|v| v.remaining).unwrap_or(f64::MAX);
-            r(&a.id)
-                .partial_cmp(&r(&b.id))
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.id.cmp(&b.id))
+            let ra = idx.get(a.id.as_str()).and_then(|v| v.remaining);
+            let rb = idx.get(b.id.as_str()).and_then(|v| v.remaining);
+            match (ra, rb) {
+                (Some(va), Some(vb)) => vb
+                    .partial_cmp(&va)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+            .then(a.id.cmp(&b.id))
         }),
         "dayUsage" => rows.sort_by(|a, b| {
             let d = |id: &str| idx.get(id).and_then(|v| v.day).unwrap_or(f64::MIN);
@@ -1265,8 +1271,13 @@ mod tests {
         let b = ChannelView { day: Some(5.0), ..amount("b", 3.0, None) };
 
         input.sort = "balance".into();
-        assert_eq!(build_home(&[a.clone(), b.clone()], &[], &input).order,
-            vec!["b".to_string(), "a".to_string()], "余额升序");
+        let none_bal = ChannelView { remaining: None, ..amount("c", 0.0, None) };
+        let zero_bal = amount("d", 0.0, None);
+        assert_eq!(
+            build_home(&[b.clone(), none_bal, zero_bal, a.clone()], &[], &input).order,
+            vec!["a".to_string(), "b".to_string(), "d".to_string(), "c".to_string()],
+            "余额降序，None 置尾"
+        );
 
         input.sort = "dayUsage".into();
         assert_eq!(build_home(&[a.clone(), b.clone()], &[], &input).order,

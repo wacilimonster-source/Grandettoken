@@ -1100,3 +1100,10 @@
 - 将底栏「代理」与「网关」服务状态按钮移至弹性空隙右侧，紧挨右侧固定宽度的布局切换、设置与退出按钮；左侧保留「优惠」与更新提示，避免左侧更新提示显隐时导致服务按钮左右晃动。
 - `build/jsdom-smoke.js` 补充底栏代理与网关位于 `.spacer` 之后、`#lkLayout` 之前的顺序断言（381/381 通过）。
 - 三处版本号同步 0.3.89。
+
+## 2026-12-06 v0.4.0 纯 Rust 原生桌面端正式发布与网关/显示全面升级
+
+- 桌面端正式切换至纯 Rust 原生 GUI（`app/desktop`，Iced + wgpu GPU 渲染 + tiny-skia 兜底，零常驻 WebView2），保留原版单列/双列/缩略/胶囊全形态与在线签名升级链路（NSIS 安装包兼容 v0.3.x 覆盖升级）。
+- 本地模型网关升级：新增 PocketTavern / SillyTavern 入站 UA 归因；透传 Vertex `promptFeedback.blockReason` 与候选级 `finishReason` 并写入诊断记录；新增 Vertex 原生渠道可选安全过滤阈值（`default` / `off`）；流式请求拆分首响超时（300s）与分片空闲超时（120s，总上限 15 分钟），避免误杀活跃长思考流；精简网关 3 页签（渠道内联编辑、模型右键测连通、用量账本双行占比条与仅失败筛选）。
+- 设置与首页体验打磨：外观与显示默认「大」字号与自定义排序、等宽 2 列铺满选择网格统一到全管理页；精简冗余开关与刷新频率/显示旧项；移除自动吸附及右下角冗余关闭浮层；左上角「已确认临期」改为无底色填充、用主题强调色区分选中态；每日签到从首页进入后返回直达首页；优化冷启动 AI 优惠自动重试与 Google Cloud 启动 5 秒巡检补齐。
+- 同步版本号 0.4.0（`app/desktop/Cargo.toml`、`app/src-tauri/Cargo.toml`、`app/src-tauri/tauri.conf.json`、`app/src-tauri/Cargo.lock`）。

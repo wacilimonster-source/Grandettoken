@@ -1,0 +1,33 @@
+[package]
+name = "tokenscope-runtime"
+version = "0.1.0"
+edition = "2021"
+description = "Grandettoken 无 UI 依赖的运行时业务编排层（供 Tauri 旧壳与纯 Rust 原生 GUI 共用）"
+
+[dependencies]
+tokenscope-core = { path = "../core" }
+tokenscope-webcapture = { path = "../webcapture" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+futures = "0.3"
+reqwest = { version = "0.12", features = ["json", "stream"] }
+axum = "0.8"
+getrandom = "0.2"
+if-addrs = "0.13"
+base64 = "0.22"
+minisign-verify = "0.2"
+
+[dev-dependencies]
+# 集成测试在独立进程里替换凭据后端，绝不读写系统凭据。
+keyring = "3"
+rusqlite = "0.32"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows-sys = { version = "0.61", features = [
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

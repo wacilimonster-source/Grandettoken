@@ -595,8 +595,14 @@ impl SseStreamNormalizer {
                     let (tool_n, tool_c) = count_tool_calls(delta);
                     self.stats.thinking_chars += tc;
                     self.stats.content_chars += cc;
-                    self.stats.refusal_chars += delta.get("refusal").and_then(Value::as_str)
-                        .map_or(0, |text| text.chars().count());
+                    if let Some(refusal) = delta.get("refusal").and_then(Value::as_str) {
+                        self.stats.refusal_chars += refusal.chars().count();
+                        if self.stats.diagnostic_note.is_none()
+                            && refusal.starts_with(super::vertex::REFUSAL_PREFIX)
+                        {
+                            self.stats.diagnostic_note = Some(refusal.to_string());
+                        }
+                    }
                     self.stats.tool_call_count += tool_n;
                     self.stats.tool_call_chars += tool_c;
                 }

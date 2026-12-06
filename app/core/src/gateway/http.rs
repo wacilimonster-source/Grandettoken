@@ -10,6 +10,7 @@ use axum::{
 };
 mod anthropic;
 mod dispatch;
+mod json_sse;
 mod responses;
 mod upstream;
 mod agent_ua;
@@ -42,6 +43,75 @@ use crate::gateway::{lock, model_id, peer_allowed, Gateway, Published};
 const MAX_GEMINI_MODEL_PAGES: usize = 5;
 const MODELS_TIMEOUT_SECS: u64 = 25;
 const CHAT_TIMEOUT_SECS: u64 = 300;
+/// 流式请求等待上游首响头超时（不含后续正文传输）。
+pub(super) const STREAM_HEAD_TIMEOUT_SECS: u64 = 300;
+/// 流式请求相邻分片最大空闲时间（持续有字节到达即重置）。
+pub(super) const STREAM_CHUNK_IDLE_TIMEOUT_SECS: u64 = 120;
+/// 流式请求最长总时长兜底（15 分钟，防止上游死循环永不结束）。
+pub(super) const STREAM_MAX_DURATION_SECS: u64 = 900;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StreamTimeouts {
+    pub chunk_idle: Duration,
+    pub max_total: Duration,
+}
+
+impl Default for StreamTimeouts {
+    fn default() -> Self {
+        Self {
+            chunk_idle: Duration::from_secs(STREAM_CHUNK_IDLE_TIMEOUT_SECS),
+            max_total: Duration::from_secs(STREAM_MAX_DURATION_SECS),
+        }
+    }
+}
+
+pub(super) enum NextChunk<T, E> {
+    Item(T),
+    Eof,
+    TransportError(E),
+    IdleTimeout,
+    TotalTimeout,
+}
+
+/// 读取流式下一分片：每次收到字节自动重置空闲计时，同时受最长总时长兜底约束。
+pub(super) async fn next_stream_chunk<S, T, E>(
+    stream: &mut S,
+    started: Instant,
+    timeouts: StreamTimeouts,
+) -> NextChunk<T, E>
+where
+    S: futures::Stream<Item = Result<T, E>> + Unpin,
+{
+    let Some(remaining) = timeouts.max_total.checked_sub(started.elapsed()) else {
+        return NextChunk::TotalTimeout;
+    };
+    if remaining.is_zero() {
+        return NextChunk::TotalTimeout;
+    }
+    let hit_total = remaining < timeouts.chunk_idle;
+    let wait = if hit_total {
+        remaining
+    } else {
+        timeouts.chunk_idle
+    };
+    match tokio::time::timeout(wait, stream.next()).await {
+        Ok(Some(Ok(chunk))) => NextChunk::Item(chunk),
+        Ok(Some(Err(err))) => NextChunk::TransportError(err),
+        Ok(None) => NextChunk::Eof,
+        Err(_) if hit_total => NextChunk::TotalTimeout,
+        Err(_) => NextChunk::IdleTimeout,
+    }
+}
+
+pub(super) fn stream_timeout_error_frames(message: &str) -> Vec<String> {
+    let err = openai_error_value(
+        message,
+        "upstream_incomplete_stream",
+        Some("incomplete_stream"),
+        None,
+    );
+    vec![format!("data: {err}\n\n"), "data: [DONE]\n\n".to_string()]
+}
 
 pub(crate) use self::agent_ua::REQ_AGENT;
 
@@ -333,7 +403,13 @@ async fn send_upstream_with_repair(
 
     let mut repairs = 0u8;
     loop {
-        let req = match apply_headers(client.post(&url).timeout(Duration::from_secs(CHAT_TIMEOUT_SECS)), &hdrs) {
+        // 非流式保持 300s 总超时；流式不挂 reqwest 总超时，改为仅约束等待首响头，避免误杀活跃长思考流。
+        let base_req = if requested_stream {
+            client.post(&url)
+        } else {
+            client.post(&url).timeout(Duration::from_secs(CHAT_TIMEOUT_SECS))
+        };
+        let req = match apply_headers(base_req, &hdrs) {
             Ok(b) => b.json(&data),
             Err(msg) => {
                 return UpstreamReady::Err {
@@ -345,10 +421,18 @@ async fn send_upstream_with_repair(
                 };
             }
         };
-        let upstream = match req.send().await {
+        let send_res = if requested_stream {
+            match tokio::time::timeout(Duration::from_secs(STREAM_HEAD_TIMEOUT_SECS), req.send()).await {
+                Ok(res) => res.map_err(|e| (e.is_timeout(), e.to_string())),
+                Err(_) => Err((true, "等待上游首响超时".to_string())),
+            }
+        } else {
+            req.send().await.map_err(|e| (e.is_timeout(), e.to_string()))
+        };
+        let upstream = match send_res {
             Ok(r) => r,
-            Err(e) => {
-                let (status, code, msg) = classify_upstream_send_error(e.is_timeout(), &e.to_string());
+            Err((is_timeout, detail)) => {
+                let (status, code, msg) = classify_upstream_send_error(is_timeout, &detail);
                 return UpstreamReady::Err {
                     status,
                     message: redact_known(&msg, &sensitive),
@@ -372,11 +456,23 @@ async fn send_upstream_with_repair(
 
         let retry_after = upstream.headers().get(header::RETRY_AFTER).cloned()
             .and_then(|v| v.to_str().ok().and_then(|s| HeaderValue::from_str(&redact_known(s, &sensitive)).ok()));
-        let err_body = match responses::read_error_body(upstream, &sensitive).await {
-            Ok(body) => body,
-            Err(message) => return UpstreamReady::Err {
+        let err_body = match tokio::time::timeout(
+            Duration::from_secs(CHAT_TIMEOUT_SECS),
+            responses::read_error_body(upstream, &sensitive),
+        )
+        .await
+        {
+            Ok(Ok(body)) => body,
+            Ok(Err(message)) => return UpstreamReady::Err {
                 status: StatusCode::BAD_GATEWAY, message,
                 code: Some("gateway_protocol".into()), retry_after: None, transforms,
+            },
+            Err(_) => return UpstreamReady::Err {
+                status: StatusCode::GATEWAY_TIMEOUT,
+                message: "读取上游错误响应超时".into(),
+                code: Some("upstream_timeout".into()),
+                retry_after: None,
+                transforms,
             },
         };
         if status == StatusCode::BAD_REQUEST && repairs < 1 {
@@ -420,7 +516,14 @@ fn infer_zero_output_note(
     if error.is_some() || status >= 400 {
         return None;
     }
-    if thinking_chars == 0 && content_chars == 0 && refusal_chars == 0 && tool_call_count == 0 {
+    if content_chars == 0 && refusal_chars == 0 && tool_call_count == 0 {
+        if thinking_chars > 0 {
+            let reason = match finish_reason {
+                Some("length") => "（达到输出上限）",
+                _ => "",
+            };
+            return Some(format!("上游只返回了推理，未返回最终答复{reason}"));
+        }
         return Some(match finish_reason {
             Some(fr) => format!("上游已结束（finish_reason={fr}，{frame_count} 帧），未返回文本或工具调用"),
             None if frame_count == 0 => "上游未返回任何有效数据帧".to_string(),
@@ -440,6 +543,7 @@ fn record_error_diag(
     stream: bool,
     status: u16,
     started: Instant,
+    first_byte_ms: Option<u64>,
     transforms: Vec<String>,
     message: &str,
 ) {
@@ -457,7 +561,7 @@ fn record_error_diag(
         stream,
         status,
         latency_ms: started.elapsed().as_millis() as u64,
-        first_byte_ms: None,
+        first_byte_ms,
         frame_count: 0,
         transforms,
         thinking_chars: 0,
@@ -601,14 +705,9 @@ pub async fn run_test_chat(
             sensitive,
         } => {
             let status = resp.status().as_u16();
-            let ct = resp
-                .headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            guard.update(&transforms, requested_stream || ct.contains("text/event-stream"));
-            if requested_stream || ct.contains("text/event-stream") {
+            let is_sse = responses::upstream_is_sse(resp.headers(), requested_stream);
+            guard.update(&transforms, is_sse);
+            if is_sse {
                 let mut normalizer = responses::ChatSse::new(
                     &requested_model, channel.thinking_mode, channel.wire, include_usage,
                 ).with_expected_choices(expected_choices).with_sensitive_values(sensitive.clone());
@@ -617,10 +716,11 @@ pub async fn run_test_chat(
                 let mut error_msg: Option<String> = None;
                 let mut first_byte_ms: Option<u64> = None;
                 let mut frames_text = Vec::new();
-                let mut bytes_stream = resp.bytes_stream();
-                while let Some(item) = bytes_stream.next().await {
-                    match item {
-                        Ok(chunk) => {
+                let mut bytes_stream = Box::pin(resp.bytes_stream());
+                let timeouts = StreamTimeouts::default();
+                loop {
+                    match next_stream_chunk(&mut bytes_stream, started, timeouts).await {
+                        NextChunk::Item(chunk) => {
                             if first_byte_ms.is_none() && !chunk.is_empty() {
                                 first_byte_ms = Some(started.elapsed().as_millis() as u64);
                             }
@@ -630,10 +730,25 @@ pub async fn run_test_chat(
                                 break;
                             }
                         }
-                        Err(e) => {
+                        NextChunk::TransportError(e) => {
                             error_msg = Some(redact_known(&format!("读取流失败：{e}"), &sensitive));
                             break;
                         }
+                        NextChunk::IdleTimeout => {
+                            error_msg = Some(format!(
+                                "流式传输空闲超时（超过 {} 秒未收到新数据）",
+                                timeouts.chunk_idle.as_secs()
+                            ));
+                            break;
+                        }
+                        NextChunk::TotalTimeout => {
+                            error_msg = Some(format!(
+                                "流式传输超过最长时限（{} 分钟）",
+                                timeouts.max_total.as_secs() / 60
+                            ));
+                            break;
+                        }
+                        NextChunk::Eof => break,
                     }
                 }
                 frames_text.extend(normalizer.finish());
@@ -684,7 +799,7 @@ pub async fn run_test_chat(
                 );
                 guard.finish_stream(stats, final_error.clone());
                 ChatTestResult {
-                    ok,
+                    ok: ok && (stats.content_chars > 0 || stats.refusal_chars > 0 || stats.tool_call_count > 0),
                     status: if ok { status } else { 502 },
                     latency_ms: started.elapsed().as_millis() as u64,
                     first_byte_ms,
@@ -704,8 +819,7 @@ pub async fn run_test_chat(
                     error: final_error,
                 }
             } else {
-                let first_byte_ms = Some(started.elapsed().as_millis() as u64);
-                let mut val = match responses::read_chat_json(resp, channel.wire, &requested_model, &sensitive).await {
+                let mut val = match responses::read_chat_json(resp, channel.wire, &requested_model, &sensitive, &mut guard).await {
                     Ok(v) => v,
                     Err(msg) => {
                         guard.finish_error(502, transforms.clone(), &msg);
@@ -713,7 +827,7 @@ pub async fn run_test_chat(
                             ok: false,
                             status: 502,
                             latency_ms: started.elapsed().as_millis() as u64,
-                            first_byte_ms,
+                            first_byte_ms: guard.first_byte_ms,
                             frame_count: 0,
                             requested_model,
                             upstream_model,
@@ -731,6 +845,7 @@ pub async fn run_test_chat(
                         };
                     }
                 };
+                let first_byte_ms = guard.first_byte_ms;
                 let (tc, cc) = normalize_non_stream_response(
                     &mut val,
                     &requested_model,
@@ -761,6 +876,7 @@ pub async fn run_test_chat(
                     .and_then(Value::as_array)
                     .map(|a| usize::from(!a.is_empty()))
                     .unwrap_or(0);
+                let refusal_note = responses::refusal_diag_note(&val);
                 let diag_note = infer_zero_output_note(
                     status,
                     tc,
@@ -769,7 +885,7 @@ pub async fn run_test_chat(
                     tool_call_count,
                     frame_count,
                     finish_reason.as_deref(),
-                    None,
+                    refusal_note.as_deref(),
                     None,
                 );
                 g.record_diag(GatewayDiagEntry {
@@ -805,7 +921,7 @@ pub async fn run_test_chat(
                 });
                 guard.disarm();
                 ChatTestResult {
-                    ok: true,
+                    ok: cc > 0 || refusal_chars > 0 || tool_call_count > 0,
                     status,
                     latency_ms: started.elapsed().as_millis() as u64,
                     first_byte_ms,

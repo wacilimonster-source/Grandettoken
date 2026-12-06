@@ -64,18 +64,26 @@ pub(super) fn chat_usage(metadata: &Value) -> Option<Map<String, Value>> {
     (!usage.is_empty()).then_some(usage)
 }
 
-pub(super) fn prompt_blocked(response: &Value) -> bool {
+pub(crate) const REFUSAL_PREFIX: &str = "上游 Gemini 拒绝了本次生成";
+
+pub(super) fn prompt_block_reason(response: &Value) -> Option<&str> {
     response
         .pointer("/promptFeedback/blockReason")
         .and_then(Value::as_str)
-        .is_some_and(|reason| !matches!(reason, "" | "BLOCK_REASON_UNSPECIFIED"))
+        .filter(|reason| !matches!(*reason, "" | "BLOCK_REASON_UNSPECIFIED"))
 }
 
-const REFUSAL: &str = "上游 Gemini 拒绝了本次生成";
+fn format_refusal(reason: Option<&str>, prompt_level: bool) -> String {
+    match reason.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(code) if prompt_level => format!("{REFUSAL_PREFIX}（prompt:{code}）"),
+        Some(code) => format!("{REFUSAL_PREFIX}（{code}）"),
+        None => REFUSAL_PREFIX.to_string(),
+    }
+}
 
-pub(super) fn refusal_choice(index: u64, stream: bool) -> Value {
+pub(super) fn refusal_choice(index: u64, stream: bool, reason: Option<&str>) -> Value {
     let mut choice = json!({"index": index, "finish_reason":"content_filter"});
-    let mut output = json!({"role":"assistant","refusal":REFUSAL});
+    let mut output = json!({"role":"assistant","refusal":format_refusal(reason, true)});
     if !stream {
         output["content"] = Value::Null;
     }
@@ -183,7 +191,7 @@ impl ChoiceState {
             output["tool_calls"] = json!(tools);
         }
         if finish == Some("content_filter") {
-            output["refusal"] = json!(REFUSAL);
+            output["refusal"] = json!(format_refusal(reason, false));
         }
         copy_signature(&mut output, signature);
         if finish.is_none() && output.as_object().is_some_and(Map::is_empty) {
@@ -220,8 +228,10 @@ pub fn to_chat_completion(response: &Value, model: &str) -> Result<Value, String
             }
         }
     }
-    if choices.is_empty() && prompt_blocked(response) {
-        choices.push(refusal_choice(0, false));
+    if choices.is_empty() {
+        if let Some(reason) = prompt_block_reason(response) {
+            choices.push(refusal_choice(0, false, Some(reason)));
+        }
     }
     let mut result = json!({"id":id,"object":"chat.completion","created":created(),"model":model,"choices":choices});
     if let Some(usage) = chat_usage(&response["usageMetadata"]) {

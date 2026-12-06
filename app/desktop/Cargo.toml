@@ -1,0 +1,73 @@
+[package]
+name = "tokenscope-desktop"
+version = "0.4.0"
+edition = "2021"
+description = "Grandettoken 纯 Rust 原生桌面挂件（Iced + wgpu GPU / tiny-skia 兜底，零常驻 WebView2）"
+
+[dependencies]
+tokenscope-core = { path = "../core" }
+tokenscope-runtime = { path = "../runtime" }
+tokenscope-webcapture = { path = "../webcapture" }
+iced = { version = "0.13", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image", "advanced"] }
+# 图标按屏幕像素重采样（渲染器自身只做双线性过滤）；与 iced 已锁定的同一份图像库，只开 PNG 解码。
+image = { version = "0.24", default-features = false, features = ["png"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+futures = "0.3"
+tray-icon = "0.19"
+muda = "0.15"
+global-hotkey = "0.6"
+arboard = "3"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+open = "5"
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+# 回归执行 Iced 表单任务，复用 iced 已锁定的运行时。
+iced_runtime = "0.13"
+# 像素回归直接检查软渲染结果，复用依赖图中已锁定的 tiny-skia 与 iced_tiny_skia。
+iced_tiny_skia = "0.13"
+tiny-skia = "0.11"
+keyring = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winreg = "0.52"
+
+# 本地渲染补丁：重绘区域全序排序、Windows 托盘唤回的一次性画面恢复。
+# 来源、改动及许可见 vendor/iced_graphics/PATCH.md。
+[patch.crates-io]
+iced_graphics = { path = "vendor/iced_graphics" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# 光栅化与字体排版热点分别保留 O3 优化。
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.iced_tiny_skia]
+opt-level = 3
+
+[profile.release.package.cosmic-text]
+opt-level = 3
+
+[profile.release.package.swash]
+opt-level = 3
+
+[profile.release.package.softbuffer]
+opt-level = 3

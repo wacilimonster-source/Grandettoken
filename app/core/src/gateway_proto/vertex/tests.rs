@@ -1,12 +1,20 @@
 use super::*;
-use crate::gateway_proto::{GatewaySourceKind, OpenAiWire, ThoughtRequestPolicy};
+use crate::gateway_proto::{
+    GatewaySourceKind, OpenAiWire, ThoughtRequestPolicy, VertexSafetyPolicy,
+};
 use serde_json::{json, Value};
 
 const BASE: &str = "https://aiplatform.googleapis.com/v1/projects/example-project/locations/global/endpoints/openapi";
 const MODEL: &str = "google/gemini-4-hydrogen";
 
 fn convert(body: &mut Value) -> Result<Vec<String>, String> {
-    from_chat_request(body, BASE, MODEL, ThoughtRequestPolicy::FollowClient)
+    from_chat_request(
+        body,
+        BASE,
+        MODEL,
+        ThoughtRequestPolicy::FollowClient,
+        VertexSafetyPolicy::Default,
+    )
 }
 
 #[test]
@@ -144,4 +152,122 @@ fn vertex_stream_tool_indices_and_signatures_replay_in_call_order() {
             {"functionResponse":{"name":"read_label","response":{"color":"white"}}}
         ])
     );
+}
+
+#[test]
+fn vertex_refusal_preserves_prompt_block_and_candidate_finish_reasons() {
+    // 非流式：promptFeedback.blockReason
+    let prompt_blocked = to_chat_completion(
+        &json!({"responseId":"r1","promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}),
+        MODEL,
+    )
+    .unwrap();
+    assert_eq!(prompt_blocked["choices"][0]["finish_reason"], "content_filter");
+    assert_eq!(
+        prompt_blocked["choices"][0]["message"]["refusal"],
+        "上游 Gemini 拒绝了本次生成（prompt:PROHIBITED_CONTENT）"
+    );
+
+    // 非流式：候选级 finishReason（含 FINISH_REASON_ 前缀剥离）
+    let cand_blocked = to_chat_completion(
+        &json!({"responseId":"r2","candidates":[{"index":0,"content":{"parts":[{"text":"先想","thought":true}]},"finishReason":"FINISH_REASON_SAFETY"}]}),
+        MODEL,
+    )
+    .unwrap();
+    assert_eq!(cand_blocked["choices"][0]["finish_reason"], "content_filter");
+    assert_eq!(
+        cand_blocked["choices"][0]["message"]["refusal"],
+        "上游 Gemini 拒绝了本次生成（SAFETY）"
+    );
+
+    // 流式：promptFeedback.blockReason
+    let mut s1 = VertexChatStream::new(MODEL, false);
+    let mut f1 = s1.push_bytes(
+        br#"data: {"responseId":"s1","promptFeedback":{"blockReason":"SAFETY"}}
+
+"#,
+    );
+    f1.extend(s1.finish());
+    assert_eq!(f1[0]["choices"][0]["finish_reason"], "content_filter");
+    assert_eq!(
+        f1[0]["choices"][0]["delta"]["refusal"],
+        "上游 Gemini 拒绝了本次生成（prompt:SAFETY）"
+    );
+
+    // 流式：候选级 finishReason（先输出思考，再触发 PROHIBITED_CONTENT）
+    let mut s2 = VertexChatStream::new(MODEL, false);
+    let mut f2 = s2.push_bytes(
+        r#"data: {"responseId":"s2","candidates":[{"index":0,"content":{"parts":[{"text":"思考中","thought":true}]}}]}
+
+data: {"candidates":[{"index":0,"finishReason":"PROHIBITED_CONTENT"}]}
+
+"#
+        .as_bytes(),
+    );
+    f2.extend(s2.finish());
+    assert_eq!(f2.len(), 2);
+    assert_eq!(f2[1]["choices"][0]["finish_reason"], "content_filter");
+    assert_eq!(
+        f2[1]["choices"][0]["delta"]["refusal"],
+        "上游 Gemini 拒绝了本次生成（PROHIBITED_CONTENT）"
+    );
+}
+
+#[test]
+fn vertex_safety_policy_default_off_and_client_override() {
+    // 序列化与默认值兼容
+    assert_eq!(serde_json::to_string(&VertexSafetyPolicy::Default).unwrap(), "\"default\"");
+    assert_eq!(serde_json::to_string(&VertexSafetyPolicy::Off).unwrap(), "\"off\"");
+    assert_eq!(
+        serde_json::from_str::<VertexSafetyPolicy>("\"off\"").unwrap(),
+        VertexSafetyPolicy::Off
+    );
+    assert_eq!(VertexSafetyPolicy::parse("off"), VertexSafetyPolicy::Off);
+    assert_eq!(VertexSafetyPolicy::parse("default"), VertexSafetyPolicy::Default);
+
+    // Default：不主动下发 safetySettings
+    let mut req_default = json!({"messages":[{"role":"user","content":"hi"}]});
+    let t_default = from_chat_request(
+        &mut req_default,
+        BASE,
+        MODEL,
+        ThoughtRequestPolicy::FollowClient,
+        VertexSafetyPolicy::Default,
+    )
+    .unwrap();
+    assert!(req_default.get("safetySettings").is_none());
+    assert!(!t_default.iter().any(|t| t == "set:safety_settings(off)"));
+
+    // Off：下发 5 类可配置安全类别 OFF
+    let mut req_off = json!({"messages":[{"role":"user","content":"hi"}]});
+    let t_off = from_chat_request(
+        &mut req_off,
+        BASE,
+        MODEL,
+        ThoughtRequestPolicy::FollowClient,
+        VertexSafetyPolicy::Off,
+    )
+    .unwrap();
+    let arr = req_off["safetySettings"].as_array().unwrap();
+    assert_eq!(arr.len(), 5);
+    assert!(arr.iter().all(|item| item["threshold"] == "OFF"));
+    assert!(t_off.iter().any(|t| t == "set:safety_settings(off)"));
+
+    // 客户端显式传入 safetySettings 时不覆盖（即使渠道设为 Off）
+    let mut req_client = json!({
+        "messages":[{"role":"user","content":"hi"}],
+        "extra_body":{"google":{"safetySettings":[{"category":"HARM_CATEGORY_HATE_SPEECH","threshold":"BLOCK_LOW_AND_ABOVE"}]}}
+    });
+    let t_client = from_chat_request(
+        &mut req_client,
+        BASE,
+        MODEL,
+        ThoughtRequestPolicy::FollowClient,
+        VertexSafetyPolicy::Off,
+    )
+    .unwrap();
+    let arr = req_client["safetySettings"].as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["threshold"], "BLOCK_LOW_AND_ABOVE");
+    assert!(!t_client.iter().any(|t| t == "set:safety_settings(off)"));
 }

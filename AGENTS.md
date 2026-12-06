@@ -86,10 +86,10 @@
 
 ### 4.1 门禁清单(仓库根目录,Git Bash 可直接复制)
 
-与 `ci.yml` / `build/run-gates.ps1` 对齐;**不一致时以门禁脚本与 workflow 为准并回头修本节**,新增门禁时三处一起改。本机直接跑 `build/run-gates.ps1` 串行全跑。
+与 `ci.yml` / `build/run-gates.ps1` 对齐;**不一致时以脚本与 workflow 为准并回头修本节**,新增三处一起改。
 
 ```bash
-# 零依赖静态门:带 --self-test 的先证红,再正式检查
+# 静态门:带 --self-test 的先证红再正式检查
 node build/check-tracked-artifacts.js --self-test && node build/check-tracked-artifacts.js
 node build/check-ipc-contract.js
 node build/check-silent-failures.js --self-test && node build/check-silent-failures.js
@@ -116,13 +116,14 @@ node build/verify-gateway-magpie.js
 # Rust(用例数看输出,不写死)
 (cd app/core && cargo test --locked && cargo check --all-targets --locked)
 (cd app/src-tauri && cargo check --all-targets --locked)
+for c in runtime webcapture desktop; do (cd app/$c && cargo test --locked && cargo check --all-targets --locked) || exit 1; done
 
 # 凭据扫描(非零退出必须停)
 powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1
 ```
 
-- 本机 GNU 工具链:`PATH` 含 `C:/Users/wacil/mingw64/bin` 与 `~/.cargo/bin`,工具链 `stable-x86_64-pc-windows-gnu`。缺依赖如实写「未跑」,不拿历史结果冒充。
-- **串行执行,结论单独复跑确认**;并发假红、代理阻塞、`src-tauri` 本机无法跑 `cargo test` 见 §6.7。
+- 本机工具链:`stable-x86_64-pc-windows-gnu`,PATH 需含 mingw64 与 `~/.cargo/bin`;缺依赖写「未跑」,不拿历史结果冒充。
+- **串行执行,结论单独复跑**;并发假红/代理阻塞/`src-tauri` 不能跑 test 见 §6.7。
 
 ### 4.2 发版
 

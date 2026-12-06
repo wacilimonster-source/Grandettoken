@@ -39,11 +39,27 @@ pub(super) fn sensitive_values(api_key: Option<&str>, headers: &BTreeMap<String,
     values
 }
 
-pub(super) async fn read_body_capped(mut response: reqwest::Response, sensitive: &[String]) -> Result<Vec<u8>, String> {
+pub(super) fn upstream_is_sse(headers: &axum::http::HeaderMap, requested_stream: bool) -> bool {
+    let mime = headers.get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok()).unwrap_or_default()
+        .split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    // Some providers ignore stream=true. Trust an explicit JSON response type; keep the
+    // request hint for compatibility with SSE providers that omit or mislabel the header.
+    mime == "text/event-stream" || (requested_stream && mime != "application/json" && !mime.ends_with("+json"))
+}
+
+pub(super) async fn read_body_capped(response: reqwest::Response, sensitive: &[String]) -> Result<Vec<u8>, String> {
+    read_body_observed(response, sensitive, || {}).await
+}
+
+async fn read_body_observed(
+    mut response: reqwest::Response, sensitive: &[String], mut on_data: impl FnMut(),
+) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await
         .map_err(|e| redact_known(&format!("读取上游响应失败：{e}"), sensitive))?
     {
+        if !chunk.is_empty() { on_data(); }
         crate::fetch::push_chunk(&mut body, &chunk, MAX_BODY_BYTES)?;
     }
     Ok(body)
@@ -64,6 +80,13 @@ pub(super) fn refusal_chars(value: &Value) -> usize {
     value.get("choices").and_then(Value::as_array).into_iter().flatten()
         .filter_map(|c| c.pointer("/message/refusal").and_then(Value::as_str))
         .map(|s| s.chars().count()).sum()
+}
+
+pub(super) fn refusal_diag_note(value: &Value) -> Option<String> {
+    value.get("choices").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|c| c.pointer("/message/refusal").and_then(Value::as_str))
+        .find(|s| s.starts_with(crate::gateway_proto::vertex::REFUSAL_PREFIX))
+        .map(str::to_string)
 }
 
 /// Owns only request diagnostics: dropping a cancelled future must not start network work.
@@ -108,17 +131,18 @@ impl DiagnosticGuard {
         self.transforms = transforms.to_vec();
         self.stream = stream;
     }
+    fn observe_data(&mut self) {
+        self.first_byte_ms.get_or_insert_with(|| self.started.elapsed().as_millis() as u64);
+    }
     pub fn observe(&mut self, stats: &StreamStats, got_bytes: bool) {
-        if got_bytes && self.first_byte_ms.is_none() {
-            self.first_byte_ms = Some(self.started.elapsed().as_millis() as u64);
-        }
+        if got_bytes { self.observe_data(); }
         self.stats = stats.clone();
     }
     pub fn disarm(&mut self) { self.recorded = true; }
     pub fn finish_error(&mut self, status: u16, transforms: Vec<String>, message: &str) {
         super::record_error_diag(
             &self.g, &self.channel, &self.model, self.upstream_model.clone(), self.masked_count,
-            &self.protocol, self.stream, status, self.started, transforms, message,
+            &self.protocol, self.stream, status, self.started, self.first_byte_ms, transforms, message,
         );
         self.disarm();
     }
@@ -276,8 +300,9 @@ pub(super) async fn read_chat_json(
     wire: OpenAiWire,
     model: &str,
     sensitive: &[String],
+    guard: &mut DiagnosticGuard,
 ) -> Result<Value, String> {
-    let bytes = read_body_capped(response, sensitive).await?;
+    let bytes = read_body_observed(response, sensitive, || guard.observe_data()).await?;
     let text = String::from_utf8_lossy(&bytes);
     let mut value = serde_json::from_str::<Value>(&text).map_err(|_| {
         let short: String = redact_known(&text, sensitive).chars().take(300).collect();

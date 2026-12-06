@@ -1,9 +1,11 @@
-# CI:core 单测 + 两个 crate 的 check。
+# CI:core 单测 + 旧壳与原生三 crate 的 check/test。
 #
 # 本项目是 Windows-GNU 非官方路径(Tauri 官方只覆盖 MSVC),所以 runner 上要自己
 # 装 GNU 工具链。core 是纯逻辑层(不依赖 Tauri/WebView2),测试秒级跑完;
 # src-tauri 的 check 不链接 WebView2 运行时也能过 —— 正式发版改由本机通过
 # build/release-desktop.ps1 / build/release-android.ps1 走 NW 共享工具链完成。
+# 原生三 crate(tokenscope-runtime / tokenscope-webcapture / tokenscope-desktop)
+# 与旧壳并存,同样进 CI;它们串行 check/test,避免同一源码树上的 cargo 互相抢 target。
 #
 # 为什么 release 构建不进 CI:单 exe 交付依赖 build/make-webview2-static.ps1 从
 # cargo registry 现成产物重打静态加载器归档(那个归档是 gitignore 的),
@@ -113,6 +115,35 @@ jobs:
         run: cargo check --all-targets --locked
         # 这里只 check 不 build:check 也要过 build.rs,也就是会真的去链接静态加载器
         # 并把导入表走一遍 —— 单 exe 那条约束在编译期就能发现问题,不必跑完整 release。
+
+      # 原生三 crate 是纯 Rust 新壳(Iced + tiny-skia / runtime / webcapture),与旧壳并存。
+      # 串行执行,避免多份 cargo 在同一源码树上争抢 target 与链接器(AGENTS.md 6.7)。
+      # PowerShell 里原生命令失败不会中断循环,必须每步显式查 $LASTEXITCODE。
+      - name: cargo test (native crates)
+        shell: pwsh
+        run: |
+          foreach ($crate in @('runtime', 'webcapture', 'desktop')) {
+            Push-Location "app/$crate"
+            try {
+              cargo test --locked
+              if ($LASTEXITCODE -ne 0) { throw "cargo test failed: app/$crate" }
+            } finally {
+              Pop-Location
+            }
+          }
+
+      - name: cargo check --all-targets (native crates)
+        shell: pwsh
+        run: |
+          foreach ($crate in @('runtime', 'webcapture', 'desktop')) {
+            Push-Location "app/$crate"
+            try {
+              cargo check --all-targets --locked
+              if ($LASTEXITCODE -ne 0) { throw "cargo check failed: app/$crate" }
+            } finally {
+              Pop-Location
+            }
+          }
 
       - name: node --check (front-end scripts)
         shell: pwsh

@@ -125,6 +125,8 @@ pub struct PublishChannelInput {
     pub thinking_mode: Option<String>,
     #[serde(default)]
     pub thought_policy: Option<String>,
+    #[serde(default)]
+    pub safety_policy: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,6 +157,8 @@ pub struct UpdateChannelInput {
     pub thinking_mode: Option<String>,
     #[serde(default)]
     pub thought_policy: Option<String>,
+    #[serde(default)]
+    pub safety_policy: Option<String>,
     #[serde(default)]
     pub refresh_models: Option<bool>,
 }
@@ -344,6 +348,12 @@ pub async fn gateway_publish(
         .map(ThoughtRequestPolicy::parse)
         .or_else(|| existing.as_ref().map(|c| c.thought_policy))
         .unwrap_or_default();
+    let safety_policy = input
+        .safety_policy
+        .as_deref()
+        .map(tokenscope_core::gateway_proto::VertexSafetyPolicy::parse)
+        .or_else(|| existing.as_ref().map(|c| c.safety_policy))
+        .unwrap_or_default();
     let custom_headers = input
         .custom_headers
         .or_else(|| existing.as_ref().map(|c| c.custom_headers.clone()))
@@ -386,6 +396,7 @@ pub async fn gateway_publish(
         custom_headers,
         thinking_mode,
         thought_policy,
+        safety_policy,
         last_status: "ok".into(),
         last_error: None,
         last_checked_at: Some(now_unix()),
@@ -502,6 +513,9 @@ pub async fn gateway_update_channel(
     }
     if let Some(ref pol) = input.thought_policy {
         channel.thought_policy = ThoughtRequestPolicy::parse(pol);
+    }
+    if let Some(ref pol) = input.safety_policy {
+        channel.safety_policy = tokenscope_core::gateway_proto::VertexSafetyPolicy::parse(pol);
     }
     let need_refresh;
     {

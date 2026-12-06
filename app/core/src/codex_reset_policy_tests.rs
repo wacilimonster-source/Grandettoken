@@ -108,3 +108,25 @@ fn short_window_imminent_recovery_is_visible_when_weekly_is_full() {
     assert!(a.warnings.iter().any(|w| w == "reset_imminent"));
     assert!(a.warnings.iter().any(|w| w == "verify_eligibility"));
 }
+
+#[test]
+fn expired_short_window_needs_refresh_before_suggesting_a_card() {
+    let short_reset = NOW + 60;
+    for (remain, used) in [(100.0, 0.0), (10.0, 90.0)] {
+        let mut i = input(remain, used, "urgent", Some(three_cards()));
+        i.plan_type = Some("plus".into());
+        i.five_hour = Some(win(0.0, 100.0, Some(short_reset), "5h"));
+
+        assert_eq!(advise(&i, short_reset - 1).verdict, "now");
+        for now in [short_reset, short_reset + 1] {
+            let a = advise(&i, now);
+            assert_eq!(a.verdict, "unknown", "周窗剩 {remain}%，短窗已跨过重置点");
+            assert_eq!(a.reason_code, "five_hour_reset_unknown");
+        }
+
+        i.data_updated_at = Some(short_reset + 1);
+        i.five_hour = Some(win(100.0, 0.0, Some(short_reset + 5 * 3600), "5h"));
+        let a = advise(&i, short_reset + 1);
+        assert_eq!(a.verdict, if remain == 100.0 { "hold" } else { "now" });
+    }
+}

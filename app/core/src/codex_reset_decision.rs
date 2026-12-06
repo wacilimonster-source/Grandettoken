@@ -66,11 +66,12 @@ pub(super) fn recommend(
         Some(now)
     };
     let five_ready = if five_blocked {
-        input
-            .five_hour
-            .as_ref()
-            .and_then(parse_reset)
-            .filter(|t| *t > now)
+        let reset = input.five_hour.as_ref().and_then(parse_reset);
+        // 重置点之后旧快照不能证明仍被限流，即使用户现在就要用。
+        if reset.is_some_and(|t| t <= now) {
+            return ("unknown", Reason::FiveHourResetUnknown);
+        }
+        reset
     } else {
         Some(now)
     };

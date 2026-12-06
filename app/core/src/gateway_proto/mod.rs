@@ -152,6 +152,28 @@ impl ThoughtRequestPolicy {
     }
 }
 
+/// Vertex 原生渠道安全过滤阈值策略。
+///
+/// 仅对可配置安全类别生效；Google 硬性 `PROHIBITED_CONTENT` 等底线拦截仍由上游决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VertexSafetyPolicy {
+    /// 不主动下发 `safetySettings`（跟随 Vertex 上游默认阈值；若客户端显式传入则原样透传）。
+    #[default]
+    Default,
+    /// 对 5 类可配置安全类别下发 `OFF` 阈值（不覆盖客户端显式传入的 `safetySettings`）。
+    Off,
+}
+
+impl VertexSafetyPolicy {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" => Self::Off,
+            _ => Self::Default,
+        }
+    }
+}
+
 /// 剥离从网页/聊天软件复制密钥或请求头时混入的换行、零宽字符与 NBSP。
 pub fn strip_paste_artifacts(raw: &str) -> String {
     raw.trim()

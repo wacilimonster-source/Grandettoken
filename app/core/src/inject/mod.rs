@@ -398,6 +398,9 @@ mod inject_io;
 pub use inject_io::restore;
 use inject_io::*;
 
+mod restore_guard;
+pub use restore_guard::restore_client_backup;
+
 #[path = "workbuddy.rs"]
 mod inject_workbuddy;
 pub use inject_workbuddy::{learn_prefix, name_is_ours, strip_prefix};

@@ -1,12 +1,24 @@
-use super::super::{request::prepare_upstream_body, GatewaySourceKind, ThoughtRequestPolicy};
+use super::super::{
+    request::prepare_upstream_body, GatewaySourceKind, ThoughtRequestPolicy, VertexSafetyPolicy,
+};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+
+/// Vertex 原生接口可配置的 5 类安全分类（不含无法关闭的上游硬底线 `PROHIBITED_CONTENT`）。
+pub const VERTEX_NATIVE_SAFETY_CATEGORIES: &[&str] = &[
+    "HARM_CATEGORY_HATE_SPEECH",
+    "HARM_CATEGORY_DANGEROUS_CONTENT",
+    "HARM_CATEGORY_HARASSMENT",
+    "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+    "HARM_CATEGORY_CIVIC_INTEGRITY",
+];
 
 pub fn from_chat_request(
     body: &mut Value,
     base_url: &str,
     model: &str,
     thought_policy: ThoughtRequestPolicy,
+    safety_policy: VertexSafetyPolicy,
 ) -> Result<Vec<String>, String> {
     let bare_model = model.strip_prefix("google/").unwrap_or(model);
     if body["modalities"]
@@ -23,6 +35,9 @@ pub fn from_chat_request(
     let explicit_thinking = google(body)
         .and_then(|obj| field(obj, "thinking_config", "thinkingConfig"))
         .cloned();
+    let explicit_safety = google(body)
+        .and_then(|obj| field(obj, "safety_settings", "safetySettings"))
+        .cloned();
     let original_effort = body["reasoning_effort"].as_str().map(str::to_owned);
     let mut transforms = prepare_upstream_body(
         GatewaySourceKind::AgentPlatform,
@@ -32,6 +47,7 @@ pub fn from_chat_request(
         body,
     )
     .transforms;
+    transforms.retain(|transform| transform != "set:safety_settings(off)");
     if choices.is_some() {
         transforms.retain(|transform| transform != "strip:n");
     }
@@ -46,14 +62,19 @@ pub fn from_chat_request(
     }
 
     let extras = google(body);
+    if let Some(safety) = explicit_safety {
+        request["safetySettings"] = safety;
+    } else if safety_policy == VertexSafetyPolicy::Off {
+        let settings: Vec<Value> = VERTEX_NATIVE_SAFETY_CATEGORIES
+            .iter()
+            .map(|cat| json!({"category": cat, "threshold": "OFF"}))
+            .collect();
+        request["safetySettings"] = Value::Array(settings);
+        transforms.push("set:safety_settings(off)".into());
+    }
     if let Some(extra) = extras {
-        for (camel, snake) in [
-            ("safetySettings", "safety_settings"),
-            ("cachedContent", "cached_content"),
-        ] {
-            if let Some(value) = field(extra, snake, camel) {
-                request[camel] = value.clone();
-            }
+        if let Some(value) = field(extra, "cached_content", "cachedContent") {
+            request["cachedContent"] = value.clone();
         }
     }
     add_tools(body, extras, &mut request)?;

@@ -434,5 +434,134 @@ async fn vertex_stream_distinguishes_refusal_incomplete_and_cancel() {
         fixture.g.flush_ledger().await.unwrap();
         let usage = lock(&fixture.g.store).gateway_usage_summary(0, 10).unwrap();
         assert_eq!(usage.recent[0].status, expected_status);
+        if matches!(reply, Reply::Refusal) {
+            let note = lock(&fixture.g.inner)
+                .diagnostics
+                .back()
+                .and_then(|e| e.diag_note.clone());
+            assert_eq!(
+                note.as_deref(),
+                Some("上游 Gemini 拒绝了本次生成（prompt:SAFETY）")
+            );
+        }
     }
+}
+
+#[tokio::test]
+async fn pockettavern_ua_is_attributed_in_stream_and_non_stream_ledger() {
+    let fixture = Fixture::new(Reply::Complete).await;
+    let ua = "PocketTavern/1.15.65 (SillyTavern mobile client)";
+
+    // 非流式
+    let resp = fixture
+        .client
+        .post(&fixture.url)
+        .header(header::USER_AGENT, ua)
+        .json(&chat(false, "hello"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let _ = resp.text().await.unwrap();
+
+    // 流式
+    let resp = fixture
+        .client
+        .post(&fixture.url)
+        .header(header::USER_AGENT, ua)
+        .json(&chat(true, "hello stream"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let _ = resp.text().await.unwrap();
+
+    // 等待流式诊断落盘
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if lock(&fixture.g.inner).diagnostics.len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    fixture.g.flush_ledger().await.unwrap();
+    let usage = lock(&fixture.g.store).gateway_usage_summary(0, 10).unwrap();
+    assert_eq!(usage.recent.len(), 2);
+    assert!(usage
+        .recent
+        .iter()
+        .all(|r| r.agent.as_deref() == Some("pockettavern")));
+}
+
+#[tokio::test]
+async fn stream_chunk_timeout_allows_active_long_stream_and_stops_silent_or_runaway() {
+    // 1. 活跃长流：每 40ms 到达一片，总耗时 ~200ms > chunk_idle(90ms)，不应被误杀
+    let timeouts = StreamTimeouts {
+        chunk_idle: Duration::from_millis(90),
+        max_total: Duration::from_millis(800),
+    };
+    let mut active = Box::pin(futures::stream::unfold(0u8, |n| async move {
+        if n >= 5 {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        Some((Ok::<Bytes, std::io::Error>(Bytes::from_static(b"x")), n + 1))
+    }));
+    let started = Instant::now();
+    let mut count = 0usize;
+    loop {
+        match next_stream_chunk(&mut active, started, timeouts).await {
+            NextChunk::Item(_) => count += 1,
+            NextChunk::Eof => break,
+            NextChunk::IdleTimeout => panic!("active stream should not hit idle timeout"),
+            NextChunk::TotalTimeout => panic!("active stream should not hit total timeout"),
+            NextChunk::TransportError(e) => panic!("unexpected error: {e}"),
+        }
+    }
+    assert_eq!(count, 5);
+
+    // 2. 静默流：无新字节超过 chunk_idle(60ms) 时按时中断
+    let mut silent = Box::pin(futures::stream::pending::<Result<Bytes, std::io::Error>>());
+    let started = Instant::now();
+    let res = next_stream_chunk(
+        &mut silent,
+        started,
+        StreamTimeouts {
+            chunk_idle: Duration::from_millis(60),
+            max_total: Duration::from_secs(5),
+        },
+    )
+    .await;
+    assert!(matches!(res, NextChunk::IdleTimeout));
+
+    // 3. 失控活跃流：持续发字节但超过 max_total(100ms) 时兜底终止
+    let mut runaway = Box::pin(futures::stream::unfold((), |_| async {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        Some((Ok::<Bytes, std::io::Error>(Bytes::from_static(b"y")), ()))
+    }));
+    let started = Instant::now();
+    let mut hit_total = false;
+    for _ in 0..10 {
+        if matches!(
+            next_stream_chunk(
+                &mut runaway,
+                started,
+                StreamTimeouts {
+                    chunk_idle: Duration::from_millis(80),
+                    max_total: Duration::from_millis(100),
+                },
+            )
+            .await,
+            NextChunk::TotalTimeout
+        ) {
+            hit_total = true;
+            break;
+        }
+    }
+    assert!(hit_total, "runaway stream should hit max_total cap");
 }

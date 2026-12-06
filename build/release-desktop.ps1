@@ -23,7 +23,10 @@ function Get-DesktopVersion {
   $conf = (Get-Content -Raw -Encoding utf8 (Join-Path $tauri 'tauri.conf.json') | ConvertFrom-Json).version
   $cargo = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $tauri 'Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
   $lock = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $tauri 'Cargo.lock')), 'name = "tokenscope"\r?\nversion = "([^"]+)"').Groups[1].Value
-  if ($conf -ne $cargo -or $conf -ne $lock) { throw "version mismatch: tauri.conf.json=$conf Cargo.toml=$cargo Cargo.lock=$lock" }
+  $desktopCargo = [regex]::Match((Get-Content -Raw -Encoding utf8 (Join-Path $script:Root 'app\desktop\Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+  if ($conf -ne $cargo -or $conf -ne $lock -or $conf -ne $desktopCargo) {
+    throw "version mismatch: tauri.conf.json=$conf src-tauri/Cargo.toml=$cargo Cargo.lock=$lock desktop/Cargo.toml=$desktopCargo"
+  }
   if ($conf -notmatch '^\d+\.\d+\.\d+$') { throw "invalid version $conf" }
   return $conf
 }
@@ -57,18 +60,54 @@ function Invoke-Build {
   Assert-TagFree $tag $head
   if (-not (Test-Path -LiteralPath (Get-GateMarker 'desktop' $head))) { throw "gates have not passed for ${head}; run -Stage Preflight first" }
   Use-Toolchain $channel.toolchain | Out-Null
-  $env:TAURI_SIGNING_PRIVATE_KEY = Expand-ConfigPath $channel.signingKey
-  # Unencrypted key: CI=true makes tauri-cli use an empty password. "$env:X = ''" would delete
-  # the variable in PowerShell and the signer would wait for input forever (RELEASE.md).
+  $keyPath = Expand-ConfigPath $channel.signingKey
+  if (-not (Test-Path -LiteralPath $keyPath)) { throw "updater signing key missing: $keyPath" }
+  $env:TAURI_SIGNING_PRIVATE_KEY = $keyPath
   $env:CI = 'true'
-  Invoke-Native 'bundle' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build.ps1') bundle }
+
+  # Build pure-Rust native desktop binary + adjacent WebView2Loader.dll.
+  Invoke-Native 'build-native' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-native.ps1') }
+  $desktopRel = Join-Path $script:Root 'app\desktop\target\release'
+  $nativeExe = Join-Path $desktopRel 'tokenscope-desktop.exe'
+  $nativeDll = Join-Path $desktopRel 'WebView2Loader.dll'
+  $iconSrc = Join-Path $tauri 'icons\icon.ico'
+  foreach ($p in @($nativeExe, $nativeDll, $iconSrc)) {
+    if (-not (Test-Path -LiteralPath $p)) { throw "missing native bundle input: $p" }
+  }
+
+  # Package NSIS installer into the standard bundle/nsis output directory.
+  $makensis = @(
+    (Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'),
+    'C:\Program Files (x86)\NSIS\makensis.exe',
+    'C:\Program Files\NSIS\makensis.exe'
+  ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $makensis) {
+    $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+    if ($cmd) { $makensis = $cmd.Source }
+  }
+  if (-not $makensis) { throw 'makensis.exe not found (install NSIS or Tauri NSIS cache)' }
+
+  $nsis = Join-Path $tauri 'target\release\bundle\nsis'
+  New-Item -ItemType Directory -Force -Path $nsis | Out-Null
+  $exePath = Join-Path $nsis $exe
+  Remove-Item -LiteralPath $exePath, "$exePath.sig" -Force -ErrorAction SilentlyContinue
+
+  $nsiScript = Join-Path $PSScriptRoot 'native-installer.nsi'
+  Invoke-Native 'makensis' {
+    & $makensis "/DVERSION=$version" "/DEXE_SRC=$nativeExe" "/DDLL_SRC=$nativeDll" "/DICON_SRC=$iconSrc" "/DOUTFILE=$exePath" $nsiScript
+  }
+  if (-not (Test-Path -LiteralPath $exePath)) { throw "NSIS did not produce $exePath" }
+
+  # Sign with the existing Tauri minisign key so v0.3.x and v0.4.x updaters both verify it.
+  # Use cmd /c with -p "" < NUL so PowerShell 5.1 preserves the empty password argument without hanging.
+  Invoke-Native 'tauri-sign' { cmd /c "cargo-tauri.exe tauri signer sign -f `"$keyPath`" -p `"`" `"$exePath`" < NUL" }
+  if (-not (Test-Path -LiteralPath "$exePath.sig")) { throw "signer did not produce $exePath.sig" }
+
   if (-not (Get-NativeText 'git tag' { git tag --list $tag })) { Invoke-Native 'git tag' { git tag $tag $head } }
   $stage = Get-StageDir "release-$tag"
   $notes = Join-Path $stage 'release-notes.md'
   Invoke-Store @('notes', $script:Root, 'desktop', $version, '--out', $notes)
   Invoke-Native 'make-latest-json' { node build/make-latest-json.js --notes-file $notes }
-  $nsis = Join-Path $tauri 'target\release\bundle\nsis'
-  $exePath = Join-Path $nsis $exe
   Invoke-Native 'verify-signature' { node build/verify-signature.js --local $exePath --sig "$exePath.sig" }
   $manifest = Get-Content -Raw -Encoding utf8 (Join-Path $nsis 'latest.json') | ConvertFrom-Json
   if ($manifest.platforms.'windows-x86_64'.signature -cne (Get-Content -Raw -Encoding utf8 "$exePath.sig").Trim()) {

@@ -448,6 +448,11 @@ impl Fetcher {
         self.reset_retry_schedule();
     }
 
+    /// 渠道定义或身份变更须等在途取数完成。先取此锁再取 Store；持锁时不要发起刷新。
+    pub async fn lock_catalog_change(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.gate.lock().await
+    }
+
     pub fn forget_channel(&self, store: &Store, id: &str) -> Result<(), String> {
         {
             let mut active = self.channel_state();

@@ -1,9 +1,10 @@
 //! 按已发布的模型 ID 转发请求，处理诊断与脱敏。
 
 use super::{
-    infer_zero_output_note, json_error, now_unix,
+    infer_zero_output_note, json_error, next_stream_chunk, now_unix,
     responses::{self, ChatSse, DiagnosticGuard},
-    send_upstream_with_repair, UpstreamReady,
+    send_upstream_with_repair, stream_timeout_error_frames, NextChunk, StreamTimeouts,
+    UpstreamReady, CHAT_TIMEOUT_SECS,
 };
 use crate::gateway::{lock, Gateway, Published};
 use crate::gateway_proto::{
@@ -18,9 +19,11 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use futures::StreamExt;
 use serde_json::Value;
-use std::{collections::{BTreeMap, VecDeque}, time::Instant};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::{Duration, Instant},
+};
 
 pub(super) struct DispatchError {
     pub status: StatusCode,
@@ -45,6 +48,17 @@ impl DispatchError {
             code: Some("model_not_found".into()),
             err_type: "invalid_request_error",
             param: Some("model"),
+            retry_after: None,
+        }
+    }
+
+    fn protocol(message: String) -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            message,
+            code: Some("gateway_protocol".into()),
+            err_type: "upstream_error",
+            param: None,
             retry_after: None,
         }
     }
@@ -74,6 +88,10 @@ pub(super) enum DispatchedSuccess {
         sensitive: Vec<String>,
         mask_reverse: BTreeMap<String, String>,
         guard: DiagnosticGuard,
+    },
+    BufferedStream {
+        frames: Vec<String>,
+        channel: Published,
     },
     Json {
         value: Value,
@@ -179,10 +197,8 @@ pub(super) async fn execute_dispatched(
                 return Err(DispatchError { status, message, code, err_type, param: None, retry_after });
             }
         };
-    let content_type = upstream.headers().get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok()).unwrap_or_default().to_ascii_lowercase();
-    let is_sse = requested_stream || content_type.contains("text/event-stream");
-    guard.update(&transforms, is_sse);
+    let is_sse = responses::upstream_is_sse(upstream.headers(), requested_stream);
+    guard.update(&transforms, is_sse || requested_stream);
     if is_sse {
         return Ok(DispatchedSuccess::Stream {
             upstream, channel, requested_model: requested_model.to_string(),
@@ -190,16 +206,21 @@ pub(super) async fn execute_dispatched(
         });
     }
 
-    let first_byte_ms = Some(started.elapsed().as_millis() as u64);
     let status = upstream.status();
-    let mut value = match responses::read_chat_json(upstream, channel.wire, requested_model, &sensitive).await {
-        Ok(value) => value,
-        Err(message) => {
+    let json_fut = responses::read_chat_json(upstream, channel.wire, requested_model, &sensitive, &mut guard);
+    let mut value = match tokio::time::timeout(Duration::from_secs(CHAT_TIMEOUT_SECS), json_fut).await {
+        Ok(Ok(value)) => value,
+        Ok(Err(message)) => {
             guard.finish_error(502, transforms, &message);
+            return Err(DispatchError::protocol(message));
+        }
+        Err(_) => {
+            let message = "读取上游响应超时".to_string();
+            guard.finish_error(504, transforms, &message);
             return Err(DispatchError {
-                status: StatusCode::BAD_GATEWAY,
+                status: StatusCode::GATEWAY_TIMEOUT,
                 message,
-                code: Some("gateway_protocol".into()),
+                code: Some("upstream_timeout".into()),
                 err_type: "upstream_error",
                 param: None,
                 retry_after: None,
@@ -211,15 +232,27 @@ pub(super) async fn execute_dispatched(
     unmask_openai_response(&mut value, &mask_reverse);
     let (tool_call_count, tool_call_chars) = summarize_non_stream_tools(&value);
     let refusal_chars = responses::refusal_chars(&value);
+    let frames = if requested_stream {
+        match super::json_sse::completion_frames(&value, include_usage, expected_choices) {
+            Ok(frames) => Some(frames),
+            Err(message) => {
+                guard.finish_error(502, transforms, &message);
+                return Err(DispatchError::protocol(message));
+            }
+        }
+    } else {
+        None
+    };
     let choices = value.get("choices").and_then(Value::as_array);
     let finish_reason = choices.and_then(|items| items.first())
         .and_then(|choice| choice.get("finish_reason"))
         .and_then(Value::as_str).map(str::to_string);
     let usage = extract_usage_details(&value["usage"]);
     let frame_count = usize::from(choices.is_some_and(|items| !items.is_empty()));
+    let refusal_note = responses::refusal_diag_note(&value);
     let diag_note = infer_zero_output_note(
         status.as_u16(), thinking_chars, content_chars, refusal_chars, tool_call_count,
-        frame_count, finish_reason.as_deref(), None, None,
+        frame_count, finish_reason.as_deref(), refusal_note.as_deref(), None,
     );
     g.record_diag(super::GatewayDiagEntry {
         id: 0,
@@ -232,10 +265,10 @@ pub(super) async fn execute_dispatched(
         upstream_model: Some(upstream_model),
         masked_count,
         protocol: protocol.into(),
-        stream: false,
+        stream: requested_stream,
         status: status.as_u16(),
         latency_ms: started.elapsed().as_millis() as u64,
-        first_byte_ms,
+        first_byte_ms: guard.first_byte_ms,
         frame_count,
         transforms,
         thinking_chars,
@@ -254,7 +287,21 @@ pub(super) async fn execute_dispatched(
         error: None,
     });
     guard.disarm();
-    Ok(DispatchedSuccess::Json { value, status, channel })
+    Ok(match frames {
+        Some(frames) => DispatchedSuccess::BufferedStream { frames, channel },
+        None => DispatchedSuccess::Json { value, status, channel },
+    })
+}
+
+pub(super) fn stream_response(body: Body, channel: &Published) -> Response {
+    let mut response = Response::new(body);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    attach_upstream_header(response.headers_mut(), channel);
+    response
 }
 
 pub(super) async fn handle_openai_chat(
@@ -274,6 +321,9 @@ pub(super) async fn handle_openai_chat(
             attach_upstream_header(resp.headers_mut(), &channel);
             resp
         }
+        Ok(DispatchedSuccess::BufferedStream { frames, channel }) => {
+            stream_response(Body::from(frames.concat()), &channel)
+        }
         Ok(DispatchedSuccess::Stream {
             upstream,
             channel,
@@ -291,6 +341,8 @@ pub(super) async fn handle_openai_chat(
                 finished: bool,
                 sensitive: Vec<String>,
                 guard: DiagnosticGuard,
+                started: Instant,
+                timeouts: StreamTimeouts,
             }
 
             let state = OpenAiStreamState {
@@ -308,6 +360,8 @@ pub(super) async fn handle_openai_chat(
                 finished: false,
                 sensitive,
                 guard,
+                started: Instant::now(),
+                timeouts: StreamTimeouts::default(),
             };
 
             let body_stream = futures::stream::unfold(state, |mut st| async move {
@@ -318,23 +372,47 @@ pub(super) async fn handle_openai_chat(
                     if st.finished {
                         return None;
                     }
-                    let transport_error = match st.stream.next().await {
-                        Some(Ok(chunk)) => {
-                            st.pending.extend(st.normalizer.push_bytes(&chunk));
-                            st.guard.observe(st.normalizer.stats(), !chunk.is_empty());
-                            if !st.normalizer.is_terminal() {
-                                continue;
+                    let (transport_error, timed_out) =
+                        match next_stream_chunk(&mut st.stream, st.started, st.timeouts).await {
+                            NextChunk::Item(chunk) => {
+                                st.pending.extend(st.normalizer.push_bytes(&chunk));
+                                st.guard.observe(st.normalizer.stats(), !chunk.is_empty());
+                                if !st.normalizer.is_terminal() {
+                                    continue;
+                                }
+                                (None, false)
                             }
-                            None
-                        }
-                        Some(Err(e)) => Some(crate::gateway_proto::error::redact_known(
-                            &format!("流式传输中断：{e}"),
-                            &st.sensitive,
-                        )),
-                        None => None,
-                    };
+                            NextChunk::TransportError(e) => (
+                                Some(crate::gateway_proto::error::redact_known(
+                                    &format!("流式传输中断：{e}"),
+                                    &st.sensitive,
+                                )),
+                                false,
+                            ),
+                            NextChunk::IdleTimeout => (
+                                Some(format!(
+                                    "流式传输空闲超时（超过 {} 秒未收到新数据）",
+                                    st.timeouts.chunk_idle.as_secs()
+                                )),
+                                true,
+                            ),
+                            NextChunk::TotalTimeout => (
+                                Some(format!(
+                                    "流式传输超过最长时限（{} 分钟）",
+                                    st.timeouts.max_total.as_secs() / 60
+                                )),
+                                true,
+                            ),
+                            NextChunk::Eof => (None, false),
+                        };
                     st.finished = true;
-                    st.pending.extend(st.normalizer.finish());
+                    if timed_out && st.normalizer.stats().frame_count == 0 {
+                        if let Some(ref msg) = transport_error {
+                            st.pending.extend(stream_timeout_error_frames(msg));
+                        }
+                    } else {
+                        st.pending.extend(st.normalizer.finish());
+                    }
                     let stats = st.normalizer.stats();
                     let error = transport_error.or_else(|| {
                         stats.saw_error.then(|| {
@@ -348,17 +426,7 @@ pub(super) async fn handle_openai_chat(
                 }
             });
 
-            let mut response = Response::new(Body::from_stream(body_stream));
-            *response.status_mut() = StatusCode::OK;
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/event-stream; charset=utf-8"),
-            );
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-            attach_upstream_header(response.headers_mut(), &channel);
-            response
+            stream_response(Body::from_stream(body_stream), &channel)
         }
     }
 }

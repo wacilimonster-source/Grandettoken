@@ -1,7 +1,7 @@
 use axum::http::HeaderMap;
 use serde::{Deserialize,Serialize};
 use std::{collections::{BTreeMap,VecDeque},net::{IpAddr,Ipv4Addr,SocketAddr},sync::{Arc,Mutex}};
-use crate::{gateway_proto::{error::redact_secrets,masking::{MaskingSettings,StickyMaskStore},sources::{host_of_url,resolve_source_defaults},GatewaySourceKind,OpenAiWire,ThinkingMode,ThoughtRequestPolicy},proxy::ProxyClients,secrets,store::Store,store_gateway::GatewayUsageRow};
+use crate::{gateway_proto::{error::redact_secrets,masking::{MaskingSettings,StickyMaskStore},sources::{host_of_url,resolve_source_defaults},GatewaySourceKind,OpenAiWire,ThinkingMode,ThoughtRequestPolicy,VertexSafetyPolicy},proxy::ProxyClients,secrets,store::Store,store_gateway::GatewayUsageRow};
 use self::http::{dedupe_nonempty,GatewayDiagEntry};
 pub mod http;
 mod access;
@@ -59,6 +59,8 @@ pub struct Published {
     pub thinking_mode: ThinkingMode,
     #[serde(default)]
     pub thought_policy: ThoughtRequestPolicy,
+    #[serde(default)]
+    pub safety_policy: VertexSafetyPolicy,
     #[serde(default = "default_last_status")]
     pub last_status: String,
     #[serde(default)]

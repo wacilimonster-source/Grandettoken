@@ -18,6 +18,8 @@ pub(crate) fn agent_of_ua(ua: &str) -> Option<&'static str> {
         ("zcode", "zcode"),
         ("deepseek harness", "dsh"),
         ("dsh", "dsh"),
+        ("pockettavern", "pockettavern"),
+        ("sillytavern", "sillytavern"),
     ] {
         if u.starts_with(prefix) {
             return Some(id);
@@ -33,4 +35,19 @@ pub(crate) async fn agent_layer(req: axum::extract::Request, next: axum::middlew
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     REQ_AGENT.scope(agent_of_ua(ua), next.run(req)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::agent_of_ua;
+
+    #[test]
+    fn pockettavern_and_sillytavern_ua_are_attributed() {
+        assert_eq!(
+            agent_of_ua("PocketTavern/1.15.65 (SillyTavern mobile client)"),
+            Some("pockettavern")
+        );
+        assert_eq!(agent_of_ua("SillyTavern/1.12.6"), Some("sillytavern"));
+        assert_eq!(agent_of_ua("curl/8.7.1"), None);
+    }
 }

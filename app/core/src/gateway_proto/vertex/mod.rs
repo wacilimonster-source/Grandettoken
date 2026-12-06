@@ -7,6 +7,7 @@ mod stream;
 mod tests;
 
 pub use output::to_chat_completion;
+pub(crate) use output::REFUSAL_PREFIX;
 pub use request::from_chat_request;
 pub use stream::VertexChatStream;
 
