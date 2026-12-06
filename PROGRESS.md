@@ -1120,3 +1120,10 @@
 - 泛化可用模型发现（`app/core/src/vault_models.rs`、`app/runtime/src/models_svc.rs`）：严格只列当前密钥可用模型（含 4SAPI，缺密钥或 `/v1/models` 失败不展示公开价目表）；支持 4SAPI（CNY 单价）、OpenCode Go（按模型 4 协议端点）、Hapi、DeepSeek、OpenRouter、SiliconFlow、OpenAI、Gemini AI Studio、Agent Platform (Vertex) 及自建 OpenAI 兼容端点，支持 10 个常用平台预设自动填端点与手动补充模型；保留模型名、接入地址、完整端点、不含密钥配置与三件套一键复制（不提供 `.env` 模板）；首页渠道详情底栏新增「模型与端点」直达对应密钥卡，密钥卡内只读展示关联渠道实时余量与本地网关上架状态。
 - 退役旧版 Tauri 前端：删除 `app/src/`、`app/src-tauri/` 及旧版 JS/jsdom 门禁脚本，迁移图标至 `app/desktop/icons/`，构建/发版/验签/CI 统一收敛为纯 Rust 四 crate 与 `app/desktop/Cargo.toml` 单一版本真源。
 - 版本号同步至 `0.4.2`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-07 v0.4.3 密钥箱模型收起修复、Google Cloud 赠金首轮推送与签到即时刷新
+
+- 修复密钥箱可用模型只能展开无法收起：卡片「模型」按钮支持再次点击收起（同步隐藏明文与内联模型详情），「展开全部模型」支持双向切换为「收起模型列表（仅显示前 20 个）」。
+- 优化 Google Cloud 赠金展示与陈旧判定：`fetch_all` 首轮即刻推送已配置的赠金渠道快照，陈旧判定下限与 6 小时自动刷新周期（`REFRESH_INTERVAL_SEC`）对齐，避免正常周期内误标过期。
+- 签到完成后调用 `refresh_home_snapshot` 立即重算并推送首页摘要，无需等待下一轮网络轮询。
+- 版本号同步至 `0.4.3`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

@@ -59,14 +59,25 @@ impl DesktopApp {
         }
     }
 
-    /// 点击收起态卡片上的「模型」按钮：展开该卡并立即加载可用模型。
+    /// 点击卡片上的「模型」按钮：未展开时展开并加载可用模型，已展开时收起卡片。
     pub fn open_vault_card_models(&mut self, vault_id: String) -> Task<Msg> {
         let already_open = self.vault_form.open_ids.contains(&vault_id);
-        if !already_open {
+        if already_open {
             self.conceal_vault_secret();
-            self.vault_form.open_ids.clear();
-            self.vault_form.open_ids.insert(vault_id.clone());
+            self.vault_form.open_ids.remove(&vault_id);
+            if self
+                .vault_models
+                .detail
+                .as_ref()
+                .is_some_and(|(vid, _)| vid == &vault_id)
+            {
+                self.vault_models.detail = None;
+            }
+            return Task::none();
         }
+        self.conceal_vault_secret();
+        self.vault_form.open_ids.clear();
+        self.vault_form.open_ids.insert(vault_id.clone());
         if self.vault_models.catalog(&vault_id).is_some() {
             Task::none()
         } else {

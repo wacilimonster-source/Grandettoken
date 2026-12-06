@@ -746,7 +746,13 @@ impl Fetcher {
         crate::antigravity::set_cli_path(cfg.antigravity_cli_path.clone());
         let hidden: Arc<Vec<String>> = Arc::new(cfg.hidden_channels.clone());
         let auto_hide: Arc<Vec<String>> = Arc::new(auto_hide_candidates(&cfg));
-        let (fx_cached, cycle_cached) = { let s = store.lock().unwrap_or_else(|p| p.into_inner()); (fx::load(&s), load_cycles(&s)) };
+        let (fx_cached, cycle_cached, gc_initial) = {
+            let s = store.lock().unwrap_or_else(|p| p.into_inner());
+            (fx::load(&s), load_cycles(&s), crate::google_cloud::channel(&s, &cfg, now_ts()))
+        };
+        if gc_initial.has_key && !gc_initial.hidden {
+            self.publish(gc_initial);
+        }
         let wall = now_ts();
         let deferred = crate::lockx::lock(&self.fx_retry).pending(wall, std::time::Instant::now());
         let fx_now = if deferred {

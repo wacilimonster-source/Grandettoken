@@ -204,12 +204,17 @@ pub(crate) fn models_section<'a>(
         ));
     }
 
-    if !show_all && filtered.len() > DEFAULT_MODEL_LIMIT {
+    if !filtering && filtered.len() > DEFAULT_MODEL_LIMIT {
+        let toggle_label = if show_all {
+            format!("收起模型列表（仅显示前 {DEFAULT_MODEL_LIMIT} 个）")
+        } else {
+            format!("展开全部 {} 个模型", filtered.len())
+        };
         col = col.push(
             button(
-                text(format!("展开全部 {} 个模型", filtered.len()))
+                text(toggle_label)
                     .size(body_px(10.5, u))
-                    .color(t.ac),
+                    .color(if show_all { t.tx2 } else { t.ac }),
             )
             .on_press(Msg::VaultModelsExpandAll(item.id.clone()))
             .style(theme::btn_tone(t, theme::BtnTone::Quiet))

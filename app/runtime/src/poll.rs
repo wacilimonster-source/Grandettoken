@@ -68,6 +68,15 @@ impl AppRuntime {
         });
     }
 
+    /// 不重新发网，直接用当前渠道快照与最新配置（如签到状态变更后）重算并推送 `HomeView`。
+    pub fn refresh_home_snapshot(&self, app_version: &str) {
+        let views: Vec<ChannelView> = self
+            .fetcher
+            .last_views()
+            .unwrap_or_else(|| self.subscribe_snapshot().borrow().channels.to_vec());
+        self.push_views(&views, app_version);
+    }
+
     pub async fn refresh_now(&self, app_version: &str) -> Vec<ChannelView> {
         let views = self.get_channels(true).await;
         self.last_refresh.store(now_ts(), Ordering::Relaxed);

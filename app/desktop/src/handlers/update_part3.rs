@@ -248,7 +248,9 @@ impl DesktopApp {
                 Task::none()
             }
             Msg::VaultModelsExpandAll(vid) => {
-                self.vault_models.expanded_all.insert(vid);
+                if !self.vault_models.expanded_all.remove(&vid) {
+                    self.vault_models.expanded_all.insert(vid);
+                }
                 Task::none()
             }
             Msg::VaultModelToggleDetail(vid, mid) => {

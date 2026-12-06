@@ -288,6 +288,7 @@ impl AppRuntime {
                 id: id.to_string(), name: def.name.to_string(), credits: *cr,
             });
         }
+        self.refresh_home_snapshot(app_version);
         self.emit(RuntimeEvent::CheckinUpdated);
         Ok(out)
     }
@@ -328,6 +329,7 @@ impl AppRuntime {
         for def in checkin::CHECKINS {
             let _ = self.monitor_channel_activity(def).await;
         }
+        self.refresh_home_snapshot(app_version);
         let now = now_ts();
         let due: Vec<&'static str> = checkin::CHECKINS
             .iter()

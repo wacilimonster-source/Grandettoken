@@ -181,7 +181,7 @@ impl AppRuntime {
 }
 
 pub(crate) fn needs_google_cloud_refresh(updated_at: i64, has_error: bool, now: i64) -> bool {
-    has_error || now - updated_at > 6 * 3600
+    has_error || now - updated_at > tokenscope_core::google_cloud::REFRESH_INTERVAL_SEC
 }
 
 pub(super) fn persist_google_capture(

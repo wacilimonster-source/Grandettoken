@@ -81,6 +81,20 @@ fn opencode_go_protocol_endpoints_and_vault_models_state_isolation() {
     assert!(!app.vault_models.loading.contains("v1"));
     assert_eq!(app.vault_models.matching_model_count("v1", "fresh-model"), 1);
     assert_eq!(app.vault_models.matching_model_count("v1", "old-model"), 0);
+
+    // 点击「模型」按钮支持展开与再次点击收起，并同步清理明文与内联详情
+    let _ = app.update(Msg::VaultOpenModels("v1".into()));
+    assert!(app.vault_form.open_ids.contains("v1"));
+    app.vault_models.detail = Some(("v1".into(), "fresh-model".into()));
+    let _ = app.update(Msg::VaultOpenModels("v1".into()));
+    assert!(!app.vault_form.open_ids.contains("v1"));
+    assert!(app.vault_models.detail.is_none());
+
+    // 「展开全部 / 收起模型列表」双向切换
+    let _ = app.update(Msg::VaultModelsExpandAll("v1".into()));
+    assert!(app.vault_models.expanded_all.contains("v1"));
+    let _ = app.update(Msg::VaultModelsExpandAll("v1".into()));
+    assert!(!app.vault_models.expanded_all.contains("v1"));
 }
 
 #[test]

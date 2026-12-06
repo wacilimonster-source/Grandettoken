@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{config::Config, fetch::ChannelView, providers::Kind, store::Store};
 
 pub const ID: &str = "google-cloud";
+/// 后台自动抓取赠金的刷新周期（6 小时），同时作为该渠道的陈旧判定下限。
+pub const REFRESH_INTERVAL_SEC: i64 = 6 * 3600;
 const KEY: &str = "google_cloud_credits_v1";
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
@@ -382,11 +384,7 @@ pub fn channel(store: &Store, cfg: &Config, now: i64) -> ChannelView {
                     .unwrap_or("USD".into());
                 v.updated_at = a.updated_at;
                 v.error = a.error.clone();
-                let stale_after = if cfg.stale_after_sec > 0 {
-                    cfg.stale_after_sec
-                } else {
-                    crate::view::DEFAULT_STALE_SEC
-                };
+                let stale_after = cfg.stale_after_sec.max(REFRESH_INTERVAL_SEC);
                 v.stale = a.error.is_some() || now.saturating_sub(a.updated_at) >= stale_after;
                 v.valid = !v.stale;
                 v.google_cloud = Some(CreditView {
