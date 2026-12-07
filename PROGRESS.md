@@ -1134,3 +1134,8 @@
 - 加固单实例唤醒与窗口唤回（`win32_wake.rs`、`win32.rs`）：唤回后重新施加工具窗与置顶样式并校验工作区边界，最小化或隐藏态不再夹回工作区污染坐标。
 - 修复 Trae / WorkBuddy 所有积分包均已过期或退款时误判为无效的问题（改为有效 0 余额并附状态说明），并补充快照趋势分桶 `buckets == 0` 防护。
 - 版本号同步至 `0.4.4`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-08 v0.4.5 修复本地网关 Vertex 原生接口全 system 消息 400 错误
+
+- 修复本地模型网关 Vertex 原生协议转换（`app/core/src/gateway_proto/vertex/request.rs`）：当客户端（如 SillyTavern 开场/空对话请求）发送的消息全部为 `system` 角色时，将最后一段系统提示自动提升为 `user` 轮次填入 `contents`，避免因 `contents` 为空被 Vertex 上游拒绝返回 400；补充多条/单条全 `system` 消息单元测试。
+- 版本号同步至 `0.4.5`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

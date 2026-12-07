@@ -271,3 +271,47 @@ fn vertex_safety_policy_default_off_and_client_override() {
     assert_eq!(arr[0]["threshold"], "BLOCK_LOW_AND_ABOVE");
     assert!(!t_client.iter().any(|t| t == "set:safety_settings(off)"));
 }
+
+#[test]
+fn system_only_messages_promote_last_part_to_user_content() {
+    let mut req = json!({
+        "messages": [
+            {"role": "system", "content": "You are a helpful narrator."},
+            {"role": "system", "content": "[Start a new Chat]"}
+        ]
+    });
+    from_chat_request(
+        &mut req,
+        BASE,
+        MODEL,
+        ThoughtRequestPolicy::FollowClient,
+        VertexSafetyPolicy::Default,
+    )
+    .unwrap();
+    assert_eq!(
+        req["systemInstruction"]["parts"],
+        json!([{"text": "You are a helpful narrator."}])
+    );
+    assert_eq!(
+        req["contents"],
+        json!([{"role": "user", "parts": [{"text": "[Start a new Chat]"}]}])
+    );
+
+    // 仅有一条 system 消息时，无 systemInstruction，contents 含该消息
+    let mut single = json!({
+        "messages": [{"role": "system", "content": "[Start a new Chat]"}]
+    });
+    from_chat_request(
+        &mut single,
+        BASE,
+        MODEL,
+        ThoughtRequestPolicy::FollowClient,
+        VertexSafetyPolicy::Default,
+    )
+    .unwrap();
+    assert!(single.get("systemInstruction").is_none());
+    assert_eq!(
+        single["contents"],
+        json!([{"role": "user", "parts": [{"text": "[Start a new Chat]"}]}])
+    );
+}

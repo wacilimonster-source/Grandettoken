@@ -313,7 +313,13 @@ fn convert_messages(messages: &[Value]) -> Result<(Vec<Value>, Vec<Value>), Stri
     }
     flush_tool_results(&mut contents, &mut calls, &mut results)?;
     if contents.is_empty() {
-        return Err("Vertex 原生请求至少需要一条对话消息".into());
+        // SillyTavern 开场/空对话请求可能全部为 system 消息（例如 `[Start a new Chat]`）；
+        // Vertex 原生接口要求 `contents` 非空，将最后一段系统提示提升为 user 轮次避免 400。
+        if let Some(last) = system.pop() {
+            append_content(&mut contents, "user", vec![last]);
+        } else {
+            return Err("Vertex 原生请求至少需要一条对话消息".into());
+        }
     }
     Ok((system, contents))
 }
