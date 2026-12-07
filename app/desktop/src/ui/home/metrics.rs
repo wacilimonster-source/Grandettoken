@@ -5,6 +5,7 @@ use tokenscope_core::fetch::{local_day_start_of, ChannelView};
 use tokenscope_core::providers::{AccountExpiryState, Kind};
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct ExpiryEntry {
     pub channel_id: String,
     pub channel_name: String,

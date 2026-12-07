@@ -38,6 +38,7 @@ pub struct PanelCtx<'a> {
     pub cfg: &'a Config,
     pub home: Option<&'a HomeView>,
     pub channels: &'a [ChannelView],
+    pub remote_links: &'a tokenscope_runtime::sync_flow::RemoteLinksSnapshot,
     pub services: &'a ServiceRuntimeStatus,
     pub commander: &'a CommanderSnapshot,
     pub footer_active: footer::FooterActive,
@@ -117,6 +118,7 @@ pub fn panel<'a>(ctx: PanelCtx<'a>) -> Element<'a, Msg> {
         risk_band::RiskCtx {
             home: ctx.home,
             channels: ctx.channels,
+            remote_links: ctx.remote_links,
             expiry_only: ctx.expiry_only,
             now: ctx.now,
             packages: &ctx.plan_events,

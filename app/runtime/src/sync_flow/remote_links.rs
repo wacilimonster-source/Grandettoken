@@ -18,13 +18,15 @@ impl AppRuntime {
             *lock_rw(&self.sync_flow.last_remote_fp) = None;
         }
         let cfg = self.get_config();
-        if cfg.sync_enabled
+        // 关闭共享时即使处于暂停自动同步状态，只要组与令牌有效也立即发一次空列表撤销远端链接。
+        let should_publish = (cfg.sync_enabled || !on)
             && cfg.sync_relay_id.is_some()
             && cfg.sync_source.is_some()
             && !profile::github_needs_reauth(&cfg)
-            && github_token().is_ok()
-        {
+            && github_token().is_ok();
+        if should_publish {
             let _ = self.sync_publish_now().await;
+            let _ = self.sync_pull_remote_links(true).await;
         }
         Ok(())
     }

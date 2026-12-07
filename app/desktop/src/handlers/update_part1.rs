@@ -54,10 +54,22 @@ impl DesktopApp {
             // ── 订阅：托盘 ──
             Msg::Tray(action) => match action {
                 TrayAction::ToggleWindow => {
-                    if self.win.visible {
-                        self.hide_to_tray()
-                    } else {
+                    if !self.win.visible || (self.win.docked.is_some() && !self.win.dock_open) {
                         self.show_window()
+                    } else {
+                        // 面板可能已被 Win+D 最小化或系统隐藏；查真实窗口态后再决定隐藏还是唤回。
+                        iced::window::get_latest().and_then(|id| {
+                            iced::window::run_with_handle(id, |handle| {
+                                if let raw_window_handle::RawWindowHandle::Win32(w) =
+                                    handle.as_raw()
+                                {
+                                    crate::win32_wake::is_window_effectively_visible(w.hwnd.get())
+                                } else {
+                                    true
+                                }
+                            })
+                            .map(Msg::ResolveTrayToggle)
+                        })
                     }
                 }
                 TrayAction::ShowWindow => self.show_window(),
@@ -283,6 +295,13 @@ impl DesktopApp {
             }
             Msg::HideToTray => self.hide_to_tray(),
             Msg::ShowWindow => self.show_window(),
+            Msg::ResolveTrayToggle(os_visible) => {
+                if os_visible && self.win.visible {
+                    self.hide_to_tray()
+                } else {
+                    self.show_window()
+                }
+            }
             Msg::WindowEvent(ev) => match ev {
                 iced::window::Event::Moved(_) => {
                     if Instant::now() < self.self_move_until {
@@ -348,6 +367,7 @@ impl DesktopApp {
                 if was_non_panel {
                     self.win.switch_form(WindowForm::Panel, self.cfg.compact_enabled);
                 }
+                self.show_remote = false;
                 self.win.manage_open = true;
                 let sel = self.update(Msg::SelectManageTab(tab));
                 self.manage_return_home = return_home;
@@ -388,8 +408,8 @@ impl DesktopApp {
                 } else if tab == ManageTab::About {
                     self.load_diag_info()
                 } else if tab == ManageTab::Sync {
-                    // 进入同步页时默认显示同步码，切离时由 conceal_manage_secrets_and_drafts 隐藏。
-                    self.sync.code_hidden = false;
+                    // 默认保持同步码遮罩（P2-0），仅在用户点击「显示同步码」时展开。
+                    self.sync.code_hidden = true;
                     self.load_sync()
                 } else if tab == ManageTab::Commander {
                     self.commander_snap = self.commander.status();

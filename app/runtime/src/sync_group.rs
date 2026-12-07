@@ -135,10 +135,14 @@ impl AppRuntime {
             .sync_source
             .clone()
             .unwrap_or_else(|| "preview".to_string());
-        let snap = {
+        let mut snap = {
             let store = lock_rw(&self.store);
             build_for(&cfg, &views, &store, &source)?
         };
+        // 载荷预览强制脱敏：绝不把完整 sid/mid 或明文邮箱打印到桌面预览区。
+        for link in &mut snap.remote_links {
+            link.url = tokenscope_core::remote_links::display_summary(&link.url);
+        }
         serde_json::to_string_pretty(&snap).map_err(|e| format!("序列化载荷失败：{e}"))
     }
 

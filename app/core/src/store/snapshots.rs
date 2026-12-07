@@ -748,7 +748,7 @@ impl Store {
 
         // 少于两条推不出任何差值:返回空数组,让界面画"数据不足"。
         // 以前回落到全 0,画出来与"真实零消耗"一模一样,分不出来(P2-18)
-        if rows.len() < 2 {
+        if rows.len() < 2 || buckets == 0 {
             return Ok(Vec::new());
         }
 

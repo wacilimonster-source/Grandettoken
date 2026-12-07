@@ -105,6 +105,11 @@ pub struct DesktopApp {
     pub focus_index: Option<usize>,
     pub manage_focus: Option<usize>,
     pub show_promo: bool,
+    pub show_remote: bool,
+    pub remote_links: tokenscope_runtime::sync_flow::RemoteLinksSnapshot,
+    pub remote_pulling: bool,
+    pub remote_filter: u8,
+    pub remote_show_self: bool,
     pub show_update_card: bool,
     pub folded: Vec<String>,
     pub fold_open: bool,
@@ -192,6 +197,7 @@ impl DesktopApp {
         let (tray_tx, _) = tokio::sync::broadcast::channel(16);
         let tray = DesktopTray::build(tray_tx.clone()).ok();
         crate::hotkey::init(tray_tx.clone());
+        crate::win32_wake::spawn_wake_listener(tray_tx.clone());
         let size = win.logical_size(&cfg.font_scale, 380.0, 200.0, 0.0);
         let min_height = win.min_logical_height();
         let pin_init = cfg.always_on_top;
@@ -266,6 +272,7 @@ impl DesktopApp {
         let ag_path = cfg.antigravity_cli_path.clone().unwrap_or_default();
         let sync_labels = cfg.sync_platform_labels.clone();
         let vault_sort = crate::handlers::vault_admin::load_vault_sort(&runtime);
+        let remote_links = runtime.cached_remote_links();
 
         (
             Self {
@@ -294,7 +301,10 @@ impl DesktopApp {
                 run: crate::run_state::RunState::from_cfg(&cfg_for_run),
                 visible_flag, tray, tray_tx, toast: ToastQueue::default(), startup_note,
                 banner_dismissed: false, win_move_pending: false, win_move_gen: 0, folded,
-                focus_index: None, manage_focus: None, show_promo: false, show_update_card: false, fold_open: false,
+                focus_index: None, manage_focus: None, show_promo: false,
+                show_remote: false, remote_links,
+                remote_pulling: false, remote_filter: 0, remote_show_self: false,
+                show_update_card: false, fold_open: false,
                 refresh_flash: false, refresh_gen: 0, update: None,
                 update_phase: crate::overlay_state::UpdatePhase::Idle, update_progress: None,
                 ag_names, ag_path, pill_index: 0, pill_next: Instant::now(), pill_peek_gen: 0,

@@ -113,6 +113,15 @@ pub fn url_short_hash(url: &str) -> String {
     hex_lower(&digest[..4])
 }
 
+/// 界面与载荷预览用的脱敏摘要（仅保留域名 + 短哈希，绝不暴露 sid/mid 或明文邮箱）。
+pub fn display_summary(url: &str) -> String {
+    let host = Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| "remote".into());
+    format!("{host} · #{}", url_short_hash(url))
+}
+
 /// 脱敏邮箱提示（如 `se***@gmail.com`），异常输入返回空字符串。
 pub fn mask_email(raw: &str) -> String {
     let trimmed = raw.trim();

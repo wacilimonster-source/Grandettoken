@@ -4,6 +4,7 @@ use iced::widget::{button, container, row};
 use iced::{Alignment, Element, Length};
 use tokenscope_core::fetch::ChannelView;
 use tokenscope_core::view::HomeView;
+use tokenscope_runtime::sync_flow::RemoteLinksSnapshot;
 
 use crate::icons::{png_icon, PngIcon};
 use crate::theme::{self, body_px, num, px, text_btn, txt as text, Tokens};
@@ -18,6 +19,7 @@ use crate::Msg;
 pub struct RiskCtx<'a, 'b> {
     pub home: Option<&'a HomeView>,
     pub channels: &'a [ChannelView],
+    pub remote_links: &'a RemoteLinksSnapshot,
     pub expiry_only: bool,
     pub now: i64,
     /// 套餐截止事件（已按时间排序）。
@@ -42,10 +44,10 @@ pub fn view<'a, 'b>(t: Tokens, u: f32, ctx: RiskCtx<'a, 'b>) -> Element<'a, Msg>
             u,
             &summary,
             checkin,
+            ctx.remote_links,
             package,
             ctx.expiry_only,
             ctx.channels.len(),
-            ctx.now,
         );
     }
     let cell1 = risk_cell(
@@ -57,7 +59,7 @@ pub fn view<'a, 'b>(t: Tokens, u: f32, ctx: RiskCtx<'a, 'b>) -> Element<'a, Msg>
         package,
         package_count,
     );
-    let cell2 = first_cell(t, u, &summary, ctx.now, package);
+    let cell2 = remote_cell(t, u, ctx.remote_links);
     let cell3 = checkin_cell(t, u, checkin.map(|c| (c.done, c.total)));
 
     container(
@@ -229,144 +231,101 @@ fn risk_cell<'a>(
     }
 }
 
-fn first_cell<'a>(
-    t: Tokens,
-    u: f32,
-    s: &ExpirySummary,
-    now: i64,
-    package: Option<&PlanEvent>,
-) -> Element<'a, Msg> {
-    let package_first = package.filter(|p| {
-        s.priority.is_none()
-            && s.first
-                .as_ref()
-                .map(|f| p.at <= f.at)
-                .unwrap_or(true)
-    });
-    if let Some(p) = package_first {
-        let days = fmt::day_index(p.at, now);
-        let when = if days <= 0 {
-            "今天"
-        } else if days == 1 {
-            "明天"
-        } else {
-            "剩 N 天"
-        };
-        let when = if when == "剩 N 天" {
-            format!("剩 {days} 天")
-        } else {
-            when.to_string()
-        };
-        let mut date_row = row![num(fmt::local_mmdd(p.at), px(26.0, u))
-            .color(t.warn)]
-        .spacing(px(5.0, u))
-        .align_y(Alignment::End);
-        date_row = date_row.push(text(when).size(body_px(11.0, u)).color(t.tx3));
-        let content = iced::widget::column![
-            label(
-                t,
-                u,
-                if s.unknown.is_empty() {
-                    "最先到期"
-                } else {
-                    "最早可确认"
-                },
-            ),
-            date_row,
-            text(format!("{} · 套餐截止", p.name))
-                .size(body_px(10.5, u))
-                .color(t.tx3),
-        ]
-        .spacing(px(2.0, u));
-        let framed = cell_frame(t, u, content.into(), Length::FillPortion(46), false);
-        return button(framed)
-            .on_press(Msg::OpenDetail(p.channel_id.clone()))
-            .style(text_btn(t))
-            .padding(0)
-            .width(Length::FillPortion(46))
-            .into();
+pub(crate) fn remote_peer_summary(snap: &RemoteLinksSnapshot) -> (usize, bool, String) {
+    if !snap.synced_group {
+        return (0, false, "未加入同步组 · 点此配置".into());
     }
-    let (label_text, title, sub, color, at) = match (&s.priority, &s.first) {
-        (Some(p), _) => (
-            "今天优先用",
-            fmt::local_mmdd(p.at),
-            format!(
-                "{} · {} 分",
-                p.channel_name,
-                fmt::points(p.amount)
-            ),
-            t.warn,
-            Some((p.channel_id.clone(), p.at)),
-        ),
-        (None, Some(f)) => {
-            let desc = if f.is_account {
-                "账户额度到期".to_string()
-            } else {
-                format!("{} 分", fmt::points(f.amount))
-            };
-            (
-                if s.unknown.is_empty() {
-                    "最先到期"
-                } else {
-                    "最早可确认"
-                },
-                fmt::local_mmdd(f.at),
-                format!("{} · {desc}", f.channel_name),
-                if fmt::day_index(f.at, now) <= 7 {
-                    t.warn
-                } else {
-                    t.tx
-                },
-                Some((f.channel_id.clone(), f.at)),
-            )
+    let local_src = snap.local_source.as_deref();
+    let mut ready_pcs = std::collections::BTreeSet::new();
+    let mut first_hint: Option<String> = None;
+    let mut has_stale = false;
+    let mut has_any_peer = false;
+    for link in &snap.links {
+        if local_src.is_some_and(|s| s == link.source.as_str()) {
+            continue;
         }
-        (None, None) if !s.unknown.is_empty() => (
-            "到期日期未知",
-            "——".into(),
-            format!("{} · 逐笔未知", s.unknown[0].0),
-            t.tx3,
-            None,
-        ),
-        _ => (
-            "最先到期",
-            "暂无".into(),
-            "暂无已知到期记录".into(),
-            t.tx3,
-            None,
-        ),
+        has_any_peer = true;
+        if link.stale {
+            has_stale = true;
+        } else if link.enabled {
+            ready_pcs.insert(link.source.as_str());
+            if first_hint.is_none() {
+                first_hint = Some(format!("{} · {}", link.host, link.label));
+            }
+        }
+    }
+    let sub = if let Some(hint) = first_hint {
+        hint
+    } else if has_stale {
+        "仅存陈旧记录 · 点此刷新".into()
+    } else if has_any_peer {
+        "对端工具远程已关闭".into()
+    } else {
+        "暂无其他 PC 共享".into()
     };
-    let when = at.as_ref().map(|(_, at)| {
-        let idx = fmt::day_index(*at, now);
-        if idx <= 0 {
-            "今天".to_string()
-        } else if idx == 1 {
-            "明天".to_string()
+    (ready_pcs.len(), has_stale, sub)
+}
+
+fn remote_cell<'a>(t: Tokens, u: f32, snap: &RemoteLinksSnapshot) -> Element<'a, Msg> {
+    let (ready_pcs, has_stale, sub) = remote_peer_summary(snap);
+    let (dot_color, val_row): (iced::Color, Element<'a, Msg>) = if !snap.synced_group {
+        (t.tx3, num("未开启", px(20.0, u)).color(t.tx3).into())
+    } else {
+        let color = if ready_pcs > 0 {
+            t.ac
+        } else if has_stale {
+            t.warn
         } else {
-            format!("剩 {idx} 天")
-        }
-    });
-    let mut date_row = row![num(title, px(26.0, u)).color(color)]
-        .spacing(px(5.0, u))
-        .align_y(Alignment::End);
-    if let Some(w) = when {
-        date_row = date_row.push(text(w).size(body_px(11.0, u)).color(t.tx3));
-    }
-    let content = iced::widget::column![
-        label(t, u, label_text),
-        date_row,
-        text(sub).size(body_px(10.5, u)).color(t.tx3),
-    ]
-    .spacing(px(2.0, u));
-    let framed = cell_frame(t, u, content.into(), Length::FillPortion(46), false);
-    match at {
-        Some((id, _)) => button(framed)
-            .on_press(Msg::OpenDetail(id))
-            .style(text_btn(t))
-            .padding(0)
-            .width(Length::FillPortion(46))
+            t.tx3
+        };
+        let dot = if ready_pcs > 0 {
+            t.ok
+        } else if has_stale {
+            t.warn
+        } else {
+            t.tx3
+        };
+        (
+            dot,
+            row![
+                num(ready_pcs.to_string(), px(26.0, u)).color(color),
+                text("台可用").size(body_px(11.0, u)).color(t.tx3),
+            ]
+            .spacing(px(4.0, u))
+            .align_y(Alignment::End)
             .into(),
-        None => framed.into(),
-    }
+        )
+    };
+    let head = row![
+        text("●").size(body_px(8.0, u)).color(dot_color),
+        text("远程访问").size(body_px(10.5, u)).color(t.tx3),
+        iced::widget::Space::with_width(Length::Fill),
+        text("↗").size(body_px(10.5, u)).color(t.tx3),
+    ]
+    .spacing(px(4.0, u))
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    let content = iced::widget::column![
+        head,
+        val_row,
+        container(
+            text(sub)
+                .size(body_px(10.5, u))
+                .color(t.tx3)
+                .wrapping(iced::widget::text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .clip(true),
+    ]
+    .spacing(px(2.0, u))
+    .width(Length::Fill);
+    let framed = cell_frame(t, u, content.into(), Length::FillPortion(46), false);
+    button(framed)
+        .on_press(Msg::OpenRemoteOverlay)
+        .style(text_btn(t))
+        .padding(0)
+        .width(Length::FillPortion(46))
+        .into()
 }
 
 fn checkin_cell<'a>(t: Tokens, u: f32, ck: Option<(usize, usize)>) -> Element<'a, Msg> {

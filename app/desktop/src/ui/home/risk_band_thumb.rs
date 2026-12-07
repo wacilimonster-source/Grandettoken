@@ -3,6 +3,7 @@
 use iced::widget::{button, column, container, row};
 use iced::{Alignment, Element, Length};
 use tokenscope_core::view::HomeCheckin;
+use tokenscope_runtime::sync_flow::RemoteLinksSnapshot;
 
 use crate::icons::{png_icon, PngIcon};
 use crate::theme::{body_px, num, px, text_btn, txt as text, Tokens};
@@ -55,10 +56,10 @@ pub fn view<'a>(
     u: f32,
     s: &ExpirySummary,
     checkin: Option<&HomeCheckin>,
+    remote_links: &RemoteLinksSnapshot,
     package: Option<&PlanEvent>,
     expiry_only: bool,
     channel_count: usize,
-    now: i64,
 ) -> Element<'a, Msg> {
     let has_points = !s.entries.is_empty();
     let has_accounts = !s.accounts.is_empty();
@@ -110,57 +111,27 @@ pub fn view<'a>(
         None
     };
 
-    let due_event: Option<(i64, String)> = if let Some(p) = &s.priority {
-        Some((p.at, p.channel_id.clone()))
+    let (ready_pcs, has_stale, _) = super::risk_band::remote_peer_summary(remote_links);
+    let cell2_head: Element<'a, Msg> = text("远程访问").size(body_px(10.5, u)).color(t.tx3).into();
+    let cell2_val: Element<'a, Msg> = if !remote_links.synced_group {
+        num("未开启", px(17.0, u)).color(t.tx3).into()
     } else {
-        match (s.first.as_ref(), package) {
-            (Some(f), Some(p)) if p.at <= f.at => Some((p.at, p.channel_id.clone())),
-            (Some(f), _) => Some((f.at, f.channel_id.clone())),
-            (None, Some(p)) => Some((p.at, p.channel_id.clone())),
-            (None, None) => None,
-        }
-    };
-    let cell2_label = if s.priority.is_some() {
-        "今天优先用"
-    } else if due_event.is_some() {
-        if s.unknown.is_empty() {
-            "最先到期"
+        let color = if ready_pcs > 0 {
+            t.ac
+        } else if has_stale {
+            t.warn
         } else {
-            "最早可确认"
-        }
-    } else if !s.unknown.is_empty() {
-        "到期日期未知"
-    } else {
-        "最先到期"
+            t.tx3
+        };
+        row![
+            num(ready_pcs.to_string(), px(20.0, u)).color(color),
+            text("台可用").size(body_px(11.0, u)).color(t.tx3),
+        ]
+        .spacing(px(3.0, u))
+        .align_y(Alignment::End)
+        .into()
     };
-    let cell2_head: Element<'a, Msg> = text(cell2_label).size(body_px(10.5, u)).color(t.tx3).into();
-    let (cell2_val, cell2_action): (Element<'a, Msg>, Option<Msg>) = match due_event {
-        Some((at, id)) => {
-            let days = fmt::day_index(at, now);
-            let when = if days <= 0 {
-                "今天".to_string()
-            } else if days == 1 {
-                "明天".to_string()
-            } else {
-                format!("剩 {days} 天")
-            };
-            let color = if days <= 7 { t.warn } else { t.tx };
-            (
-                row![
-                    num(fmt::local_mmdd(at), px(20.0, u)).color(color),
-                    text(when).size(body_px(11.0, u)).color(t.tx3),
-                ]
-                .spacing(px(4.0, u))
-                .align_y(Alignment::End)
-                .into(),
-                Some(Msg::OpenDetail(id)),
-            )
-        }
-        None => {
-            let empty = if !s.unknown.is_empty() { "——" } else { "暂无" };
-            (num(empty, px(20.0, u)).color(t.tx3).into(), None)
-        }
-    };
+    let cell2_action = Some(Msg::OpenRemoteOverlay);
 
     let cell3_head: Element<'a, Msg> = text("每日签到").size(body_px(10.5, u)).color(t.tx3).into();
     let (cell3_val, cell3_action): (Element<'a, Msg>, Option<Msg>) = match checkin {

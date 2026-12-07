@@ -45,6 +45,7 @@ pub struct SyncFlow {
     pub oauth: AsyncMutex<Option<DeviceSession>>,
     pub publish: AsyncMutex<()>,
     pub last_remote_fp: std::sync::Mutex<Option<String>>,
+    pub remote_links_cache: std::sync::Mutex<remote_pull::RemoteLinksSnapshot>,
 }
 
 pub(crate) fn oauth_client_id(cfg: &tokenscope_core::config::Config) -> String {
@@ -396,6 +397,7 @@ impl AppRuntime {
             c.sync_relay_id = None;
             c.sync_source = None;
             c.sync_enabled = false;
+            c.sync_remote_links = false;
             c.sync_key_epoch = 0;
             c.sync_last_error = None;
             c.sync_last_error_at = None;
@@ -403,6 +405,9 @@ impl AppRuntime {
             c.sync_next_allowed_at = None;
         })
         .await?;
+        *lock_rw(&self.sync_flow.last_remote_fp) = None;
+        *lock_rw(&self.sync_flow.remote_links_cache) = RemoteLinksSnapshot::default();
+        self.emit(crate::RuntimeEvent::RemoteLinksUpdated);
         if let Some(source) = cfg.sync_source.as_deref() {
             sync::publish::clear_state(&lock_rw(&self.store), source)
                 .map_err(|e| format!("已退出同步组，但清理发布状态失败：{}", e.message))?;
@@ -448,20 +453,27 @@ impl AppRuntime {
         let _ = self.publish_and_record_locked(publish).await;
     }
 
-    /// 后台定时发布：到期才发；开启远程链接同步时每 20 秒轻量检测本地链接变更并防抖即时发布。
+    /// 后台定时发布：到期才发；开启远程链接同步时每 20 秒轻量检测本地链接变更并防抖即时发布；
+    /// 已加入同步组时启动 5 秒后首次 ETag 拉取多 PC 远程链接，此后每 5 分钟静默拉取。
     pub fn spawn_sync_loop(self: &Arc<Self>) {
         let rt = Arc::clone(self);
         tokio::spawn(async move {
+            let mut last_pull = 0i64;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            rt.poll_remote_links_pull(&mut last_pull).await;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                 rt.auto_publish_tick(now_ts(), rt.publish_locked()).await;
                 rt.poll_remote_links_change().await;
+                rt.poll_remote_links_pull(&mut last_pull).await;
             }
         });
     }
 }
 
 mod remote_links;
+mod remote_pull;
+pub use remote_pull::RemoteLinksSnapshot;
 
 #[cfg(test)]
 mod publish_tests;

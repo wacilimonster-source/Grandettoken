@@ -42,28 +42,13 @@ pub fn try_acquire_single_instance() -> Option<InstanceGuard> {
             return Some(InstanceGuard { _handle: 0 });
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            activate_existing_window();
+            crate::win32_wake::wake_existing_instance();
             return None;
         }
         Some(InstanceGuard { _handle: h as isize })
     }
     #[cfg(not(windows))]
     Some(InstanceGuard {})
-}
-
-#[cfg(windows)]
-unsafe fn activate_existing_window() {
-    let title: Vec<u16> = "Grandettoken\0".encode_utf16().collect();
-    let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-    if hwnd.is_null() {
-        return;
-    }
-    ShowWindow(hwnd, SW_SHOW);
-    SetForegroundWindow(hwnd);
-    // 顶层窗口被最小化时兜底还原。
-    if IsIconic(hwnd) != 0 {
-        ShowWindow(hwnd, SW_RESTORE);
-    }
 }
 
 /// 为无边框不透明窗口施加 `skipTaskbar`、Win11 原生圆角与置顶状态。
@@ -95,19 +80,22 @@ pub fn set_always_on_top(hwnd: isize, on: bool) {
 }
 
 #[cfg(windows)]
-pub fn finish_window_reveal(hwnd: isize, was_hidden: bool) {
+pub fn finish_window_reveal(hwnd: isize, was_hidden: bool, always_on_top: bool) {
     let hwnd = hwnd as HWND;
     unsafe {
         // Iced has already set the window mode. A late foreground callback must not show it again.
-        if IsWindowVisible(hwnd) == 0 { return; }
-        let iconic = IsIconic(hwnd) != 0;
-        if was_hidden || iconic {
-            iced::advanced::graphics::damage::repaint_next_frame();
+        if IsWindowVisible(hwnd) == 0 {
+            return;
         }
+        let iconic = IsIconic(hwnd) != 0;
         if iconic {
             ShowWindow(hwnd, SW_RESTORE);
         }
-        SetForegroundWindow(hwnd);
+        // winit::set_visible 会覆写 GWL_EXSTYLE，唤回后重新施加工具窗与置顶样式。
+        apply_native_chrome(hwnd as isize, always_on_top);
+        move_into_work_area(hwnd as isize);
+        iced::advanced::graphics::damage::repaint_next_frame();
+        crate::win32_wake::bring_to_front(hwnd as isize, always_on_top);
         if was_hidden || iconic {
             windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, std::ptr::null(), 0);
         }
@@ -346,7 +334,14 @@ pub fn reset_dock_anchor() {
 /// 尺寸复算交给随后的 `fit_current_size()`，继续走 iced resize 以保持表面完整。
 #[cfg(windows)]
 pub fn settle_window(hwnd: isize) -> Option<(i32, i32)> {
+    // 最小化（(-32000,-32000)）或隐藏态不得夹回工作区，否则会污染保存坐标为 (0,0)。
+    if !crate::win32_wake::is_window_effectively_visible(hwnd) {
+        return None;
+    }
     let (x, y, w, h) = window_rect(hwnd)?;
+    if w <= 0 || h <= 0 {
+        return None;
+    }
     let (cx, cy) = clamp_to_work_area(x, y, w, h);
     if (cx, cy) != (x, y) {
         set_window_rect(hwnd, cx, cy, w, h);
@@ -359,7 +354,7 @@ pub fn apply_native_chrome(_hwnd: isize, _always_on_top: bool) {}
 #[cfg(not(windows))]
 pub fn set_always_on_top(_hwnd: isize, _on: bool) {}
 #[cfg(not(windows))]
-pub fn finish_window_reveal(_hwnd: isize, _was_hidden: bool) {}
+pub fn finish_window_reveal(_hwnd: isize, _was_hidden: bool, _always_on_top: bool) {}
 /// 按当前显示器工作区夹住逻辑尺寸（不改窗口，交给 iced 统一 resize，避免表面撕裂）。
 #[cfg(windows)]
 pub fn clamp_logical_size(
@@ -387,7 +382,13 @@ pub fn clamp_logical_size(_hwnd: isize, w: f32, h: f32, _min_height: f32) -> (f3
 /// 只挪窗口、不缩放：尺寸已经由 iced 处理，这里防止窗口停在屏幕外。
 #[cfg(windows)]
 pub fn move_into_work_area(hwnd: isize) {
+    if !crate::win32_wake::is_window_effectively_visible(hwnd) {
+        return;
+    }
     if let Some((x, y, w, h)) = window_rect(hwnd) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
         let (nx, ny) = clamp_to_work_area(x, y, w, h);
         if (nx, ny) != (x, y) {
             unsafe {

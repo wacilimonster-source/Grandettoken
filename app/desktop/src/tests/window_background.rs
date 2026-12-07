@@ -105,10 +105,67 @@ async fn visibility_tasks_drop_stale_requests_and_reveal_before_foreground() {
         } else {
             assert!(matches!(actions.next().await,
                 Some(Action::Window(window::Action::ChangeMode(target, Mode::Windowed))) if target == id));
-            assert!(matches!(actions.next().await,
-                Some(Action::Window(window::Action::RunWithHandle(target, _))) if target == id));
+        assert!(
+            matches!(actions.next().await,
+                Some(Action::Window(window::Action::RunWithHandle(target, _))) if target == id)
+        );
         }
     }
+}
+
+#[tokio::test]
+async fn tray_toggle_restores_when_os_window_is_minimized_or_docked() {
+    use crate::tray::TrayAction;
+    use crate::window_form::DockSide;
+    use crate::Msg;
+
+    let mut app = test_app("tray-toggle-restore");
+    app.win.visible = true;
+    app.visible_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    // 操作系统层面已最小化/隐藏（os_visible = false）时，托盘切换应唤回而非隐藏。
+    let _ = app.update(Msg::ResolveTrayToggle(false));
+    assert!(app.win.visible);
+    assert!(app.visible_flag.load(std::sync::atomic::Ordering::Relaxed));
+
+    // 真实可见（os_visible = true）时，托盘切换才隐藏到托盘。
+    let _ = app.update(Msg::ResolveTrayToggle(true));
+    assert!(!app.win.visible);
+    assert!(!app.visible_flag.load(std::sync::atomic::Ordering::Relaxed));
+
+    // 贴边收起态收到 ShowWindow 或 ToggleWindow 必须自动展开。
+    app.win.visible = true;
+    app.win.docked = Some(DockSide::Right);
+    app.win.dock_open = false;
+    let _ = app.update(Msg::Tray(TrayAction::ToggleWindow));
+    assert!(app.win.visible);
+    assert!(app.win.dock_open);
+
+    app.win.dock_open = false;
+    let _ = app.update(Msg::Tray(TrayAction::ShowWindow));
+    assert!(app.win.visible);
+    assert!(app.win.dock_open);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn named_wake_event_delivers_show_window_action() {
+    use crate::tray::TrayAction;
+    use tokio::sync::broadcast;
+
+    let (tx, mut rx) = broadcast::channel(4);
+    let name = format!("Local\\GrandettokenWakeTest-{}\0", std::process::id());
+    crate::win32_wake::spawn_wake_listener_named(&name, tx);
+    // 坏样本：不存在的事件名必须返回 false，不能误报成功。
+    assert!(!unsafe {
+        crate::win32_wake::signal_wake_event_named("Local\\GrandettokenWakeMissing-0\0")
+    });
+    assert!(unsafe { crate::win32_wake::signal_wake_event_named(&name) });
+    let action = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect("wake listener timed out")
+        .expect("wake channel closed");
+    assert_eq!(action, TrayAction::ShowWindow);
 }
 
 #[cfg(windows)]

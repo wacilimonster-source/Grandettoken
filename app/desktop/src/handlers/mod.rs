@@ -22,6 +22,7 @@ mod detail_plan;
 mod gateway_admin;
 pub(crate) mod gateway_helpers;
 pub(crate) mod hotkey_admin;
+mod remote_links;
 mod run_admin;
 pub(crate) mod sync_admin;
 pub(crate) mod vault_admin;
@@ -97,7 +98,17 @@ impl DesktopApp {
         // 托盘驻留期间数据可能已过期：唤回时按陈旧阈值补一轮刷新。
         self.runtime
             .refresh_if_stale(self.cfg.stale_after_sec.max(60), APP_VERSION.to_string());
-        self.apply_visibility(true, was_hidden)
+        let reveal = self.apply_visibility(true, was_hidden);
+        if self.win.docked.is_some() && !self.win.dock_open {
+            self.dock_hover_pending = false;
+            self.dock_hover_gen += 1;
+            self.dock_collapse_pending = false;
+            self.dock_collapse_gen += 1;
+            self.win.dock_open = true;
+            self.dock_ignore_exit_until = std::time::Instant::now() + Duration::from_millis(600);
+            return Task::batch([self.sync_window_size(), reveal]);
+        }
+        reveal
     }
 
     pub fn hide_to_tray(&mut self) -> Task<Msg> {
@@ -110,6 +121,7 @@ impl DesktopApp {
         use iced::window::{self, Mode};
 
         let desired = Arc::clone(&self.visible_flag);
+        let always_on_top = self.cfg.always_on_top || self.win.docked.is_some();
         window::get_latest().and_then(move |id| {
             if desired.load(Ordering::Relaxed) != visible {
                 return Task::none();
@@ -120,11 +132,14 @@ impl DesktopApp {
             let desired = Arc::clone(&desired);
             window::change_mode(id, Mode::Windowed).chain(
                 window::run_with_handle(id, move |handle| {
-                    if !desired.load(Ordering::Relaxed) { return; }
-                    if let raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw() {
-                        crate::win32::finish_window_reveal(w.hwnd.get(), was_hidden);
+                    if !desired.load(Ordering::Relaxed) {
+                        return;
                     }
-                }).discard(),
+                    if let raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw() {
+                        crate::win32::finish_window_reveal(w.hwnd.get(), was_hidden, always_on_top);
+                    }
+                })
+                .discard(),
             )
         })
     }
@@ -190,6 +205,10 @@ impl DesktopApp {
             Err(m) => m,
         };
         let msg = match self.update_sync(msg) {
+            Ok(t) => return t,
+            Err(m) => m,
+        };
+        let msg = match self.update_remote_links(msg) {
             Ok(t) => return t,
             Err(m) => m,
         };
@@ -310,6 +329,10 @@ impl DesktopApp {
     /// 与原版一致的 Esc 逐层退栈：优惠 → 详情 → 模型弹层 → 更新卡 → 设置子页 →
     /// 设置索引 → 关闭设置 → 吸附收回 → 形态退回。
     fn escape(&mut self) -> Task<Msg> {
+        if self.show_remote {
+            self.show_remote = false;
+            return Task::none();
+        }
         if self.show_promo {
             self.show_promo = false;
             return Task::none();
@@ -448,6 +471,9 @@ impl DesktopApp {
                     },
                     false,
                 );
+            }
+            RuntimeEvent::RemoteLinksUpdated => {
+                self.remote_links = self.runtime.cached_remote_links();
             }
             RuntimeEvent::ServiceStatusChanged | RuntimeEvent::SnapshotUpdated => {}
         }

@@ -75,6 +75,7 @@ pub struct UiSnapshot {
 pub enum RuntimeEvent {
     SnapshotUpdated,
     ServiceStatusChanged,
+    RemoteLinksUpdated,
     CheckinUpdated,
     CheckinClaimed {
         id: String,

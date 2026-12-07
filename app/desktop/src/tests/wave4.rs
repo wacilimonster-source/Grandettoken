@@ -359,13 +359,25 @@ fn sync_reauth_channels_conceal_and_no_plaintext_leak_in_note() {
     assert!(app.sync.oauth.is_none());
     assert!(app.sync.load_error.is_none());
 
-    // Entering Sync shows code, leaving conceals code and clears drafts
+    // Entering Sync keeps code masked by default (P2-0), explicit toggle reveals, leaving conceals and clears drafts
     let _ = app.update(Msg::SelectManageTab(ManageTab::Sync));
+    assert!(app.sync.code_hidden);
+    let _ = app.update(Msg::SyncToggleCodeHidden);
     assert!(!app.sync.code_hidden);
     app.sync.restore_code = "GT1.draft".into();
     let _ = app.update(Msg::SelectManageTab(ManageTab::Index));
     assert!(app.sync.code_hidden);
     assert!(app.sync.restore_code.is_empty());
+
+    // Remote overlay opens from Risk Band cell 2, filters, toggles self, and closes via Esc
+    let _ = app.update(Msg::OpenRemoteOverlay);
+    assert!(app.show_remote);
+    let _ = app.update(Msg::RemoteLinksFilter(1));
+    assert_eq!(app.remote_filter, 1);
+    let _ = app.update(Msg::RemoteLinksToggleSelf);
+    assert!(app.remote_show_self);
+    let _ = app.update(Msg::CloseRemoteOverlay);
+    assert!(!app.show_remote);
 
     // Eligible channels use !hidden && !auto_hidden (NOT has_key)
     let web_ch = ChannelView {

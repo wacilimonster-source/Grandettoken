@@ -22,6 +22,7 @@ mod tray;
 mod ui;
 mod vault_models_state;
 mod win32;
+mod win32_wake;
 mod window_form;
 
 use std::sync::atomic::Ordering;
@@ -60,6 +61,7 @@ impl DesktopApp {
             cfg: &self.cfg,
             home: self.snapshot.home.as_deref(),
             channels: &self.snapshot.channels,
+            remote_links: &self.remote_links,
             services: &self.snapshot.services,
             commander: &self.commander_snap,
             footer_active: self.footer_active(),
@@ -101,6 +103,19 @@ impl DesktopApp {
         let t = theme::DARK;
         let u = scale_of(&self.cfg.font_scale);
 
+        if self.show_remote {
+            let body = ui::overlays_remote::view(
+                t,
+                u,
+                ui::overlays_remote::RemoteViewCtx {
+                    snap: &self.remote_links,
+                    pulling: self.remote_pulling,
+                    filter: self.remote_filter,
+                    show_self: self.remote_show_self,
+                },
+            );
+            return self.panel_shell(t, u, body);
+        }
         if self.show_promo {
             let body = ui::overlays::promo(
                 t,
@@ -333,6 +348,7 @@ fn run_gui(hidden: bool) -> iced::Result {
             transparent: false,
             resizable: false,
             visible: !hidden,
+            exit_on_close_request: false,
             icon: load_window_icon(),
             ..Default::default()
         })

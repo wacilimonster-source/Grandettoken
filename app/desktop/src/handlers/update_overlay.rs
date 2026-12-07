@@ -46,9 +46,10 @@ impl DesktopApp {
         Ok(match msg {
             // ── 更新检查 / 下载安装 / 跳过版本 ──
             Msg::ToggleUpdateCard => {
-                // 主动点「新版本」时切到更新卡；未点它则从优惠返回被覆盖的页面。
-                self.show_update_card = self.show_promo || !self.show_update_card;
+                // 主动点「新版本」时切到更新卡；未点它则从优惠/远程返回被覆盖的页面。
+                self.show_update_card = self.show_promo || self.show_remote || !self.show_update_card;
                 self.show_promo = false;
+                self.show_remote = false;
                 Task::none()
             }
             Msg::CheckUpdate => {
@@ -220,6 +221,7 @@ impl DesktopApp {
             // ── 底栏导航与页面切换 ──
             Msg::PickHomeLayout(layout) => {
                 self.show_promo = false;
+                self.show_remote = false;
                 self.detail_id = None;
                 self.show_update_card = false;
                 if self.win.manage_open {
@@ -230,8 +232,9 @@ impl DesktopApp {
             }
             Msg::ToggleManage => {
                 self.show_update_card = false;
-                if self.show_promo {
+                if self.show_promo || self.show_remote {
                     self.show_promo = false;
+                    self.show_remote = false;
                     self.detail_id = None;
                     if self.win.manage_open {
                         Task::none()
@@ -246,7 +249,7 @@ impl DesktopApp {
             }
             Msg::ToggleManageTab(tab) => {
                 self.show_update_card = false;
-                if !self.show_promo && self.win.manage_open && self.manage_tab == tab {
+                if !self.show_promo && !self.show_remote && self.win.manage_open && self.manage_tab == tab {
                     self.update(Msg::CloseManage)
                 } else {
                     self.update(Msg::OpenManageTab(tab))
@@ -255,6 +258,7 @@ impl DesktopApp {
 
             // ── AI 优惠浮层 ──
             Msg::TogglePromoOverlay => {
+                self.show_remote = false;
                 self.show_promo = !self.show_promo;
                 if self.show_promo {
                     self.run.hotkey_recording = false;

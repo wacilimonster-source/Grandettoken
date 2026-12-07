@@ -550,6 +550,7 @@ pub fn extract_trae(body: &Value) -> FetchResult {
     let mut granted = 0.0;
     let mut used = 0.0;
     let mut counted = 0usize;
+    let mut skipped_expired = 0usize;
     let mut expiry_complete = true;
     let now = chrono::Utc::now().timestamp();
 
@@ -568,6 +569,7 @@ pub fn extract_trae(body: &Value) -> FetchResult {
         let expires_at = p.get("expire_time").and_then(num).filter(|t| *t > 0.0).map(ts_norm);
         if let Some(at) = expires_at {
             if at <= now {
+                skipped_expired += 1;
                 continue;
             }
         }
@@ -606,6 +608,17 @@ pub fn extract_trae(body: &Value) -> FetchResult {
     }
 
     if counted == 0 {
+        if skipped_expired > 0 {
+            return FetchResult {
+                valid: true,
+                kind: Kind::Points,
+                remaining: Some(0.0),
+                unit: "credits".into(),
+                expiry_complete: true,
+                extra: vec![("状态".into(), format!("{skipped_expired} 个积分包已全部过期"))],
+                ..Default::default()
+            };
+        }
         return FetchResult {
             valid: false,
             kind: Kind::Points,
@@ -677,12 +690,14 @@ pub fn extract_workbuddy(body: &Value) -> FetchResult {
     let mut granted = 0.0;
     let mut used = 0.0;
     let mut counted = 0usize;
+    let mut skipped_expired = 0usize;
     let mut expiry_complete = true;
 
     for a in accounts {
         // Status:0 有效,1 退款,2 已过期,3 已用完。退款/已过期的包不该计入余额。
         let status = a.get("Status").and_then(num).unwrap_or(0.0) as i64;
         if status == 1 || status == 2 {
+            skipped_expired += 1;
             continue;
         }
         // 切片包的额度在 SlicePeriodUsageDetails 里,主字段为 0。
@@ -727,6 +742,17 @@ pub fn extract_workbuddy(body: &Value) -> FetchResult {
     }
 
     if counted == 0 {
+        if skipped_expired > 0 {
+            return FetchResult {
+                valid: true,
+                kind: Kind::Points,
+                remaining: Some(0.0),
+                unit: "credits".into(),
+                expiry_complete: true,
+                extra: vec![("状态".into(), format!("{skipped_expired} 个积分包已过期或退款"))],
+                ..Default::default()
+            };
+        }
         return FetchResult {
             valid: false,
             kind: Kind::Points,

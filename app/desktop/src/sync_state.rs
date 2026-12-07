@@ -1,6 +1,6 @@
 //! 手机同步页状态：OAuth 码、同步码遮罩、独立找回旧组区、更多选项、载荷预览与频道标签。
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SyncUiState {
     pub oauth: Option<tokenscope_core::sync::device_flow::OAuthStart>,
     pub oauth_busy: bool,
@@ -31,4 +31,39 @@ pub struct SyncUiState {
     pub disconnect_confirm: bool,
     pub labels: std::collections::HashMap<String, String>,
     pub create_confirm: bool,
+}
+
+impl Default for SyncUiState {
+    fn default() -> Self {
+        Self {
+            oauth: None,
+            oauth_busy: false,
+            join_code: String::new(),
+            preview: None,
+            load_error: None,
+            brief_gen: 0,
+            qr_image: None,
+            // 默认遮罩同步码与二维码，防止肩窥/截屏泄露主密钥（P2-0）。
+            code_hidden: true,
+            more_open: false,
+            client_id_open: false,
+            compare_code: String::new(),
+            compare_result: String::new(),
+            diag_output: String::new(),
+            note: String::new(),
+            busy: false,
+            recovery_open: false,
+            recovery_scanned: false,
+            recovery: Vec::new(),
+            restore_code: String::new(),
+            restore_confirm: None,
+            forget_confirm: None,
+            rotate_confirm: false,
+            interval: String::new(),
+            client_id: String::new(),
+            disconnect_confirm: false,
+            labels: std::collections::HashMap::new(),
+            create_confirm: false,
+        }
+    }
 }

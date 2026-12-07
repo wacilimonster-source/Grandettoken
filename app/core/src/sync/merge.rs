@@ -150,10 +150,45 @@ fn merge_remote_links(snapshots: &[&SyncSnapshot]) -> Vec<RemoteLinkSnapshot> {
         }
     }
     let mut out: Vec<RemoteLinkSnapshot> = picked.into_values().collect();
-    out.sort_by(|a, b| {
+    sort_remote_links(&mut out);
+    out
+}
+
+fn sort_remote_links(links: &mut [RemoteLinkSnapshot]) {
+    links.sort_by(|a, b| {
         (a.kind, &a.host, &a.id, &a.source).cmp(&(b.kind, &b.host, &b.id, &b.source))
     });
-    out
+}
+
+/// 仅对本轮失败/跳过的来源保留旧缓存中的远程链接并标 `stale = true`；
+/// 成功发布空列表（主动关闭共享）的来源绝不复活旧链接。
+pub fn retain_missing_remote_links(
+    mut next: Vec<RemoteLinkSnapshot>,
+    previous: &[RemoteLinkSnapshot],
+    failed_sources: &[String],
+) -> Vec<RemoteLinkSnapshot> {
+    if previous.is_empty() || failed_sources.is_empty() {
+        return next;
+    }
+    let failed: std::collections::HashSet<&str> = failed_sources
+        .iter()
+        .map(|s| s.split(':').next().unwrap_or(s.as_str()))
+        .collect();
+    let present: std::collections::HashSet<(String, String)> = next
+        .iter()
+        .map(|l| (l.source.clone(), l.id.clone()))
+        .collect();
+    for old in previous {
+        if failed.contains(old.source.as_str())
+            && !present.contains(&(old.source.clone(), old.id.clone()))
+        {
+            let mut stale = old.clone();
+            stale.stale = true;
+            next.push(stale);
+        }
+    }
+    sort_remote_links(&mut next);
+    next
 }
 
 fn wins(cand_at: i64, cand_src: &str, cur_at: i64, cur_src: &str) -> bool {
@@ -249,6 +284,43 @@ mod tests {
     use crate::sync::model::{
         ChannelKind, TotalsSnapshot,
     };
+
+    #[test]
+    fn retain_missing_remote_links_only_keeps_failed_sources() {
+        let prev = vec![
+            RemoteLinkSnapshot {
+                id: "zcode".into(),
+                kind: crate::remote_links::RemoteLinkKind::Zcode,
+                label: "ZCode".into(),
+                host: "PC-A".into(),
+                url: "https://zcode.z.ai/remote/v4?sid=aaaaaa&mid=bbbbbb".into(),
+                enabled: true,
+                account_hint: String::new(),
+                updated_at: 100,
+                source: "src_a".into(),
+                stale: false,
+            },
+            RemoteLinkSnapshot {
+                id: "zcode".into(),
+                kind: crate::remote_links::RemoteLinkKind::Zcode,
+                label: "ZCode".into(),
+                host: "PC-B".into(),
+                url: "https://zcode.z.ai/remote/v4?sid=cccccc&mid=dddddd".into(),
+                enabled: true,
+                account_hint: String::new(),
+                updated_at: 100,
+                source: "src_b".into(),
+                stale: false,
+            },
+        ];
+        // src_a 成功清空（不在 failed_sources），src_b 拉取失败（在 failed_sources）
+        let kept = retain_missing_remote_links(Vec::new(), &prev, &["src_b:DECRYPT".into()]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].source, "src_b");
+        assert!(kept[0].stale);
+        assert!(crate::remote_links::display_summary(&kept[0].url).starts_with("zcode.z.ai · #"));
+        assert!(!crate::remote_links::display_summary(&kept[0].url).contains("cccccc"));
+    }
 
     fn channel(platform: &str, updated: i64, remaining: &str) -> ChannelSnapshot {
         ChannelSnapshot {
