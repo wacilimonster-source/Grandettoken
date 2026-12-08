@@ -50,7 +50,8 @@ pub fn build_snapshot(input: BuildInput<'_>) -> Result<SyncSnapshot, SyncError> 
     let published: Vec<&ChannelView> = input
         .views
         .iter()
-        .filter(|v| !v.hidden && !v.auto_hidden)
+        // 过滤未配置凭据的渠道，避免以 SYNC_UPSTREAM / updatedAt=1 发布导致手机永久标旧（R3-P2-06）。
+        .filter(|v| v.has_key && !v.hidden && !v.auto_hidden)
         .filter(|v| {
             input.cfg.sync_channels.is_empty() || input.cfg.sync_channels.iter().any(|id| id == &v.id
                 || id == "antigravity" && crate::antigravity_accounts::is_channel(&v.id))

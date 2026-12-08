@@ -20,8 +20,18 @@ import javax.crypto.spec.GCMParameterSpec
 class KeystoreBox {
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
+    private fun resetAlias() {
+        runCatching {
+            if (keyStore.containsAlias(ALIAS)) {
+                keyStore.deleteEntry(ALIAS)
+            }
+        }
+    }
+
     private fun key(): SecretKey {
-        (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val existing = runCatching { keyStore.getKey(ALIAS, null) as? SecretKey }.getOrNull()
+        if (existing != null) return existing
+        resetAlias()
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -37,6 +47,16 @@ class KeystoreBox {
     }
 
     fun encrypt(plain: ByteArray): String {
+        return try {
+            encryptOnce(plain)
+        } catch (_: Exception) {
+            // Keystore alias 失效时重建 alias 再试一次，避免重新配对陷入死路（R1-P2-16）。
+            resetAlias()
+            encryptOnce(plain)
+        }
+    }
+
+    private fun encryptOnce(plain: ByteArray): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val iv = cipher.iv
@@ -60,8 +80,10 @@ class KeystoreBox {
             )
             return cipher.doFinal(ciphertext)
         } catch (e: KeyPermanentlyInvalidatedException) {
+            resetAlias()
             throw SyncException(SyncCodes.KEY_INVALID, "本机密钥已失效,请重新配对")
         } catch (e: UnrecoverableKeyException) {
+            resetAlias()
             throw SyncException(SyncCodes.KEY_INVALID, "本机密钥不可用,请重新配对")
         } catch (e: SyncException) {
             throw e

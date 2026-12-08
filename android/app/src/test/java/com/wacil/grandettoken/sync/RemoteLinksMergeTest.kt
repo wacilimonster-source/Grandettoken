@@ -83,16 +83,20 @@ class RemoteLinksMergeTest {
         assertEquals(RemoteLinkKind.Antigravity, merged.remoteLinks[1].kind)
         assertEquals(srcA, merged.remoteLinks[1].source)
 
-        // 模拟本轮缺少 srcB 时 retainMissing 保留旧链接并标 stale
-        val partial = SyncMerge.merge(listOf(snapA))
-        val retained = SyncMerge.retainMissing(partial, merged)
+        // 模拟本轮 srcB 失败时 retainMissing 仅保留失败来源的旧链接并标 stale（R1-P2-15）
+        val partial = SyncMerge.merge(listOf(snapA), listOf("$srcB:DECRYPT_FAILED"))
+        val retained = SyncMerge.retainMissing(partial, merged, setOf(srcB))
         assertEquals(2, retained.remoteLinks.size)
         val retainedZcode = retained.remoteLinks.first { it.kind == RemoteLinkKind.Zcode }
         assertTrue(retainedZcode.stale)
+
+        // 若 srcB 未失败（主动撤销），则不得被复活
+        val revoked = SyncMerge.retainMissing(SyncMerge.merge(listOf(snapA)), merged, emptySet())
+        assertEquals(1, revoked.remoteLinks.size)
     }
 
     @Test
-    fun rejectsSnapshotWithInvalidRemoteLink() {
+    fun skipsInvalidRemoteLinkWithoutDroppingWholeSource() {
         val bad = SyncSnapshot(
             v = 1,
             source = srcA,
@@ -101,6 +105,49 @@ class RemoteLinksMergeTest {
             app = "0.4.1",
             remoteLinks = listOf(zcodeLink("https://evil.example/remote/v4")),
         )
-        assertFalse(SyncMerge.validate(bad))
+        assertTrue(SyncMerge.validate(bad))
+        val merged = SyncMerge.merge(listOf(bad))
+        assertTrue(merged.remoteLinks.isEmpty())
+    }
+
+    @Test
+    fun decodesUnknownRemoteLinkKindWithoutDroppingWholeSource() {
+        val raw = """
+            {
+              "v": 1,
+              "source": "$srcA",
+              "seq": 2,
+              "at": 1796560000,
+              "app": "0.4.6",
+              "remoteLinks": [
+                {
+                  "id": "future-tool",
+                  "kind": "future_kind",
+                  "label": "Future",
+                  "host": "PC-A",
+                  "url": "https://example.com/r/1",
+                  "enabled": true,
+                  "updatedAt": 1796560000
+                },
+                {
+                  "id": "zcode",
+                  "kind": "zcode",
+                  "label": "ZCode",
+                  "host": "PC-A",
+                  "url": "https://zcode.z.ai/remote/v4?sid=d_abc123456&mid=11111111-2222-3333-4444-555555555555",
+                  "enabled": true,
+                  "updatedAt": 1796560000
+                }
+              ]
+            }
+        """.trimIndent()
+        val snap = com.wacil.grandettoken.sync.sync.SyncJson.decodeFromString(
+            SyncSnapshot.serializer(),
+            raw,
+        )
+        assertTrue(SyncMerge.validate(snap))
+        val merged = SyncMerge.merge(listOf(snap))
+        assertEquals(1, merged.remoteLinks.size)
+        assertEquals(RemoteLinkKind.Zcode, merged.remoteLinks[0].kind)
     }
 }

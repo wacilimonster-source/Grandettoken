@@ -59,7 +59,30 @@ impl AppRuntime {
     /// 推送一轮最新视图到 `UiSnapshot`（`watch` 通道）并通知观察者。
     pub fn push_views(&self, views: &[ChannelView], app_version: &str) {
         let cfg = lock_rw(&self.config).clone();
-        let home = home_view_of(&cfg, views, now_ts(), app_version);
+        let now = now_ts();
+        let home = home_view_of(&cfg, views, now, app_version);
+        if cfg.notify_on_crit {
+            for row in &home.rows {
+                if row.tone == tokenscope_core::view::Tone::Bad
+                    && self.crit_notify_gate(&row.id, now)
+                {
+                    let name = views
+                        .iter()
+                        .find(|v| v.id == row.id)
+                        .map(|v| v.name.clone())
+                        .unwrap_or_else(|| row.id.clone());
+                    let body = row
+                        .secondary
+                        .clone()
+                        .unwrap_or_else(|| "额度已低于警戒线或已限流".into());
+                    self.emit(crate::RuntimeEvent::CritAlert {
+                        id: row.id.clone(),
+                        name,
+                        body,
+                    });
+                }
+            }
+        }
         let prev_services = self.subscribe_snapshot().borrow().services.clone();
         self.publish_snapshot(UiSnapshot {
             channels: Arc::from(views.to_vec()),

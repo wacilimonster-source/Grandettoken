@@ -241,25 +241,34 @@ impl AppRuntime {
         })
     }
 
-    async fn stop_services_for_exit(&self) {
+    async fn stop_services_for_exit(&self) -> bool {
+        let was_gw_running = self.gateway_running();
         self.gateway_shutdown().await;
         crate::commander::shutdown_all();
         self.wal_checkpoint_blocking();
+        was_gw_running
     }
 
     /// 下载并验签安装包（绝不落盘未验签的可执行文件）。
-    async fn download_verified_update(
+    /// 使用独立下载客户端：仅限连接与空闲读超时，不设总超时，避免慢网大文件被 20s 截断（P1-1）。
+    pub async fn download_verified_update(
         &self,
         version: &str,
         url: &str,
         sig_b64: &str,
     ) -> Result<PathBuf, String> {
-        let resp = self
-            .fetcher
-            .http
+        let dl_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .read_timeout(std::time::Duration::from_secs(60))
+            .user_agent("TokenScope/0.1")
+            .build()
+            .map_err(|e| format!("初始化下载客户端失败: {e}"))?;
+        let resp = dl_client
             .get(url)
             .send()
             .await
+            .map_err(|e| format!("下载安装包失败: {e}"))?
+            .error_for_status()
             .map_err(|e| format!("下载安装包失败: {e}"))?;
         let total = resp.content_length();
         if total.is_some_and(|len| len > MAX_UPDATE_BYTES) {
@@ -327,15 +336,27 @@ pub struct Maintenance {
 }
 
 impl Maintenance {
-    async fn quiesce(self) -> Result<Exclusive, String> {
+    async fn quiesce(self) -> Result<(Exclusive, bool), String> {
         let permit = self.reservation.drain(Duration::from_secs(15)).await?;
-        self.runtime.stop_services_for_exit().await;
-        Ok(permit)
+        let was_gw_running = self.runtime.stop_services_for_exit().await;
+        Ok((permit, was_gw_running))
     }
 
     pub async fn prepare_exit(self) -> Result<(), String> {
-        self.quiesce().await?.commit_exit();
+        let (permit, _) = self.quiesce().await?;
+        permit.commit_exit();
         Ok(())
+    }
+
+    pub async fn prepare_downloaded_update(self, path: PathBuf) -> Result<PreparedUpdate, String> {
+        let runtime = Arc::clone(&self.runtime);
+        let (permit, was_gw_running) = self.quiesce().await?;
+        Ok(PreparedUpdate {
+            path,
+            permit,
+            runtime,
+            was_gw_running,
+        })
     }
 
     pub async fn prepare_update(
@@ -345,21 +366,33 @@ impl Maintenance {
         signature: &str,
     ) -> Result<PreparedUpdate, String> {
         let path = self.runtime.download_verified_update(version, url, signature).await?;
-        let permit = self.quiesce().await?;
-        Ok(PreparedUpdate { path, permit })
+        self.prepare_downloaded_update(path).await
     }
 }
 
 pub struct PreparedUpdate {
     path: PathBuf,
     permit: Exclusive,
+    runtime: Arc<AppRuntime>,
+    was_gw_running: bool,
 }
 
 impl PreparedUpdate {
     pub fn launch_with(self, launch: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-        launch(&self.path)?;
-        self.permit.commit_exit();
-        Ok(())
+        match launch(&self.path) {
+            Ok(()) => {
+                self.permit.commit_exit();
+                Ok(())
+            }
+            Err(e) => {
+                // 启动失败：先释放维护许可，再恢复原本运行中的网关服务（R2-P2-13）。
+                drop(self.permit);
+                if self.was_gw_running {
+                    self.runtime.spawn_gateway_autostart();
+                }
+                Err(e)
+            }
+        }
     }
 }
 
@@ -417,7 +450,12 @@ mod tests {
         for succeeds in [false, true] {
             let permit = rt.maintenance.reserve().expect("reserve maintenance")
                 .drain(Duration::from_secs(5)).await.expect("drain");
-            let prepared = PreparedUpdate { path: "合成安装包.exe".into(), permit };
+            let prepared = PreparedUpdate {
+                path: "合成安装包.exe".into(),
+                permit,
+                runtime: Arc::clone(&rt),
+                was_gw_running: false,
+            };
             assert!(rt.refuse_while_updating("fixture").is_err());
             let result = prepared.launch_with(|path| {
                 assert_eq!(path, Path::new("合成安装包.exe"));

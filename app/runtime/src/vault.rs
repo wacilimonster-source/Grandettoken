@@ -1,6 +1,6 @@
 //! 密钥箱：新建/编辑、引用拦截删除、索引对账与引用映射。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -64,7 +64,7 @@ impl AppRuntime {
             .and_then(|slot| slot.as_ref().ok().cloned());
         tokio::task::spawn_blocking(move || {
             let _ = crate::vault_sync::sync_channel_defaults(&store, &cfg, gateway.as_ref());
-            let (items, default_channels, referrers, gateway_refs) = {
+            let (mut items, mut default_channels, referrers, gateway_refs) = {
                 let s = lock_rw(&store);
                 let items = s.vault_list()?;
                 let mut default_channels = HashMap::new();
@@ -82,12 +82,29 @@ impl AppRuntime {
                 let gateway_refs = load_gateway_vault_refs(&s);
                 (items, default_channels, referrers, gateway_refs)
             };
-            let unavailable_defaults = find_unavailable_defaults(&default_channels, |ch| {
-                matches!(
-                    secrets::resolve(ch),
-                    Ok(secrets::Resolved::Inline(k)) if !k.trim().is_empty()
-                )
-            });
+            // 若渠道已改为引用另一条自建密钥箱条目，其默认投影密文已被清空，不再展示为冗余/未配置条目（R2-P2-16）。
+            let mut shadowed_defaults: HashSet<String> = HashSet::new();
+            let mut unavailable_defaults: Vec<String> = Vec::new();
+            for (item_id, ch) in &default_channels {
+                match secrets::resolve(ch) {
+                    Ok(secrets::Resolved::Inline(k)) if !k.trim().is_empty() => {}
+                    Ok(secrets::Resolved::Vault { id: ref_id, key }) => {
+                        if ref_id != *item_id {
+                            shadowed_defaults.insert(item_id.clone());
+                        } else if key.trim().is_empty() {
+                            unavailable_defaults.push(item_id.clone());
+                        }
+                    }
+                    _ => {
+                        unavailable_defaults.push(item_id.clone());
+                    }
+                }
+            }
+            unavailable_defaults.sort();
+            if !shadowed_defaults.is_empty() {
+                items.retain(|it| !shadowed_defaults.contains(&it.id));
+                default_channels.retain(|id, _| !shadowed_defaults.contains(id));
+            }
             Ok(VaultSnapshot {
                 items,
                 default_channels,
@@ -325,6 +342,7 @@ fn load_gateway_vault_refs(store: &tokenscope_core::store::Store) -> HashMap<Str
     out
 }
 
+#[cfg(test)]
 fn find_unavailable_defaults(
     default_channels: &HashMap<String, String>,
     is_available: impl Fn(&str) -> bool,

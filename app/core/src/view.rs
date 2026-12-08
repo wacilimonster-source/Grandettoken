@@ -327,7 +327,28 @@ pub fn binding_window(v: &ChannelView) -> Option<&Window> {
     wins.iter().min_by(|a, b| tighter(a, b))
 }
 
+fn antigravity_primary_windows(v: &ChannelView) -> Vec<&Window> {
+    let gem: Vec<&Window> = v
+        .windows
+        .iter()
+        .filter(|w| w.main || w.label.to_ascii_lowercase().contains("gemini"))
+        .collect();
+    if gem.is_empty() {
+        v.windows.iter().collect()
+    } else {
+        gem
+    }
+}
+
 fn is_limited(v: &ChannelView) -> bool {
+    if crate::antigravity_accounts::is_channel(&v.id) {
+        // Antigravity 首页仅按 Gemini 主窗口池判限流，不因 Claude/GPT 限流把首页标红（R2-P2-09）。
+        let primary = antigravity_primary_windows(v);
+        if primary.is_empty() {
+            return v.limited;
+        }
+        return primary.iter().any(|w| w.status == "rate-limited");
+    }
     v.limited || v.windows.iter().any(|w| w.status == "rate-limited")
 }
 
@@ -354,7 +375,16 @@ fn ratio(v: &ChannelView) -> Option<f64> {
         return None;
     }
     match v.kind {
-        Kind::Percent => binding_window(v).map(|w| clamp01(w.remain_percent / 100.0)),
+        Kind::Percent => {
+            let win = if crate::antigravity_accounts::is_channel(&v.id) {
+                antigravity_primary_windows(v)
+                    .into_iter()
+                    .min_by(|a, b| tighter(a, b))
+            } else {
+                binding_window(v)
+            };
+            win.map(|w| clamp01(w.remain_percent / 100.0))
+        }
         Kind::Amount => {
             let denom = v.claim.as_ref().map(|c| c.amount).filter(|a| *a > 0.0)?;
             let rem = v.remaining?;
@@ -392,7 +422,14 @@ pub fn state_of(v: &ChannelView, input: &ViewInput) -> ViewState {
     if exhausted(v) {
         return ViewState::Exhausted;
     }
-    if input.now - v.updated_at > input.stale_after_sec {
+    let stale_after = if v.id == "google-cloud" {
+        input
+            .stale_after_sec
+            .max(crate::google_cloud::REFRESH_INTERVAL_SEC)
+    } else {
+        input.stale_after_sec
+    };
+    if input.now - v.updated_at > stale_after {
         return ViewState::Stale;
     }
     ViewState::Fresh
@@ -1219,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_gemini_weekly_headline_preserves_third_party_limit() {
+    fn antigravity_gemini_weekly_headline_ignores_third_party_limit() {
         let input = base_input();
         let mut gem = win("Gemini 本周", 80.4, "ok", Some(7 * 86_400));
         gem.main = true;
@@ -1229,10 +1266,16 @@ mod tests {
         ]);
         let row = row_of(&v, None, &input);
         assert_eq!(row.headline, Headline::percent(80.4));
-        assert_eq!(row.binding_window.as_deref(), Some("Claude/GPT 5 小时"));
-        assert_eq!(row.state, ViewState::Limited);
-        assert_eq!(row.tone, Tone::Bad);
+        assert_eq!(row.state, ViewState::Fresh);
+        assert_eq!(row.tone, Tone::Ok);
         assert_eq!(notification_window(&v).unwrap().label, "Claude/GPT 5 小时");
+
+        let mut gem_lim = win("Gemini 本周", 0.0, "rate-limited", Some(7 * 86_400));
+        gem_lim.main = true;
+        let v_lim = percent_ch("antigravity", vec![gem_lim]);
+        let row_lim = row_of(&v_lim, None, &input);
+        assert_eq!(row_lim.state, ViewState::Limited);
+        assert_eq!(row_lim.tone, Tone::Bad);
     }
 
     // ── 颜色与"确定是 0" ───────────────────────────────────────────

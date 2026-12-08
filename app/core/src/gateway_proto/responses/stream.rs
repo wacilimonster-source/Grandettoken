@@ -196,8 +196,8 @@ impl ResponsesChatStream {
         let (field, part_index) = match event["type"].as_str() {
             Some("response.output_text.delta") => ("content", "content_index"),
             Some("response.refusal.delta") => ("refusal", "content_index"),
-            Some("response.reasoning_summary_text.delta") => ("reasoning_content", "summary_index"),
-            _ => ("reasoning_content", "content_index"),
+            Some("response.reasoning_summary_text.delta") => ("reasoning_summary", "summary_index"),
+            _ => ("reasoning_raw", "content_index"),
         };
         let part = (index, field, event[part_index].as_u64().unwrap_or_default());
         self.emit_text(part, event["delta"].as_str().unwrap_or_default(), out);
@@ -216,7 +216,7 @@ impl ResponsesChatStream {
             Some("reasoning") => {
                 for (i, part) in item["summary"].as_array().into_iter().flatten().enumerate() {
                     if let Some(text) = part["text"].as_str() {
-                        self.final_text((index, "reasoning_content", i as u64), text, out)?;
+                        self.final_text((index, "reasoning_summary", i as u64), text, out)?;
                     }
                 }
             }
@@ -243,7 +243,11 @@ impl ResponsesChatStream {
             let (len, digest) = self.parts.entry(part).or_default();
             *len += text.len();
             digest.update(text.as_bytes());
-            self.delta(json!({(part.1):text}), out);
+            let out_field = match part.1 {
+                "reasoning_summary" | "reasoning_raw" => "reasoning_content",
+                other => other,
+            };
+            self.delta(json!({ out_field: text }), out);
         }
     }
 

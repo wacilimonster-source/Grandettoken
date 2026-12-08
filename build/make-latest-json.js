@@ -19,7 +19,13 @@ if (!repoFromEndpoint) {
   process.exit(1);
 }
 const REPO = repoFromEndpoint;
-const nsisDir = path.join(desktopDir, 'target', 'release', 'bundle', 'nsis');
+const targetBase = process.env.CARGO_TARGET_DIR
+  ? path.resolve(desktopDir, process.env.CARGO_TARGET_DIR)
+  : path.join(desktopDir, 'target');
+const targetRoot = process.env.CARGO_BUILD_TARGET
+  ? path.join(targetBase, process.env.CARGO_BUILD_TARGET)
+  : targetBase;
+const nsisDir = path.join(targetRoot, 'release', 'bundle', 'nsis');
 
 const cargo = fs.readFileSync(path.join(desktopDir, 'Cargo.toml'), 'utf8');
 const version = (cargo.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];

@@ -427,6 +427,13 @@ enum OpenBlock {
     Tool { block_index: usize, tool_index: u64 },
 }
 
+#[derive(Debug, Default)]
+struct PendingTool {
+    id: Option<String>,
+    name: Option<String>,
+    args: String,
+}
+
 pub struct AnthropicSseTranslator {
     model: String,
     msg_id: String,
@@ -435,6 +442,7 @@ pub struct AnthropicSseTranslator {
     next_index: usize,
     open: Option<OpenBlock>,
     tool_blocks: BTreeMap<u64, usize>,
+    pending_tools: BTreeMap<u64, PendingTool>,
     stop_reason: Option<String>,
     usage: UsageDetails,
 }
@@ -449,6 +457,7 @@ impl AnthropicSseTranslator {
             next_index: 0,
             open: None,
             tool_blocks: BTreeMap::new(),
+            pending_tools: BTreeMap::new(),
             stop_reason: None,
             usage: UsageDetails::default(),
         }
@@ -495,10 +504,51 @@ impl AnthropicSseTranslator {
         ));
     }
 
+    fn flush_pending_tools(&mut self, out: &mut Vec<String>) {
+        if self.pending_tools.is_empty() {
+            return;
+        }
+        self.close_open(out);
+        let pending = std::mem::take(&mut self.pending_tools);
+        for (tool_index, item) in pending {
+            let idx = self.next_index;
+            self.next_index += 1;
+            self.tool_blocks.insert(tool_index, idx);
+            out.push(Self::sse(
+                "content_block_start",
+                json!({
+                    "type": "content_block_start",
+                    "index": idx,
+                    "content_block": {
+                        "type": "tool_use",
+                        "id": item.id.as_deref().filter(|s| !s.is_empty()).unwrap_or("toolu_0"),
+                        "name": item.name.as_deref().filter(|s| !s.is_empty()).unwrap_or("tool"),
+                        "input": {}
+                    }
+                }),
+            ));
+            if !item.args.is_empty() {
+                out.push(Self::sse(
+                    "content_block_delta",
+                    json!({
+                        "type": "content_block_delta",
+                        "index": idx,
+                        "delta": { "type": "input_json_delta", "partial_json": item.args }
+                    }),
+                ));
+            }
+            out.push(Self::sse(
+                "content_block_stop",
+                json!({ "type": "content_block_stop", "index": idx }),
+            ));
+        }
+    }
+
     fn ensure_thinking(&mut self, out: &mut Vec<String>) -> usize {
         if let Some(OpenBlock::Thinking(i)) = self.open {
             return i;
         }
+        self.flush_pending_tools(out);
         self.close_open(out);
         let idx = self.next_index;
         self.next_index += 1;
@@ -518,6 +568,7 @@ impl AnthropicSseTranslator {
         if let Some(OpenBlock::Text(i)) = self.open {
             return i;
         }
+        self.flush_pending_tools(out);
         self.close_open(out);
         let idx = self.next_index;
         self.next_index += 1;
@@ -658,12 +709,31 @@ impl AnthropicSseTranslator {
                     let t_idx = call.get("index").and_then(Value::as_u64).unwrap_or(0);
                     let id = call.get("id").and_then(Value::as_str);
                     let name = call.pointer("/function/name").and_then(Value::as_str);
-                    let idx = self.ensure_tool(t_idx, id, name, &mut out);
-                    if let Some(args) = call
+                    let args = call
                         .pointer("/function/arguments")
                         .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
+                        .filter(|s| !s.is_empty());
+                    // 并行工具交错时：当前已开的工具块保持打开以接收其后续片段，其他 tool_index 暂存
+                    // 到 pending_tools 避免反复关闭/重开导致重复 content_block_start 与丢 id/name（R1-P2-01）。
+                    let other_tool_open = matches!(
+                        self.open,
+                        Some(OpenBlock::Tool { tool_index, .. }) if tool_index != t_idx
+                    );
+                    if other_tool_open || self.pending_tools.contains_key(&t_idx) {
+                        let entry = self.pending_tools.entry(t_idx).or_default();
+                        if let Some(id) = id.filter(|s| !s.is_empty()) {
+                            entry.id = Some(id.to_string());
+                        }
+                        if let Some(name) = name.filter(|s| !s.is_empty()) {
+                            entry.name = Some(name.to_string());
+                        }
+                        if let Some(a) = args {
+                            entry.args.push_str(a);
+                        }
+                        continue;
+                    }
+                    let idx = self.ensure_tool(t_idx, id, name, &mut out);
+                    if let Some(args) = args {
                         out.push(Self::sse(
                             "content_block_delta",
                             json!({
@@ -692,6 +762,7 @@ impl AnthropicSseTranslator {
         }
         let mut out = Vec::new();
         self.ensure_started(&mut out);
+        self.flush_pending_tools(&mut out);
         self.close_open(&mut out);
         let reason = self
             .stop_reason

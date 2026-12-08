@@ -34,3 +34,12 @@ jobs:
         run: |
           node build/check-encoding.js --self-test
           node build/check-encoding.js
+
+      # 纯文档提交不触发 ci.yml，这里补齐凭据扫描与自检，防止文档误提交 token（R1-P2-17 / R1-P2-23）。
+      - name: scan for credentials
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File build/scan-secrets.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File build/scan-secrets.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

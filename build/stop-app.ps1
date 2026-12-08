@@ -2,7 +2,7 @@
 # Product was renamed in 0.1.3 (mainBinaryName = Grandettoken); match both names so
 # old green builds and the installed app are both covered. Get-Process matches the
 # process name WITHOUT the .exe extension.
-$names = @('Grandettoken', 'tokenscope')
+$names = @('Grandettoken', 'tokenscope', 'tokenscope-desktop')
 Get-Process -Name $names -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
 Start-Sleep -Seconds 1
 $r = Get-Process -Name $names -EA SilentlyContinue

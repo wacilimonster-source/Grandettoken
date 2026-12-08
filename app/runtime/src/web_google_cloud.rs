@@ -198,7 +198,8 @@ pub(super) fn persist_google_capture(
         return Err("结算账号已变化，已忽略旧赠金结果".into());
     }
     let expected = match mode {
-        CaptureMode::GoogleCloudLogin => selected_at_start,
+        // 交互登录允许连接或切换任意结算账号，不锁定旧账号（R2-P2-02）。
+        CaptureMode::GoogleCloudLogin => None,
         CaptureMode::GoogleCloudRefresh => Some(selected_at_start.ok_or("未连接结算账号")?),
         _ => return Err("无效的 Google Cloud 抓取模式".into()),
     };

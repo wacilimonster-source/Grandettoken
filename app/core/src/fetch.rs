@@ -314,6 +314,8 @@ pub enum QoderWebProbe {
 struct ChannelState {
     cache: HashMap<String, (FetchResult, i64)>,
     scopes: HashMap<String, String>,
+    /// 各渠道最近一次写入 snapshots 表时使用的 key_fp（与 `snapshots.key_fp` 同口径，R1-P2-10）。
+    snapshot_fps: HashMap<String, String>,
     recovery: HashMap<String, Recovery>,
     url_memo: HashMap<String, String>,
     rejected: HashMap<String, i64>,
@@ -336,6 +338,8 @@ pub struct Fetcher {
     /// fetch_shared 的门 + 近期结果:手动刷新撞上轮询不再双份请求账务接口(O-4)
     gate: Arc<tokio::sync::Mutex<()>>,
     last_run: Arc<Mutex<Option<(i64, Vec<ChannelView>)>>>,
+    /// 代际计数：invalidate() 递增，在途旧轮次完成后不覆盖新代际的 last_run（R3-P2-01）。
+    run_gen: Arc<std::sync::atomic::AtomicU64>,
     /// 网页登录型渠道的会话来源。外壳在启动时装一个"去 webview 的 Cookie 罐里现取"
     /// 的回调:会话留在 WebView2 的 profile 里(平台自己管过期与轮换),挂件不存副本 ——
     /// 一个是凭据管理器放不下(实测 blob 上限约 1280 字符,而两个会话 Cookie 近 6 KB),
@@ -422,7 +426,16 @@ impl Fetcher {
     /// 只读、不改任何状态:触发条件仍是 `r.next <= now_ts()`,精度仍按秒
     /// (调用方最小睡 1 秒),所以重试时机与原来等价。
     pub fn next_retry_at(&self) -> Option<i64> {
-        self.channel_state().recovery.iter().filter(|(id, _)| !self.webview_deferred(id)).map(|(_, r)| r.next).min()
+        let hidden: Vec<String> = crate::lockx::lock(&self.cfg_cache)
+            .as_ref()
+            .map(|c| c.hidden_channels.clone())
+            .unwrap_or_default();
+        self.channel_state()
+            .recovery
+            .iter()
+            .filter(|(id, _)| !self.webview_deferred(id) && !hidden.iter().any(|h| h == *id))
+            .map(|(_, r)| r.next)
+            .min()
     }
 
     /// Called by the shell ticker. Only failed, due channels are queried.
@@ -436,8 +449,14 @@ impl Fetcher {
         let due: HashSet<String> = self.channel_state().recovery.iter()
             .filter(|(id, r)| r.next <= now_ts() && !self.webview_deferred(id)).map(|(id, _)| id.clone()).collect();
         if due.is_empty() { return None; }
+        let start_gen = self.run_gen.load(std::sync::atomic::Ordering::SeqCst);
         let views = self.fetch_selected(store, reader, Some(&due)).await;
-        *crate::lockx::lock(&self.last_run) = Some((now_ts(), views.clone()));
+        {
+            let mut last = crate::lockx::lock(&self.last_run);
+            if self.run_gen.load(std::sync::atomic::Ordering::SeqCst) == start_gen {
+                *last = Some((now_ts(), views.clone()));
+            }
+        }
         Some(views)
     }
 
@@ -493,6 +512,7 @@ impl Fetcher {
             cfg_cache: Arc::default(),
             gate: Arc::default(),
             last_run: Arc::default(),
+            run_gen: Arc::default(),
             web_cred_src: Arc::default(),
             webview_released: Arc::default(),
             fx_retry: Arc::default(),
@@ -519,7 +539,11 @@ impl Fetcher {
     /// 作废"5 秒内复用上次结果"的窗口。登录刚完成 / 密钥刚改过时必须调一次,
     /// 否则那一次刷新会拿旧结果回给界面,用户看到的是"已经登录了但还没有数"。
     pub fn invalidate(&self) {
-        *crate::lockx::lock(&self.last_run) = None;
+        let mut last = crate::lockx::lock(&self.last_run);
+        self.run_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *last = None;
+        drop(last);
         self.reset_retry_schedule();
     }
 
@@ -692,6 +716,16 @@ impl Fetcher {
         crate::lockx::lock(&self.last_run).as_ref().map(|(_, views)| views.clone())
     }
 
+    /// 读取指定渠道最近一次写入 `snapshots` 表使用的 `key_fp`（供签到到账核对按账号隔离，R1-P2-10）。
+    /// 无指纹（空串）的渠道返回 `None`，由调用方回退为整渠道最新快照。
+    pub fn current_scope(&self, id: &str) -> Option<String> {
+        self.channel_state()
+            .snapshot_fps
+            .get(id)
+            .cloned()
+            .filter(|s| !s.is_empty())
+    }
+
     pub async fn fetch_shared_using(&self, store: &Arc<Mutex<Store>>, reader: &Arc<Mutex<Store>>) -> Vec<ChannelView> {
         let _g = self.gate.lock().await;
         {
@@ -705,9 +739,14 @@ impl Fetcher {
                 }
             }
         }
+        let start_gen = self.run_gen.load(std::sync::atomic::Ordering::SeqCst);
         let views = self.fetch_selected(store, reader, None).await;
-        *self.last_run.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some((now_ts(), views.clone()));
+        {
+            let mut last = self.last_run.lock().unwrap_or_else(|p| p.into_inner());
+            if self.run_gen.load(std::sync::atomic::Ordering::SeqCst) == start_gen {
+                *last = Some((now_ts(), views.clone()));
+            }
+        }
         views
     }
 
@@ -782,6 +821,8 @@ impl Fetcher {
                     // 反了:credentials() 先跑,隐藏的 App 型渠道每轮仍读本地文件 + 跑 AES
                     // + 查凭据管理器(扫描报告 P1-1)。
                     if hidden.iter().any(|h| h == def.id) {
+                        // 隐藏渠道立即移除重试表，防止已限流的隐藏渠道触发 1 Hz 空转（R3-P2-05）。
+                        self.channel_state().recovery.remove(def.id);
                         let mut v = placeholder(def);
                         v.has_key = if matches!(def.auth, AuthKind::Keyring | AuthKind::WebSession) {
                             let id = def.id.to_string();

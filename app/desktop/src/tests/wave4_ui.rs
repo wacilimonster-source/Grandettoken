@@ -36,6 +36,7 @@ fn vault_models_section_renders_priced_and_unpriced_states() {
             host: "4sapi.com".into(),
             base_url: "https://4sapi.com/v1".into(),
             has_price: true,
+            key_fp: String::new(),
             note: None,
             rows: vec![
                 VaultModelRow {

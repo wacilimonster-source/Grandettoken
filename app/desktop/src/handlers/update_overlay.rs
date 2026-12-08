@@ -115,20 +115,19 @@ impl DesktopApp {
                     return Ok(Task::none());
                 };
                 let version = st.version.clone();
-                let maintenance = match self.runtime.begin_maintenance() {
-                    Ok(maintenance) => maintenance,
-                    Err(e) => {
-                        self.toast(e, true);
-                        return Ok(Task::none());
-                    }
-                };
+                let rt = Arc::clone(&self.runtime);
+                let commander = Arc::clone(&self.commander);
+                let was_commander_active = self.commander.status().active;
                 self.update_phase = UpdatePhase::Downloading;
                 self.update_progress = Some((0, None));
                 self.update_msg = "正在下载并验签安装包…".into();
                 Task::perform(
                     async move {
-                        let prepared = maintenance.prepare_update(&version, &url, &sig).await?;
-                        prepared.launch_with(|path| {
+                        // 下载与验签阶段不占用 Maintenance 独占闸门（R1-P2-06），验签通过后再进入停服与安装。
+                        let path = rt.download_verified_update(&version, &url, &sig).await?;
+                        let maintenance = rt.begin_maintenance()?;
+                        let prepared = maintenance.prepare_downloaded_update(path).await?;
+                        let res = prepared.launch_with(|path| {
                             #[cfg(windows)]
                             {
                                 use std::os::windows::process::CommandExt;
@@ -164,7 +163,11 @@ impl DesktopApp {
                                     .map(|_| ())
                                     .map_err(|e| format!("启动安装包失败：{e}"))
                             }
-                        })
+                        });
+                        if res.is_err() && was_commander_active {
+                            let _ = tokio::task::spawn_blocking(move || commander.start()).await;
+                        }
+                        res
                     },
                     Msg::UpdateInstalled,
                 )
@@ -180,6 +183,7 @@ impl DesktopApp {
                     self.update_progress = None;
                     self.update_msg = e.clone();
                     self.toast(e, true);
+                    self.commander_snap = self.commander.status();
                     Task::none()
                 }
             },

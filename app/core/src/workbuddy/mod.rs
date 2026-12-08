@@ -927,6 +927,8 @@ pub struct StoredRefresh {
     pub refresh: Option<String>,
     /// accessToken 的过期时刻(epoch 毫秒)。0 = 老数据没记过,按"还能用"处理。
     pub expires_at_ms: i64,
+    /// 对应账号的 uin（空字符串表示老格式未记录；用于防止换号后旧续期槽位覆盖新号凭据，R3-P2-04）。
+    pub uin: String,
 }
 
 /// [`plan_tokens`] 的产出。
@@ -934,8 +936,8 @@ pub struct StoredRefresh {
 pub struct TokenPlan {
     /// 取数按这个顺序试(最可能活着的排最前)
     pub tokens: Vec<String>,
-    /// 续期成功、需要落库的(区域, 结果)
-    pub to_store: Vec<(bool, Refreshed)>,
+    /// 续期成功、需要落库的(区域, uin, 结果)
+    pub to_store: Vec<(bool, String, Refreshed)>,
     /// 续期失败的原因(如实记日志,不参与取数)
     pub refresh_fails: Vec<String>,
 }
@@ -972,16 +974,29 @@ pub fn plan_tokens(
         }
         match refresh(c) {
             Ok(new) => {
-                plan.to_store.push((c.is_global(), new.clone()));
+                plan.to_store.push((c.is_global(), c.uin.clone(), new.clone()));
                 push_unique(&mut plan.tokens, &new.access_token);
             }
             Err(e) => plan.refresh_fails.push(format!("{}: {e}", c.source)),
         }
     }
-    // ② 上次续期的成果:没过期才顶用(没记过期时刻的老数据按能用处理)
+    let live_uins: Vec<&str> = creds
+        .iter()
+        .map(|c| c.uin.trim())
+        .filter(|u| !u.is_empty())
+        .collect();
+    // ② 上次续期的成果：仅当 uin 与当前桌面端账号匹配（或无文件账号时）才排在文件凭据前（R3-P2-04）。
+    let mut deferred_legacy: Vec<&str> = Vec::new();
     for s in stored {
-        if s.expires_at_ms == 0 || now_ms < s.expires_at_ms {
+        if !(s.expires_at_ms == 0 || now_ms < s.expires_at_ms) {
+            continue;
+        }
+        let su = s.uin.trim();
+        if live_uins.is_empty() || (!su.is_empty() && live_uins.iter().any(|u| *u == su)) {
             push_unique(&mut plan.tokens, &s.access);
+        } else if su.is_empty() {
+            // 老格式未记 uin：退居文件凭据之后作为兜底，避免抢占新账号首位。
+            deferred_legacy.push(&s.access);
         }
     }
     // ③ 桌面端文件里现在还能用的(顺序已由 collect 排好:国内版优先、live 优先)
@@ -989,6 +1004,9 @@ pub fn plan_tokens(
         if !c.expired(now_ms) {
             push_unique(&mut plan.tokens, &c.access_token);
         }
+    }
+    for acc in deferred_legacy {
+        push_unique(&mut plan.tokens, acc);
     }
     plan
 }
@@ -1042,10 +1060,10 @@ pub(crate) fn desktop_tokens_from(now_ms: i64, region: Option<bool>, mut creds: 
         }
     }
     let plan = plan_tokens(now_ms, &stored, &creds, &refresh_with_cooldown);
-    for (global, new) in &plan.to_store {
+    for (global, uin, new) in &plan.to_store {
         let ttl = new.expires_in_sec.unwrap_or(REFRESH_FALLBACK_TTL_SEC).max(60);
         let exp = now_ms + ttl * 1000;
-        if let Err(e) = store_refreshed(*global, &new.access_token, new.refresh_token.as_deref(), exp) {
+        if let Err(e) = store_refreshed(*global, &new.access_token, new.refresh_token.as_deref(), exp, uin) {
             crate::diaglog::write_keyed(
                 "wb",
                 "refresh-store",
@@ -1189,28 +1207,31 @@ pub fn load_refreshed(region_global: bool) -> Option<StoredRefresh> {
     let refresh = it.next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     // 老格式(两行)没有第三行 → 0,判据里按"还能用"处理,不会把用户挡在门外
     let expires_at_ms = it.next().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
+    let uin = it.next().map(|s| s.trim().to_string()).unwrap_or_default();
     Some(StoredRefresh {
         global: region_global,
         access,
         refresh,
         expires_at_ms,
+        uin,
     })
 }
 
 /// 存续期结果(空 refresh 表示上游没轮换,沿用旧的)。
-/// 必须连过期时刻一起存:只存令牌本身的话,这份令牌过期后仍会顶在候选最前面,
-/// 每轮白打一次 401。
+/// 必须连过期时刻与 uin 一起存：防止过期令牌顶在最前或换号后旧号串入新号账本（R3-P2-04）。
 pub fn store_refreshed(
     region_global: bool,
     access: &str,
     refresh: Option<&str>,
     expires_at_ms: i64,
+    uin: &str,
 ) -> Result<(), String> {
     let payload = format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         access.trim(),
         refresh.unwrap_or("").trim(),
-        expires_at_ms
+        expires_at_ms,
+        uin.trim()
     );
     crate::secrets::set(refresh_slot(region_global), &payload)
 }

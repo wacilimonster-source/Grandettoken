@@ -206,19 +206,36 @@ impl Store {
     /// claim + 取数之后再读一次比增量 —— 纯读库,零网络请求。
     /// 读不到(该渠道从未成功取数)返回 None,调用方退化为"不核对"。
     pub fn latest_snapshot(&self, provider_id: &str) -> Result<Option<(i64, f64)>, String> {
-        self.conn
-            .query_row(
+        self.latest_snapshot_for(provider_id, None)
+    }
+
+    /// 按账号指纹（key_fp）取某渠道最新一条成功快照；未提供指纹时退化为整渠道最新快照（R1-P2-10）。
+    pub fn latest_snapshot_for(
+        &self,
+        provider_id: &str,
+        key_fp: Option<&str>,
+    ) -> Result<Option<(i64, f64)>, String> {
+        let fp = key_fp.map(str::trim).filter(|s| !s.is_empty());
+        let res = match fp {
+            Some(fp) => self.conn.query_row(
+                "SELECT ts, remaining FROM snapshots
+                 WHERE provider_id = ?1 AND key_fp = ?2 AND remaining IS NOT NULL
+                 ORDER BY ts DESC LIMIT 1",
+                params![provider_id, fp],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
+            ),
+            None => self.conn.query_row(
                 "SELECT ts, remaining FROM snapshots
                  WHERE provider_id = ?1 AND remaining IS NOT NULL
                  ORDER BY ts DESC LIMIT 1",
                 params![provider_id],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
-            )
-            .map(Some)
-            .or_else(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                e => Err(format!("读取最新快照失败: {e}")),
-            })
+            ),
+        };
+        res.map(Some).or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            e => Err(format!("读取最新快照失败: {e}")),
+        })
     }
 
     /// 某日窗口内最后一条**成功**快照的 (ts, remaining)。

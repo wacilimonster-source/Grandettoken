@@ -1,5 +1,6 @@
 //! 多 PC 端远程访问链接拉取：复用同步组 Gist + ETag 条件请求 + E2E 解密合并。
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -24,14 +25,36 @@ pub struct RemoteLinksSnapshot {
     pub pulled_at: i64,
     #[serde(skip_serializing)]
     pub etag: Option<String>,
+    #[serde(skip_serializing)]
+    pub gist_id: Option<String>,
+    #[serde(skip_serializing)]
+    pub key_epoch: u8,
     pub error: Option<String>,
 }
 
 impl AppRuntime {
+    /// 清空远程链接缓存并递增代际，避免切换/退出/轮换组后被在途 pull 覆盖（R3-P2-02）。
+    pub(crate) fn clear_remote_links_cache(&self) {
+        *lock_rw(&self.sync_flow.last_remote_fp) = None;
+        {
+            let mut cache = lock_rw(&self.sync_flow.remote_links_cache);
+            self.sync_flow
+                .remote_links_gen
+                .fetch_add(1, Ordering::SeqCst);
+            *cache = RemoteLinksSnapshot::default();
+        }
+        self.emit(RuntimeEvent::RemoteLinksUpdated);
+    }
+
     /// 读取内存中缓存的多端远程链接快照（供首页风险带与远程浮层零阻塞渲染）。
     pub fn cached_remote_links(&self) -> RemoteLinksSnapshot {
         let cfg = self.get_config();
         let mut snap = lock_rw(&self.sync_flow.remote_links_cache).clone();
+        if snap.gist_id.as_deref() != cfg.sync_relay_id.as_deref()
+            || snap.key_epoch != cfg.sync_key_epoch
+        {
+            snap = RemoteLinksSnapshot::default();
+        }
         snap.synced_group = cfg.sync_relay_id.is_some();
         snap.local_source = cfg.sync_source;
         snap
@@ -39,18 +62,37 @@ impl AppRuntime {
 
     /// 拉取同组所有 PC 的远程访问链接（`force = true` 跳过 ETag 强制重拉）。
     pub async fn sync_pull_remote_links(&self, force: bool) -> Result<RemoteLinksSnapshot, String> {
+        let gen = self.sync_flow.remote_links_gen.load(Ordering::SeqCst);
         let cfg = self.get_config();
         let Some(gist_id) = cfg.sync_relay_id.clone() else {
             let empty = RemoteLinksSnapshot {
                 synced_group: false,
                 ..Default::default()
             };
-            *lock_rw(&self.sync_flow.remote_links_cache) = empty.clone();
-            self.emit(RuntimeEvent::RemoteLinksUpdated);
+            let updated = {
+                let mut cache = lock_rw(&self.sync_flow.remote_links_cache);
+                if self.sync_flow.remote_links_gen.load(Ordering::SeqCst) == gen {
+                    *cache = empty.clone();
+                    true
+                } else {
+                    false
+                }
+            };
+            if updated {
+                self.emit(RuntimeEvent::RemoteLinksUpdated);
+            }
             return Ok(empty);
         };
         let (master, relay_id, _) = master_of(&cfg)?;
-        let prev = lock_rw(&self.sync_flow.remote_links_cache).clone();
+        let raw_prev = lock_rw(&self.sync_flow.remote_links_cache).clone();
+        // 仅当 gist_id 与 key_epoch 均匹配时才复用旧链接与 ETag（R3-P2-02）。
+        let same_group = raw_prev.gist_id.as_deref() == Some(gist_id.as_str())
+            && raw_prev.key_epoch == cfg.sync_key_epoch;
+        let prev = if same_group {
+            raw_prev
+        } else {
+            RemoteLinksSnapshot::default()
+        };
         let etag = if force { None } else { prev.etag.clone() };
         let token = github_token().ok();
         let client = GistClient::new(token).map_err(|e| format!("{}: {}", e.code, e.message))?;
@@ -68,12 +110,24 @@ impl AppRuntime {
             Ok(f) => f,
             Err(e) => {
                 let msg = format!("{}: {}", e.code, e.message);
-                let mut err_snap = prev;
-                err_snap.synced_group = true;
-                err_snap.local_source = cfg.sync_source;
-                err_snap.error = Some(msg.clone());
-                *lock_rw(&self.sync_flow.remote_links_cache) = err_snap;
-                self.emit(RuntimeEvent::RemoteLinksUpdated);
+                let updated = {
+                    let mut cache = lock_rw(&self.sync_flow.remote_links_cache);
+                    if self.sync_flow.remote_links_gen.load(Ordering::SeqCst) == gen {
+                        let mut err_snap = prev;
+                        err_snap.synced_group = true;
+                        err_snap.local_source = cfg.sync_source;
+                        err_snap.gist_id = Some(gist_id);
+                        err_snap.key_epoch = cfg.sync_key_epoch;
+                        err_snap.error = Some(msg.clone());
+                        *cache = err_snap;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if updated {
+                    self.emit(RuntimeEvent::RemoteLinksUpdated);
+                }
                 return Err(msg);
             }
         };
@@ -85,6 +139,8 @@ impl AppRuntime {
                 synced_group: true,
                 pulled_at: now,
                 etag: etag.or(prev.etag),
+                gist_id: Some(gist_id),
+                key_epoch: cfg.sync_key_epoch,
                 error: None,
             },
             FetchedSources::Loaded {
@@ -107,12 +163,24 @@ impl AppRuntime {
                     synced_group: true,
                     pulled_at: now,
                     etag,
+                    gist_id: Some(gist_id),
+                    key_epoch: cfg.sync_key_epoch,
                     error: None,
                 }
             }
         };
-        *lock_rw(&self.sync_flow.remote_links_cache) = next.clone();
-        self.emit(RuntimeEvent::RemoteLinksUpdated);
+        let updated = {
+            let mut cache = lock_rw(&self.sync_flow.remote_links_cache);
+            if self.sync_flow.remote_links_gen.load(Ordering::SeqCst) == gen {
+                *cache = next.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            self.emit(RuntimeEvent::RemoteLinksUpdated);
+        }
         Ok(next)
     }
 

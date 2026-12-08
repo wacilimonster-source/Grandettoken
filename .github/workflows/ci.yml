@@ -91,24 +91,28 @@ jobs:
         shell: pwsh
         run: |
           node build/check-tracked-artifacts.js --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node build/check-tracked-artifacts.js
 
       - name: file-size guard
         shell: pwsh
         run: |
           node build/check-file-size.js --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node build/check-file-size.js
 
       - name: UTF-8 encoding guard
         shell: pwsh
         run: |
           node build/check-encoding.js --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node build/check-encoding.js
 
       - name: Rust lock unwrap guard
         shell: pwsh
         run: |
           node build/check-lock-unwrap.js --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node build/check-lock-unwrap.js
 
       - name: Qoder expiry verifier self-test
@@ -122,5 +126,7 @@ jobs:
       - name: scan for credentials
         shell: pwsh
         run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw "scan-secrets self-test failed" }
           powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1
           if ($LASTEXITCODE -ne 0) { throw "credential-like strings found - see the HIT lines above" }

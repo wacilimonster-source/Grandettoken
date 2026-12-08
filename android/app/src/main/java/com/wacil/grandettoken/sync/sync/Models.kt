@@ -1,7 +1,13 @@
 package com.wacil.grandettoken.sync.sync
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 
 val SyncJson: Json = Json {
@@ -25,10 +31,33 @@ enum class CheckinStatus {
     @SerialName("unknown") Unknown,
 }
 
-@Serializable
+@Serializable(with = RemoteLinkKindSerializer::class)
 enum class RemoteLinkKind {
-    @SerialName("zcode") Zcode,
-    @SerialName("antigravity") Antigravity,
+    Zcode,
+    Antigravity,
+    Unknown,
+}
+
+object RemoteLinkKindSerializer : KSerializer<RemoteLinkKind> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("RemoteLinkKind", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: RemoteLinkKind) {
+        encoder.encodeString(
+            when (value) {
+                RemoteLinkKind.Zcode -> "zcode"
+                RemoteLinkKind.Antigravity -> "antigravity"
+                RemoteLinkKind.Unknown -> "unknown"
+            }
+        )
+    }
+
+    override fun deserialize(decoder: Decoder): RemoteLinkKind =
+        when (decoder.decodeString()) {
+            "zcode" -> RemoteLinkKind.Zcode
+            "antigravity" -> RemoteLinkKind.Antigravity
+            else -> RemoteLinkKind.Unknown
+        }
 }
 
 @Serializable

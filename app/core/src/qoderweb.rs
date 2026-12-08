@@ -315,12 +315,16 @@ pub fn parse_packs(body: &serde_json::Value) -> Option<Vec<CreditPack>> {
         obj
     };
 
+    let mut saw_empty_container = false;
     // ① summary + details 形状
     if let Some(details) = root
         .get("details")
         .or_else(|| root.get("Details"))
         .and_then(|v| v.as_array())
     {
+        if details.is_empty() {
+            saw_empty_container = true;
+        }
         let packs = packs_from_array(details);
         if !packs.is_empty() {
             return Some(packs);
@@ -330,6 +334,9 @@ pub fn parse_packs(body: &serde_json::Value) -> Option<Vec<CreditPack>> {
     // ② 任意像包列表的数组字段
     for key in ["packs", "items", "list", "packages", "records"] {
         if let Some(arr) = root.get(key).and_then(|v| v.as_array()) {
+            if arr.is_empty() {
+                saw_empty_container = true;
+            }
             let packs = packs_from_array(arr);
             if !packs.is_empty() {
                 return Some(packs);
@@ -342,7 +349,12 @@ pub fn parse_packs(body: &serde_json::Value) -> Option<Vec<CreditPack>> {
     collect_packs(body, MAX_DEPTH, &mut found);
     dedupe(&mut found);
     if found.is_empty() {
-        None
+        // 合法空包列表不能误判为 Unrecognized（R1-P2-12）。
+        if saw_empty_container {
+            Some(Vec::new())
+        } else {
+            None
+        }
     } else {
         found.sort_by_key(|p| p.expires_at);
         Some(found)

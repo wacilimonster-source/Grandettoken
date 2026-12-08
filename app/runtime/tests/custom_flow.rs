@@ -192,35 +192,33 @@ async fn custom_channel_probe_save_and_remove_keep_history_but_clear_live_state(
         "删除定义后，余额恢复缓存和密钥箱反查索引都必须清理"
     );
 
-    // 旧版留下的孤儿缓存不能随空号被新定义继承。
-    lock_rw(&runtime.store)
-        .set_setting(&restore_key, "old build recovery row")
-        .unwrap();
-    let reused = runtime
+    // 新定义分配单调递增新号，不再复用旧 id，彻底隔离历史余额与恢复缓存（R2-P2-10）。
+    let next_id = runtime
         .custom_add(ch, "replacement-fixture".into())
         .await
         .unwrap();
-    assert_eq!(reused, id);
-    assert_eq!(store.get_setting(&restore_key).unwrap(), None);
+    assert_ne!(next_id, id);
+    assert_eq!(next_id, "custom-2");
     assert_eq!(store.latest_snapshot(&id).unwrap(), Some((86_400, 42.5)));
+    assert_eq!(store.latest_snapshot(&next_id).unwrap(), None);
 
     // 清凭据失败不是定义删除失败，且其余清理仍要完成。
-    keys.fail_next_for_saved_key(&id);
-    secrets::link_set(&id, "qa-vault").unwrap();
+    keys.fail_next_for_saved_key(&next_id);
+    secrets::link_set(&next_id, "qa-vault").unwrap();
     lock_rw(&runtime.store)
-        .vault_ref_set(&id, "qa-vault")
+        .vault_ref_set(&next_id, "qa-vault")
         .unwrap();
     let warning = runtime
-        .custom_remove(id.clone())
+        .custom_remove(next_id.clone())
         .await
         .unwrap()
         .expect("partial success warning");
     assert!(warning.contains("fixture denied"), "{warning}");
     assert!(Config::try_load(&store).unwrap().custom_channels.is_empty());
-    assert_eq!(secrets::link_get(&id).unwrap(), None);
+    assert_eq!(secrets::link_get(&next_id).unwrap(), None);
     assert_eq!(store.vault_ref_pairs().unwrap(), Vec::new());
     assert_eq!(
-        secrets::channel_key(&id).unwrap().as_deref(),
+        secrets::channel_key(&next_id).unwrap().as_deref(),
         Some("replacement-fixture")
     );
 

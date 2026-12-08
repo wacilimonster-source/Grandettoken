@@ -64,6 +64,7 @@ impl AppRuntime {
                 .ok_or_else(|| "密钥箱条目不存在".to_string())?
         };
         let key = self.read_vault_secret(&vid).await?;
+        let key_fp = tokenscope_core::fetch::key_fp(&key);
         let adapter = detect_adapter(&item);
         let manual_ids = vault::parse_manual_models(&item.manual_models);
         let base_opt = effective_base_url(&item);
@@ -79,19 +80,21 @@ impl AppRuntime {
                 let same_adapter = cached.adapter == adapter;
                 let same_base = base_opt.as_deref().unwrap_or("") == cached.base_url
                     || adapter == VaultModelAdapter::FourSapi;
-                if fresh && same_adapter && same_base && manual_matches(&cached, &manual_ids) {
+                let same_key = !cached.key_fp.is_empty() && cached.key_fp == key_fp;
+                if fresh && same_adapter && same_base && same_key && manual_matches(&cached, &manual_ids) {
                     return Ok(cached);
                 }
             }
         }
 
-        let catalog = match base_opt {
+        let mut catalog = match base_opt {
             None => build_manual_only_catalog(&vid, adapter, now, &manual_ids),
             Some(base_url) => {
                 self.fetch_live_catalog(&item, &key, adapter, &base_url, &manual_ids, now)
                     .await?
             }
         };
+        catalog.key_fp = key_fp;
 
         let raw = serde_json::to_string(&catalog).map_err(|e| e.to_string())?;
         let store = Arc::clone(&self.store);
@@ -416,6 +419,7 @@ pub(crate) fn build_4sapi_catalog(
         host,
         base_url,
         has_price,
+        key_fp: String::new(),
         note: None,
         rows,
     }
@@ -456,6 +460,7 @@ pub(crate) fn build_id_catalog(
         host,
         base_url,
         has_price: false,
+        key_fp: String::new(),
         note,
         rows,
     }

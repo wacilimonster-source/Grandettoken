@@ -175,13 +175,7 @@ impl DesktopApp {
         self.sync.busy = true;
         let rt = Arc::clone(&self.runtime);
         Task::perform(
-            async move {
-                rt.sync_restore(id.clone()).await?;
-                Ok(tokenscope_runtime::sync_group::SyncRestoreResult {
-                    gist_id: id,
-                    has_local_source: true,
-                })
-            },
+            async move { rt.sync_restore(id).await },
             Msg::SyncRestored,
         )
     }

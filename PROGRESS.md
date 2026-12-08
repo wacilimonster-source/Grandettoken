@@ -1139,3 +1139,13 @@
 
 - 修复本地模型网关 Vertex 原生协议转换（`app/core/src/gateway_proto/vertex/request.rs`）：当客户端（如 SillyTavern 开场/空对话请求）发送的消息全部为 `system` 角色时，将最后一段系统提示自动提升为 `user` 轮次填入 `contents`，避免因 `contents` 为空被 Vertex 上游拒绝返回 400；补充多条/单条全 `system` 消息单元测试。
 - 版本号同步至 `0.4.5`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+
+## 2026-12-08 v0.4.6 / Android v0.1.16 全量代码审查 49 项缺陷修复与发版门禁加固
+
+- 更新链与升级安全：安装包下载改用独立 HTTP 客户端（15s 连接 / 60s 空闲读超时，解除 20s 总超时限制）；下载验签阶段移出 `Maintenance` 独占闸门；安装器启动失败后自动恢复网关与 Commander 并刷新界面状态；修复渠道自引用默认密钥箱条目时误删唯一密文的升级回归。
+- 网关协议与同步可靠性：修复 Anthropic 流式并行工具参数交错与 Responses 流 `reasoning` summary/raw 键冲突；关闭远程链接同步时不再静默吞掉撤销失败并同步刷新 UI 开关；远程链接缓存引入 `gist_id` / `key_epoch` / 原子代际与锁内校验，找回旧同步组透传真实 `has_local_source`；同步载荷跳过未配置渠道。
+- 账号归属、取数与性能：签到到账核对按实际写入的 `snapshots.key_fp` 隔离账号；自定义渠道编号持久化单调递增；模型缓存绑定密钥指纹；WorkBuddy 刷新槽位绑定 `uin` 防换号串账；密钥箱引用实时同步 SQLite 索引并过滤已失效冗余默认投影；接通 `CritAlert` 跌破红线通知；修复 Google Cloud 首页陈旧下限、Qoder 空积分包识别、4SAPI 停用态校验、自动发布复用内存快照、`invalidate` 在途代际锁内校验与隐藏渠道重试空转。
+- 网页登录、签到与交互：交互登录窗默认置顶；Google Cloud 交互登录放开切号；WorkBuddy 复登清除当天 `auth` 封锁；清除登录与换号同步清理 WebView2 profile；豆包登录窗统一桌面 UA；登录收尾实打接口探活；修复 Qoder 往期已结束 `CLAIMED` 活动误判与 `activity_state` 写入、`config_broken` 签到闸门、“全部签到”统计口径、Antigravity 首页仅按 Gemini 窗判限流，以及形态切换关闭远程浮层与无焦点 Enter 误激活。
+- Android（`android-v0.1.16`）与工程门禁：单条坏链接或未来未知枚举类型仅跳过该条不拖垮整源；`retainMissing` 仅保留失败与水位跳过来源；Keystore 失效自动重建 alias 并收敛刷新状态；修复 CI `--self-test` 退出码掩盖、纯文档提交接入跨平台凭据扫描与 UTF-8 自检、`CARGO_TARGET_DIR` 解析、先跑门禁再加载 `GH_TOKEN` 及文档同步。
+- 版本号同步至桌面 `0.4.6`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）、Android `0.1.16`。

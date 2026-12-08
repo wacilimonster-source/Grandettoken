@@ -173,20 +173,44 @@ impl DesktopApp {
         Task::perform(
             async move {
                 let mut ok = 0;
+                let mut skipped = 0;
                 let mut failed = Vec::new();
                 for id in ids {
                     let name = channel_name(&id);
                     match rt.checkin_now(&id, &version).await {
-                        Ok(_) => ok += 1,
+                        Ok(out) => match out {
+                            tokenscope_core::checkin::Outcome::Claimed(_)
+                            | tokenscope_core::checkin::Outcome::Confirming(_)
+                            | tokenscope_core::checkin::Outcome::Already(_) => ok += 1,
+                            tokenscope_core::checkin::Outcome::Inactive(_)
+                            | tokenscope_core::checkin::Outcome::Manual(_) => skipped += 1,
+                            tokenscope_core::checkin::Outcome::AuthNeeded => {
+                                failed.push(format!("{name}: 需重新登录"))
+                            }
+                            tokenscope_core::checkin::Outcome::Retry(m)
+                            | tokenscope_core::checkin::Outcome::Failed(m)
+                            | tokenscope_core::checkin::Outcome::BadShape(m) => {
+                                failed.push(format!("{name}: {m}"))
+                            }
+                        },
+                        Err(tokenscope_runtime::checkin_run::CheckinError::Gate(_)) => {
+                            skipped += 1;
+                        }
                         Err(e) => failed.push(format!("{name}: {}", e.message())),
                     }
                 }
                 if failed.is_empty() {
-                    Ok(format!("{ok} 个渠道签到完成"))
-                } else if ok == 0 {
+                    if ok == 0 && skipped > 0 {
+                        Ok(format!("{skipped} 个渠道已跳过/无需重复签到"))
+                    } else if skipped > 0 {
+                        Ok(format!("{ok} 个渠道签到完成，{skipped} 个已跳过"))
+                    } else {
+                        Ok(format!("{ok} 个渠道签到完成"))
+                    }
+                } else if ok == 0 && skipped == 0 {
                     Err(failed.join("；"))
                 } else {
-                    Ok(format!("{ok} 个完成；失败：{}", failed.join("；")))
+                    Ok(format!("{ok} 个完成，{skipped} 个跳过；失败：{}", failed.join("；")))
                 }
             },
             Msg::CheckinDone,

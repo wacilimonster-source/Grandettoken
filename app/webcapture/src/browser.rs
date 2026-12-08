@@ -106,7 +106,10 @@ fn prepare(mode: CaptureMode, request: &CaptureRequest) -> Result<(), String> {
         )
         .with_inner_size(tao::dpi::LogicalSize::new(980.0, 760.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 480.0));
-    if !mode.is_interactive() {
+    if mode.is_interactive() {
+        // 主面板默认置顶，交互登录窗必须置顶以免被主面板遮挡（R2-P2-01）。
+        window_builder = window_builder.with_always_on_top(true);
+    } else {
         // 后台刷新没有用户可操作；窗口必须不可见，绝不能在桌面弹出来。
         window_builder = window_builder.with_visible(false);
     }
@@ -140,6 +143,9 @@ fn prepare(mode: CaptureMode, request: &CaptureRequest) -> Result<(), String> {
         });
     if let Some(script) = &request.inject_script {
         builder = builder.with_initialization_script(script);
+    }
+    if let Some(ua) = &request.user_agent {
+        builder = builder.with_user_agent(ua);
     }
     let webview = builder
         .build(&window)

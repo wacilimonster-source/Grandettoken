@@ -46,6 +46,7 @@ pub struct SyncFlow {
     pub publish: AsyncMutex<()>,
     pub last_remote_fp: std::sync::Mutex<Option<String>>,
     pub remote_links_cache: std::sync::Mutex<remote_pull::RemoteLinksSnapshot>,
+    pub remote_links_gen: std::sync::atomic::AtomicU64,
 }
 
 pub(crate) fn oauth_client_id(cfg: &tokenscope_core::config::Config) -> String {
@@ -181,6 +182,7 @@ impl AppRuntime {
             c.sync_github_login = Some(login.clone()); c.sync_github_user_id = Some(user_id);
         })
         .await?;
+        self.clear_remote_links_cache();
         Ok(SyncCreateResult {
             gist_id: outcome.gist_id,
             sync_code: outcome.code_text,
@@ -257,6 +259,7 @@ impl AppRuntime {
             c.sync_github_login = Some(login.clone()); c.sync_github_user_id = Some(user_id);
         })
         .await?;
+        self.clear_remote_links_cache();
         Ok(SyncCreateResult {
             gist_id,
             sync_code: code.encode(),
@@ -344,7 +347,11 @@ impl AppRuntime {
             .clone()
             .ok_or_else(|| "同步组缺少本机来源".to_string())?;
         let token = github_token()?;
-        let views = self.get_channels(false).await;
+        // 自动发布优先复用最近一轮内存视图，避免托盘驻留时绕过 idle 降载每分钟强制全量取数（R1-P2-30）。
+        let views = match self.fetcher.last_views() {
+            Some(v) => v,
+            None => self.get_channels(false).await,
+        };
         let snapshot = {
             let store = lock_rw(&self.store);
             build_for(&cfg, &views, &store, &source)?
@@ -405,9 +412,7 @@ impl AppRuntime {
             c.sync_next_allowed_at = None;
         })
         .await?;
-        *lock_rw(&self.sync_flow.last_remote_fp) = None;
-        *lock_rw(&self.sync_flow.remote_links_cache) = RemoteLinksSnapshot::default();
-        self.emit(crate::RuntimeEvent::RemoteLinksUpdated);
+        self.clear_remote_links_cache();
         if let Some(source) = cfg.sync_source.as_deref() {
             sync::publish::clear_state(&lock_rw(&self.store), source)
                 .map_err(|e| format!("已退出同步组，但清理发布状态失败：{}", e.message))?;

@@ -109,6 +109,9 @@ impl AppRuntime {
         id: &str,
         app_version: &str,
     ) -> Result<Outcome, CheckinError> {
+        if self.config_broken.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(CheckinError::Gate("配置文件损坏，请先修复配置后再签到".into()));
+        }
         let def = checkin::find(id).ok_or_else(|| CheckinError::Gate(format!("未知签到渠道: {id}")))?;
         let now = now_ts();
         let today = cycle_day_of(id, now);
@@ -175,11 +178,14 @@ impl AppRuntime {
         self.record_activity(id, &out, status_body.as_ref(), now).await;
 
         let mut arrival_base = None;
+        let cred_fp = self.fetcher.current_scope(def.id);
         if let Outcome::Retry(m) = &out {
             if m == "ready" || m.starts_with("ready:") {
                 let claim_id = checkin::ready_claim_id(m).filter(|s| !s.is_empty());
-                arrival_base = Self::with_store(self.read_store.clone(), |s| {
-                    s.latest_snapshot(def.id).map_err(|e| e.to_string())
+                let fp_base = cred_fp.clone();
+                arrival_base = Self::with_store(self.read_store.clone(), move |s| {
+                    s.latest_snapshot_for(def.id, fp_base.as_deref())
+                        .map_err(|e| e.to_string())
                 })
                 .await
                 .ok()
@@ -207,8 +213,10 @@ impl AppRuntime {
             let _ = self.refresh_now(app_version).await;
             if let Some((base_at, base_bal)) = arrival_base {
                 let mut a = ArrivalInfo::start(base_bal, base_at, today.clone());
-                let snap = Self::with_store(self.read_store.clone(), |s| {
-                    s.latest_snapshot(def.id).map_err(|e| e.to_string())
+                let fp_after = cred_fp.clone();
+                let snap = Self::with_store(self.read_store.clone(), move |s| {
+                    s.latest_snapshot_for(def.id, fp_after.as_deref())
+                        .map_err(|e| e.to_string())
                 })
                 .await
                 .ok()
@@ -324,7 +332,12 @@ impl AppRuntime {
     }
 
     async fn checkin_tick_once(self: &Arc<Self>, app_version: &str) {
-        if self.maintenance.maintenance() { return; }
+        // 维护态或配置损坏保护态（无法落盘闸门）下暂停自动签到循环，防止高频轰炸上游（R2-P2-11）。
+        if self.maintenance.maintenance()
+            || self.config_broken.load(Ordering::Relaxed)
+        {
+            return;
+        }
         // 只读监测与自动领取分开：auto=false 的渠道也要发现可领活动。
         for def in checkin::CHECKINS {
             let _ = self.monitor_channel_activity(def).await;
@@ -416,8 +429,10 @@ impl AppRuntime {
         for id in pending {
             let today = cycle_day_of(&id, now);
             let id_for_store = id.clone();
+            let fp = self.fetcher.current_scope(&id);
             let Some((_, bal)) = Self::with_store(self.read_store.clone(), move |s| {
-                s.latest_snapshot(&id_for_store).map_err(|e| e.to_string())
+                s.latest_snapshot_for(&id_for_store, fp.as_deref())
+                    .map_err(|e| e.to_string())
             })
             .await
             .ok()

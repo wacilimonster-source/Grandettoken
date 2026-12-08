@@ -124,9 +124,16 @@ impl AppRuntime {
             _ => None,
         };
         let mut request = self.capture_request(mode, account.as_deref());
-        if switch && matches!(mode, CaptureMode::Qoder | CaptureMode::QoderCn) {
-            request.inject_script = Some(QODER_SWITCH_CLEAR_SCRIPT.into());
-            // profile 只属于该区域；整目录清掉才能让旧 Cookie 彻底失效。
+        if switch
+            && matches!(
+                mode,
+                CaptureMode::Qoder | CaptureMode::QoderCn | CaptureMode::Workbuddy | CaptureMode::Doubao
+            )
+        {
+            if matches!(mode, CaptureMode::Qoder | CaptureMode::QoderCn) {
+                request.inject_script = Some(QODER_SWITCH_CLEAR_SCRIPT.into());
+            }
+            // profile 只属于该区域/渠道；整目录清掉才能让旧 Cookie 彻底失效（R2-P2-04）。
             match std::fs::remove_dir_all(&request.profile_dir) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -206,6 +213,32 @@ impl AppRuntime {
         let Some(credential) = credential else {
             return Err("登录完成，但没有读到可用的会话 Cookie".into());
         };
+        // 登录收尾真打接口校验会话有效性，避免旧 Cookie 误报“登录成功”（R2-P2-06）。
+        match mode {
+            CaptureMode::Qoder | CaptureMode::QoderCn => {
+                match self.fetcher.probe_qoder_web(id, &credential).await {
+                    tokenscope_core::fetch::QoderWebProbe::Packed
+                    | tokenscope_core::fetch::QoderWebProbe::Unrecognized(_) => {}
+                    tokenscope_core::fetch::QoderWebProbe::Rejected => {
+                        return Err("登录态被平台拒绝，请重新登录".into());
+                    }
+                    tokenscope_core::fetch::QoderWebProbe::Failed(detail) => {
+                        return Err(format!("验证登录态失败：{detail}"));
+                    }
+                }
+            }
+            CaptureMode::Workbuddy | CaptureMode::Doubao => {
+                if let Some(def) = tokenscope_core::providers::PROVIDERS
+                    .iter()
+                    .find(|p| p.id == id)
+                {
+                    if !self.fetcher.probe(def, &credential).await {
+                        return Err("登录态校验未通过，请确认账号已登录且有效".into());
+                    }
+                }
+            }
+            _ => {}
+        }
         let now = tokenscope_core::fetch::now_ts();
         let sealed = seal_session(&credential, now)?;
         let key = format!("{WEB_SESSION_KEY}:{id}");
@@ -227,6 +260,22 @@ impl AppRuntime {
         })
         .await
         .map_err(|e| format!("保存网页会话失败: {e}"))??;
+        // WorkBuddy 网页复登成功后清除当天 auth 封锁，允许当天立即重新签到（R2-P2-03）。
+        if mode == CaptureMode::Workbuddy {
+            let _ = self
+                .save_config_off_main(|live| {
+                    if let Some(entry) = live.checkin.get_mut("workbuddy") {
+                        if entry.last_code.as_deref() == Some("auth") {
+                            entry.last_code = None;
+                            entry.last_day = None;
+                            entry.next_try_at = None;
+                            entry.last_alert_key = None;
+                            entry.last_message = None;
+                        }
+                    }
+                })
+                .await;
+        }
         Ok(())
     }
 
@@ -253,6 +302,7 @@ impl AppRuntime {
             result_prefix: None,
             auth_redirect_prefixes: Vec::new(),
             window_title: None,
+            user_agent: None,
         };
         match mode {
             CaptureMode::Workbuddy => {
@@ -268,6 +318,7 @@ impl AppRuntime {
             CaptureMode::Doubao => {
                 request.login_url = format!("https://{}/chat/", weblogin::DOUBAO_HOST);
                 request.window_title = Some("登录豆包".into());
+                request.user_agent = Some(tokenscope_core::doubao::app_ua().to_string());
                 request.required_cookie_names = weblogin::DOUBAO_SESSION_COOKIES
                     .into_iter()
                     .map(str::to_owned)
@@ -321,6 +372,19 @@ impl AppRuntime {
         let store = lock_rw(&self.read_store);
         web_session_present(&store, id)
     }
+}
+
+/// 清除指定网页登录渠道的 WebView2 profile 目录，确保退出/换号时旧 Cookie 彻底失效（R2-P2-04）。
+pub(crate) fn clear_web_profile_dir(id: &str) {
+    let mode = match id {
+        "workbuddy" => CaptureMode::Workbuddy,
+        "doubao" => CaptureMode::Doubao,
+        "qoder" => CaptureMode::Qoder,
+        "qoder-cn" => CaptureMode::QoderCn,
+        _ => return,
+    };
+    let dir = capture_root().join(capture_profile_key(mode));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn capture_root() -> PathBuf {

@@ -154,8 +154,11 @@ impl AppRuntime {
 
     /// 与原版一致：启动后自动拉起上次保存的网关配置，失败写入启动错误。
     pub fn spawn_gateway_autostart(self: &Arc<Self>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
         let rt = Arc::clone(self);
-        tokio::spawn(async move {
+        handle.spawn(async move {
             let Ok(g) = rt.gateway() else { return };
             let (port, lan, auth) = {
                 let inner = gw_lock(&g.inner);
@@ -395,6 +398,7 @@ impl AppRuntime {
     pub async fn gateway_shutdown(&self) {
         if let Ok(g) = self.gateway() {
             let _ = g.shutdown().await;
+            self.set_gateway_running(false);
         }
     }
 }

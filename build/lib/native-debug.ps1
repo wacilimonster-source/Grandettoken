@@ -10,7 +10,7 @@ function Assert-CdpPortAvailable([int]$CdpPort) {
 
 function Assert-NoRunningInstance {
   param([scriptblock]$ProcessProbe = {
-    Get-Process -Name @('Grandettoken', 'tokenscope') -ErrorAction SilentlyContinue
+    Get-Process -Name @('Grandettoken', 'tokenscope', 'tokenscope-desktop') -ErrorAction SilentlyContinue
   })
   $procs = @(& $ProcessProbe)
   if ($procs.Count -gt 0) {
@@ -21,16 +21,16 @@ function Assert-NoRunningInstance {
 
 function Resolve-NativeDebugExe([string]$Exe) {
   if (-not $Exe) {
-    $tauriDir = Join-Path (Split-Path -Parent $script:NativeDebugBuildDir) 'app\src-tauri'
+    $desktopDir = Join-Path (Split-Path -Parent $script:NativeDebugBuildDir) 'app\desktop'
     $prevTargetDir = $env:CARGO_TARGET_DIR
     $targetDir = if ($prevTargetDir) { $prevTargetDir } else { 'target' }
-    if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $tauriDir $targetDir }
+    if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $desktopDir $targetDir }
     $targetDir = [IO.Path]::GetFullPath($targetDir)
     $prevEap = $ErrorActionPreference
     try {
       $env:CARGO_TARGET_DIR = $targetDir
       $ErrorActionPreference = 'Continue'
-      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:NativeDebugBuildDir 'build.ps1') build | Out-Host
+      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:NativeDebugBuildDir 'build-native.ps1') | Out-Host
       $buildExit = $LASTEXITCODE
     } finally {
       $ErrorActionPreference = $prevEap
@@ -38,8 +38,7 @@ function Resolve-NativeDebugExe([string]$Exe) {
     }
     if ($buildExit -ne 0) { throw "Native debug build failed (exit $buildExit)." }
     if ($env:CARGO_BUILD_TARGET) { $targetDir = Join-Path $targetDir $env:CARGO_BUILD_TARGET }
-    # Plain cargo build produces tokenscope.exe. The bundled Grandettoken.exe can be older.
-    $Exe = Join-Path $targetDir 'release\tokenscope.exe'
+    $Exe = Join-Path $targetDir 'release\tokenscope-desktop.exe'
   }
   if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "App binary not found: $Exe" }
   return (Get-Item -LiteralPath $Exe).FullName

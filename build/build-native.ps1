@@ -27,22 +27,29 @@ if ($RunTests) {
 }
 
 $desktopDir = Join-Path $repoRoot 'app\desktop'
+$targetRoot = if ($env:CARGO_TARGET_DIR) {
+    if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { Join-Path $desktopDir $env:CARGO_TARGET_DIR }
+} else {
+    Join-Path $desktopDir 'target'
+}
+$targetRoot = [IO.Path]::GetFullPath($targetRoot)
+if ($env:CARGO_BUILD_TARGET) { $targetRoot = Join-Path $targetRoot $env:CARGO_BUILD_TARGET }
 Push-Location $desktopDir
 try {
+    $profileDir = if ($DebugBuild) { 'debug' } else { 'release' }
     if ($DebugBuild) {
         Write-Host "==> cargo build (debug)" -ForegroundColor Cyan
         cargo build
-        $exe = Join-Path $desktopDir 'target\debug\tokenscope-desktop.exe'
     } else {
         Write-Host "==> cargo build --release" -ForegroundColor Cyan
         cargo build --release
-        $exe = Join-Path $desktopDir 'target\release\tokenscope-desktop.exe'
     }
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    $outDir = Join-Path $targetRoot $profileDir
+    $exe = Join-Path $outDir 'tokenscope-desktop.exe'
     # wry/webview2-com loads WebView2Loader.dll dynamically; it must sit next to the exe
     # or the process exits with 0xC0000135 before any UI appears.
-    $buildDir = Join-Path $desktopDir 'target\release\build'
-    if ($DebugBuild) { $buildDir = Join-Path $desktopDir 'target\debug\build' }
+    $buildDir = Join-Path $outDir 'build'
     $loader = Get-ChildItem $buildDir -Recurse -Filter WebView2Loader.dll -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -match '[\\/]x64[\\/]' } | Select-Object -First 1
     if (-not $loader) { throw "WebView2Loader.dll not found in webview2-com-sys build output" }

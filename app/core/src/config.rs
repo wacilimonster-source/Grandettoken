@@ -288,7 +288,7 @@ impl Default for Config {
             model_show_all: false,
             checkin: default_checkins(),
             checkin_notify: true,
-            notify_on_crit: false,
+            notify_on_crit: true,
             sound_on: false,
             custom_channels: Vec::new(),
             peek_on_click: true,

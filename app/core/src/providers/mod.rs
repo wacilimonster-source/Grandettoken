@@ -163,6 +163,10 @@ fn path<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Value> {
 pub fn extract_4sapi(body: &Value) -> FetchResult {
     const RATE: f64 = 500_000.0;
 
+    // 两者任一显式为 false 就是业务失败；主路径与兜底分支统一校验（R1-P2-13）。
+    let code_ok = body.get("code").and_then(|c| c.as_bool()).unwrap_or(true);
+    let active_ok = path(body, &["is_active"]).and_then(|c| c.as_bool()).unwrap_or(true);
+
     let granted = path(body, &["data", "total_granted"]).and_then(num);
     let available = path(body, &["data", "total_available"]).and_then(num);
 
@@ -179,12 +183,15 @@ pub fn extract_4sapi(body: &Value) -> FetchResult {
             .find_map(|k| body.get(*k).and_then(num))
             .or_else(|| path(body, &["quota", "remaining"]).and_then(num));
         let remaining = points.map(|v| round2(v / RATE)).filter(|v| *v <= 100_000.0);
+        let biz_ok = code_ok && active_ok;
         return FetchResult {
-            valid: remaining.is_some(),
+            valid: biz_ok && remaining.is_some(),
             kind: Kind::Amount,
             remaining,
             unit: "CNY".into(),
-            error: if remaining.is_some() {
+            error: if !biz_ok {
+                Some("平台返回业务失败或账户已停用".into())
+            } else if remaining.is_some() {
                 None
             } else if ambiguous.is_some() {
                 Some("余额字段单位无法确定(积分还是元?),本次不显示".into())
@@ -200,12 +207,6 @@ pub fn extract_4sapi(body: &Value) -> FetchResult {
     let used = path(body, &["data", "total_used"])
         .and_then(num)
         .unwrap_or((granted - available).max(0.0));
-
-    // 两者任一显式为 false 就是业务失败。之前写成 `||`,而正常响应里没有
-    // is_active,右侧恒为 true —— 整个表达式永远为真,`code:false` 被吞掉,
-    // 失败会被当成成功渲染出来。
-    let code_ok = body.get("code").and_then(|c| c.as_bool()).unwrap_or(true);
-    let active_ok = path(body, &["is_active"]).and_then(|c| c.as_bool()).unwrap_or(true);
 
     // 「无限额度」在部分部署里写成 0 / -1 标记,直接换算会产出 ¥-0.00 这种负余额
     // (报告 P2-26):进度条拿到负分子、排序与告警色跟着错。

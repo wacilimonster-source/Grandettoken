@@ -85,6 +85,9 @@ pub struct CaptureRequest {
     pub auth_redirect_prefixes: Vec<String>,
     #[serde(default)]
     pub window_title: Option<String>,
+    /// 可选覆盖 WebView2 User-Agent（豆包需与取数侧桌面 UA 一致，R2-P2-05）。
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 fn default_timeout_sec() -> u64 {
@@ -309,6 +312,7 @@ mod tests {
             result_prefix: None,
             auth_redirect_prefixes: Vec::new(),
             window_title: None,
+            user_agent: None,
         };
         let encoded = serde_json::to_string(&req).expect("encode req");
         let decoded: CaptureRequest = serde_json::from_str(&encoded).expect("decode req");

@@ -69,6 +69,7 @@ fn opencode_go_protocol_endpoints_and_vault_models_state_isolation() {
         host: "fresh.example".into(),
         base_url: "https://fresh.example/v1".into(),
         has_price: false,
+        key_fp: String::new(),
         note: None,
         rows: vec![VaultModelRow {
             id: "fresh-model".into(),

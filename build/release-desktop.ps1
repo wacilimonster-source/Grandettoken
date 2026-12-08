@@ -40,14 +40,15 @@ function Invoke-Preflight {
   Assert-TagFree $tag $head
   $notes = Join-Path (Get-StageDir "release-$tag") 'release-notes.md'
   Invoke-Store @('notes', $script:Root, 'desktop', $version, '--out', $notes)
-  Initialize-GitHubAuth
-  $latest = Get-NativeText 'gh latest' { gh api "repos/$($script:Config.distribution)/releases/latest" --jq .tag_name }
-  if ($latest -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt [version]$version) { throw "GitHub Latest $latest is newer than $version" }
   Use-Toolchain $channel.toolchain | Out-Null
   $key = Expand-ConfigPath $channel.signingKey
   if (-not (Test-Path -LiteralPath $key)) { throw "updater signing key missing: $key" }
+  # Run all gates before loading GH_TOKEN so child processes do not inherit GitHub credentials (R1-P2-22).
   Write-Step 'gates'
   Invoke-Native 'run-gates' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run-gates.ps1') }
+  Initialize-GitHubAuth
+  $latest = Get-NativeText 'gh latest' { gh api "repos/$($script:Config.distribution)/releases/latest" --jq .tag_name }
+  if ($latest -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt [version]$version) { throw "GitHub Latest $latest is newer than $version" }
   Set-Content -LiteralPath (Get-GateMarker 'desktop' $head) -Value (Get-Date -Format o) -Encoding ascii
   Write-Host "preflight passed for $head"
 }
@@ -66,7 +67,14 @@ function Invoke-Build {
 
   # Build pure-Rust native desktop binary + adjacent WebView2Loader.dll.
   Invoke-Native 'build-native' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-native.ps1') }
-  $desktopRel = Join-Path $desktopDir 'target\release'
+  $targetRoot = if ($env:CARGO_TARGET_DIR) {
+    if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { Join-Path $desktopDir $env:CARGO_TARGET_DIR }
+  } else {
+    Join-Path $desktopDir 'target'
+  }
+  $targetRoot = [IO.Path]::GetFullPath($targetRoot)
+  if ($env:CARGO_BUILD_TARGET) { $targetRoot = Join-Path $targetRoot $env:CARGO_BUILD_TARGET }
+  $desktopRel = Join-Path $targetRoot 'release'
   $nativeExe = Join-Path $desktopRel 'tokenscope-desktop.exe'
   $nativeDll = Join-Path $desktopRel 'WebView2Loader.dll'
   $iconSrc = Join-Path $desktopDir 'icons\icon.ico'
@@ -86,7 +94,7 @@ function Invoke-Build {
   }
   if (-not $makensis) { throw 'makensis.exe not found (install NSIS or Tauri NSIS cache)' }
 
-  $nsis = Join-Path $desktopDir 'target\release\bundle\nsis'
+  $nsis = Join-Path $desktopRel 'bundle\nsis'
   New-Item -ItemType Directory -Force -Path $nsis | Out-Null
   $exePath = Join-Path $nsis $exe
   Remove-Item -LiteralPath $exePath, "$exePath.sig" -Force -ErrorAction SilentlyContinue

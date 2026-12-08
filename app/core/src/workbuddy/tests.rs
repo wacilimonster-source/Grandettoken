@@ -268,7 +268,7 @@ fn expired_live_credential_reaches_the_refresh_step() {
     assert_eq!(tried.get(), 1, "该发起一次续期");
     assert_eq!(plan.tokens[0], "fresh-tok", "续来的排最前");
     assert_eq!(plan.to_store.len(), 1, "续期结果该落库");
-    assert_eq!(plan.to_store[0].1.refresh_token.as_deref(), Some("rt2"));
+    assert_eq!(plan.to_store[0].2.refresh_token.as_deref(), Some("rt2"));
     assert!(plan.refresh_fails.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -315,6 +315,7 @@ fn stored_refresh_is_dropped_once_expired() {
         access: format!("tok-{exp}"),
         refresh: None,
         expires_at_ms: exp,
+        uin: String::new(),
     };
     let none = &|_: &DesktopCredential| -> Result<Refreshed, String> { Err("不该被调".into()) };
     let p = plan_tokens(now, &[st(0), st(now + 1000)], &[], none);

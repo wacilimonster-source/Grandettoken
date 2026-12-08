@@ -180,6 +180,8 @@ pub struct VaultModelCatalog {
     pub base_url: String,
     pub has_price: bool,
     #[serde(default)]
+    pub key_fp: String,
+    #[serde(default)]
     pub note: Option<String>,
     pub rows: Vec<VaultModelRow>,
 }

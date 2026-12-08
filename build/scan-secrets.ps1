@@ -29,7 +29,8 @@ $nameAllowRel = @('\build\scan-secrets.ps1', '\app\core\src\secrets.rs')
 
 function Get-KeyNameReason([string]$name, [string]$rel) {
   if (-not $name) { return $null }
-  if ($nameAllowRel -contains $rel) { return $null }
+  $normRel = if ($rel) { $rel.Replace('/', '\') } else { '' }
+  if ($nameAllowRel -contains $normRel) { return $null }
   # *.pub carries public material only (id_ed25519.pub, minisign.pub): never a leak
   if ($name -match '(?i)\.pub$') { return $null }
   $ext = [System.IO.Path]::GetExtension($name).ToLowerInvariant()
@@ -59,12 +60,13 @@ if (-not $files) {
   Write-Host 'warn  git ls-files unavailable - falling back to a recursive walk'
   $files = Get-ChildItem $root -Recurse -File -EA SilentlyContinue |
     Where-Object {
-      $rel = $_.FullName.Replace($root, '')
-      $_.FullName -notmatch '\\target\\' -and
-      $_.FullName -notmatch '\\dl\\' -and
-      $_.FullName -notmatch '\\mingw64\\' -and
-      $_.FullName -notmatch '\\node_modules\\' -and
-      $_.FullName -notmatch '\\\.git\\' -and
+      $normFull = $_.FullName.Replace('/', '\')
+      $rel = $normFull.Replace($root.Replace('/', '\'), '')
+      $normFull -notmatch '\\target\\' -and
+      $normFull -notmatch '\\dl\\' -and
+      $normFull -notmatch '\\mingw64\\' -and
+      $normFull -notmatch '\\node_modules\\' -and
+      $normFull -notmatch '\\\.git\\' -and
       ((Get-KeyNameReason $_.Name $rel) -or
        $_.Extension -in @('.rs', '.js', '.json', '.toml', '.html', '.css', '.ps1', '.md', '.txt', '.yml', '.yaml'))
     }
@@ -181,6 +183,30 @@ if ($SelfTest) {
     Write-Host 'FAIL self-test: .dpapi file was not flagged'
     exit 1
   }
+  if (Get-KeyNameReason 'scan-secrets.ps1' '/build/scan-secrets.ps1') {
+    Write-Host 'FAIL self-test: POSIX relative path allowlist failed'
+    exit 1
+  }
+  # Verify explicit UTF-8 file read catches an sk- token adjacent to multibyte CJK text (R1-P2-24).
+  $tmpUtf8 = Join-Path ([System.IO.Path]::GetTempPath()) ("scan-secrets-utf8-{0}.txt" -f [guid]::NewGuid().ToString('N'))
+  try {
+    $cjk = ([char]0x4E2D) + ([char]0x6587) + ([char]0x5BC6) + ([char]0x94A5)
+    $fakeSk = 'sk-' + 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'
+    [System.IO.File]::WriteAllText($tmpUtf8, ($cjk + ' ' + $fakeSk), [System.Text.UTF8Encoding]::new($false))
+    $readBack = [System.IO.File]::ReadAllText($tmpUtf8, [System.Text.UTF8Encoding]::new($false))
+    $skCaught = $false
+    foreach ($p in $patterns) {
+      foreach ($m in [regex]::Matches($readBack, $p)) {
+        if (-not (Test-KnownFixture $m.Value $readBack $m.Index)) { $skCaught = $true }
+      }
+    }
+    if (-not $skCaught) {
+      Write-Host 'FAIL self-test: UTF-8 multibyte + sk- token was not flagged'
+      exit 1
+    }
+  } finally {
+    Remove-Item -LiteralPath $tmpUtf8 -Force -ErrorAction SilentlyContinue
+  }
   Write-Host 'PASS scan-secrets self-test'
   exit 0
 }
@@ -231,8 +257,8 @@ foreach ($f in $files) {
     $hits++
   }
 
-  # (b) content checks
-  $c = Get-Content $full -Raw -EA SilentlyContinue
+  # (b) content checks (explicit UTF-8 read so PS 5.1 does not corrupt multibyte chars into ANSI and miss sk- tokens; R1-P2-24)
+  $c = try { [System.IO.File]::ReadAllText($full, [System.Text.UTF8Encoding]::new($false)) } catch { $null }
   if (-not $c) { continue }
   foreach ($p in $patterns) {
     foreach ($m in [regex]::Matches($c, $p)) {

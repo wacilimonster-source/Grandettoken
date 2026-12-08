@@ -12,7 +12,7 @@
 
 | 项目 | 登记名称 | 共用内容 | 项目自留内容 |
 |---|---|---|---|
-| 桌面端(`desktop`) | `tauri2-gnu` | `rustup` GNU 工具链、`CARGO_HOME`、`MinGW`、`cargo-tauri` | `app/src-tauri/target`、签名私钥、`latest.json` |
+| 桌面端(`desktop`) | `tauri2-gnu` | `rustup` GNU 工具链、`CARGO_HOME`、`MinGW`、`cargo-tauri` | `app/desktop/target`、签名私钥、`latest.json` |
 | Android(`android`) | `android-gradle` | `G:\Android`(SDK + Build Tools 35.0.0)、JDK 17、`C:\Users\wacil\.gradle` | `android/` 构建缓存、keystore、Ed25519 私钥 |
 
 - 不在项目内复制 Rust/MinGW/Android SDK 或私建 `.gradle` 家目录。
@@ -23,7 +23,7 @@
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 桌面签名私钥 | `C:\Users\wacil\.tauri\tokenscope.key` | 未加密密钥,配套公钥在 `app/src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。⚠ 丢了就无法给已装用户推更新 |
+| 桌面签名私钥 | `C:\Users\wacil\.tauri\tokenscope.key` | 未加密密钥,配套公钥内置于 `app/runtime/src/updater.rs`。⚠ 丢了就无法给已装用户推更新 |
 | Android APK 签名仓 | `C:\Users\wacil\.android\Grandettoken\release.p12` | 别名 `grandettoken`;口令密文 `release-password.dpapi`(当前 Windows 用户 DPAPI,也可设 `GRANDETTOKEN_ANDROID_STORE_PASSWORD` 或交互输入) |
 | Android 清单私钥 | `C:\Users\wacil\.android\Grandettoken\manifest-private.dpapi` | Ed25519 私钥(当前 Windows 用户 DPAPI),配套公钥与证书指纹在 `android/release-public/` |
 | GitHub 凭据 | `gh auth login` 或 `GH_TOKEN` | 脚本未设 `GH_TOKEN` 且 `gh` 未登录时自动从 `git credential fill` 读取,不落盘不回显 |
@@ -82,10 +82,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build/release-desktop.ps1 -S
 也可分段执行(`-Stage Preflight` → `-Stage Build` → `-Stage Publish`):
 
 1. `Preflight`:校验工作树干净、`HEAD == origin/main`、tag 未被占用、提交正文达标、GitHub `Latest` 未超前、工具链与私钥就绪,串行跑完 [`build/run-gates.ps1`](build/run-gates.ps1)(对应 `AGENTS.md` §4.1 全部门禁)并写当前提交的通过标记。
-2. `Build`:设置 `TAURI_SIGNING_PRIVATE_KEY` 与 `CI=true`(使 `cargo tauri build` 回落空密码,避免 PowerShell `$env:X = ''` 删变量导致挂死),调 `build/build.ps1 bundle` 编 NSIS 安装包、打本地 tag `vX.Y.Z`、生成 `latest.json`、用配置公钥离线验签(`verify-signature.js --local`),然后把 `setup.exe`、`.sig`、`latest.json`、`release-notes.md` 归档到 `..\_release\artifacts\Grandettoken\desktop\X.Y.Z\`。
+2. `Build`:调用 `build/build-native.ps1` 编译纯 Rust 原生桌面端并复制 `WebView2Loader.dll`，用 `makensis` + `build/native-installer.nsi` 打包 NSIS 安装包，调用 `cargo-tauri.exe tauri signer sign -f <key> -p "" <exe>` 签名、打本地 tag `vX.Y.Z`、生成 `latest.json`、离线验签(`verify-signature.js --local`),然后把 `setup.exe`、`.sig`、`latest.json`、`release-notes.md` 归档到 `..\_release\artifacts\Grandettoken\desktop\X.Y.Z\`。
 3. `Publish`:推送 `vX.Y.Z` tag 到 `origin`,建草稿 Release 并上传三件套,逐件校验远端资产状态/字节数/SHA-256(异常时在草稿态幂等补传),转正并设为 `Latest`,最后跑 `node --use-env-proxy build/verify-release.js` 做端到端核验。
-
-> 若手动排查签名挂死:两次采样 `Get-Process cargo-tauri | Select CPU` 不变且 `bundle/nsis/` 只有 `setup.exe` 无 `.sig` 即为等密码挂住;杀掉进程并删除 `app/src-tauri/target/.build-lock` 后重跑。
 
 ### 4. 覆盖升级验收与清理历史
 

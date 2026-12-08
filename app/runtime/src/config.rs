@@ -121,9 +121,12 @@ impl AppRuntime {
     pub async fn set_key(&self, id: String, key: String) -> Result<(), String> {
         self.refuse_while_updating("保存密钥")?;
         let cid = id.clone();
+        let store = Arc::clone(&self.store);
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             secrets::set(&cid, &key)?;
-            secrets::link_clear(&cid)
+            secrets::link_clear(&cid)?;
+            let _ = lock_rw(&store).vault_ref_clear(&cid);
+            Ok(())
         })
         .await
         .map_err(|e| format!("保存密钥任务失败: {e}"))??;
@@ -142,7 +145,9 @@ impl AppRuntime {
             secrets::link_clear(&cid)?;
             let setting = format!("web_session_v1:{cid}");
             let guard = crate::lock_rw(&store);
+            let _ = guard.vault_ref_clear(&cid);
             guard.delete_setting(&setting).map_err(|e| format!("清除网页会话失败：{e}"))?;
+            crate::web::clear_web_profile_dir(&cid);
             fetcher.forget_channel(&guard, &cid)
         })
         .await
@@ -151,21 +156,31 @@ impl AppRuntime {
         Ok(())
     }
 
-    /// 让渠道引用密钥箱条目（只写指针，不复制密钥值）。
+    /// 让渠道引用密钥箱条目（只写指针，不复制密钥值），并即时同步 SQLite 反向引用索引（R2-P2-18）。
     pub async fn set_key_ref(&self, id: String, vault_id: String) -> Result<(), String> {
         self.refuse_while_updating("设置密钥引用")?;
-        tokio::task::spawn_blocking(move || secrets::link_set(&id, &vault_id))
-            .await
-            .map_err(|e| format!("设置引用任务失败: {e}"))??;
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            secrets::link_set(&id, &vault_id)?;
+            lock_rw(&store).vault_ref_set(&id, &vault_id)?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("设置引用任务失败: {e}"))??;
         self.fetcher.invalidate();
         Ok(())
     }
 
     pub async fn clear_key_ref(&self, id: String) -> Result<(), String> {
         self.refuse_while_updating("清除密钥引用")?;
-        tokio::task::spawn_blocking(move || secrets::link_clear(&id))
-            .await
-            .map_err(|e| format!("清除引用任务失败: {e}"))??;
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            secrets::link_clear(&id)?;
+            let _ = lock_rw(&store).vault_ref_clear(&id);
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("清除引用任务失败: {e}"))??;
         self.fetcher.invalidate();
         Ok(())
     }
@@ -240,12 +255,32 @@ impl AppRuntime {
         if key.trim().is_empty() {
             return Err("密钥不能为空".into());
         }
+        self.refuse_if_config_broken()?;
         let _catalog = self.fetcher.lock_catalog_change().await;
         let mut saved = ch.clone();
         saved.unit = ch.normalized_unit();
         let mut assigned = String::new();
+        // 单调递增编号，不复用历史已删 id，避免同 key 改定义后旧账被当本账（R2-P2-10）。
+        let next_seq = {
+            let s = lock_rw(&self.store);
+            let stored = s
+                .get_setting("custom_channel_seq_v1")
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            let max_cur = lock_rw(&self.config)
+                .custom_channels
+                .iter()
+                .filter_map(|c| c.id.strip_prefix("custom-")?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0);
+            let seq = stored.max(max_cur).saturating_add(1);
+            s.set_setting("custom_channel_seq_v1", &seq.to_string())?;
+            seq
+        };
         self.save_config_off_main(|c| {
-            let id = next_custom_id(c);
+            let id = format!("custom-{next_seq}");
             saved.id = id.clone();
             c.custom_channels.push(saved);
             assigned = id;

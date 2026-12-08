@@ -18,13 +18,22 @@ impl AppRuntime {
             *lock_rw(&self.sync_flow.last_remote_fp) = None;
         }
         let cfg = self.get_config();
-        // 关闭共享时即使处于暂停自动同步状态，只要组与令牌有效也立即发一次空列表撤销远端链接。
-        let should_publish = (cfg.sync_enabled || !on)
-            && cfg.sync_relay_id.is_some()
+        let in_group = cfg.sync_relay_id.is_some();
+        let can_publish = in_group
             && cfg.sync_source.is_some()
             && !profile::github_needs_reauth(&cfg)
             && github_token().is_ok();
-        if should_publish {
+        // 关闭共享时即使处于暂停自动同步状态，只要组与令牌有效也立即发一次空列表撤销远端链接；
+        // 撤销失败或缺少授权时必须明确报错，不再被 `let _` 吞掉（R1-P2-07）。
+        if !on && in_group {
+            if !can_publish {
+                return Err("已关闭本机共享，但当前未授权或缺少来源，远端旧链接尚未撤销，请重新授权后手动同步一次".into());
+            }
+            self.sync_publish_now()
+                .await
+                .map_err(|e| format!("已关闭本机共享，但撤销远端旧链接失败：{e}"))?;
+            let _ = self.sync_pull_remote_links(true).await;
+        } else if on && cfg.sync_enabled && can_publish {
             let _ = self.sync_publish_now().await;
             let _ = self.sync_pull_remote_links(true).await;
         }

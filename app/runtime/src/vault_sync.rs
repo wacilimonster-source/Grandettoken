@@ -98,6 +98,12 @@ fn import_one_with(
     // 只有直接手填的渠道密钥才投影为只读默认条目；已引用密钥箱自建条目时直接复用原条目，避免一钥两条。
     let key = match resolve_channel_key(id)? {
         secrets::Resolved::Inline(key) if !key.trim().is_empty() => key,
+        secrets::Resolved::Vault { id: ref_id, .. }
+            if existing.as_ref().is_some_and(|item| item.id == ref_id) =>
+        {
+            // 渠道自引用默认投影条目时，绝不能按冗余副本清空唯一密文。
+            return Ok(None);
+        }
         _ => {
             if let Some(mut item) = existing {
                 if creds.get(&item.id)?.is_some() {
@@ -264,6 +270,24 @@ mod tests {
             .get_setting("vault_default_channel:4sapi")
             .expect("mapping");
         assert_eq!(mapped.as_deref(), Some(created.as_str()));
+
+        // 渠道自引用默认投影条目本身时，不得误删唯一密文（R3-P2-07）。
+        let self_ref = import_one_with(
+            &store,
+            &cfg,
+            None,
+            &creds,
+            &|_| Ok(secrets::Resolved::Vault { id: created.clone(), key: "sk-live-secret-9999".into() }),
+            "4sapi",
+            "4SAPI",
+            "https://4sapi.com",
+        )
+        .expect("self ref ok");
+        assert!(self_ref.is_none());
+        assert_eq!(
+            creds.get(&created).expect("cred preserved").as_deref(),
+            Some("sk-live-secret-9999")
+        );
 
         // 渠道改为引用密钥箱条目时，清除冗余默认密文副本，避免一钥两条。
         let cleared = import_one_with(

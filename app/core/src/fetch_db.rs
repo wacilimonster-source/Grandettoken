@@ -105,6 +105,9 @@ impl Fetcher {
         cfg: &Arc<Config>,
         f: &FetchedOne,
     ) {
+        if crate::lockx::lock(&self.progress_sink).is_none() {
+            return;
+        }
         let Some((result, stale, ts, cred)) = f.pending.clone() else {
             return;
         };
@@ -112,17 +115,27 @@ impl Fetcher {
         let cfg = cfg.clone();
         let fp = f.fp.clone();
         let def = f.def;
+        let state = self.state.clone();
         match tokio::task::spawn_blocking(move || {
+            let s = crate::lockx::lock(&reader);
+            let accounts = if fp.is_empty() {
+                1
+            } else {
+                let mut st = crate::lockx::lock(&state);
+                *st.accounts_cache
+                    .entry(fp.clone())
+                    .or_insert_with(|| s.fingerprint_count(def.id).unwrap_or(1).max(1))
+            };
             build_view(
                 def,
                 result,
                 stale,
                 ts,
-                &crate::lockx::lock(&reader),
+                &s,
                 &cfg,
                 cred.as_ref(),
                 &fp,
-                1,
+                accounts,
             )
         })
         .await
@@ -225,6 +238,9 @@ impl Fetcher {
                         }
                     }
                     // 注意顺序:先写快照再组视图 —— 申请制额度的跳升检测要用最新快照
+                    self.channel_state()
+                        .snapshot_fps
+                        .insert(f.def.id.to_string(), f.fp.clone());
                     if let Err(e) = s.record_fp(
                         f.def.id,
                         &f.fp,
@@ -297,6 +313,7 @@ impl Fetcher {
             }
             for ch in cfg.custom_channels.iter() {
                 if cfg.hidden_channels.iter().any(|h| h == &ch.id) {
+                    self.channel_state().recovery.remove(&ch.id);
                     custom_views.push(custom_placeholder(ch, true, None));
                     continue;
                 }

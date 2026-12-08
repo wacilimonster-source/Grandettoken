@@ -40,6 +40,7 @@ object SyncMerge {
                 }
                 else -> false
             }
+            RemoteLinkKind.Unknown -> false
         }
     }
 
@@ -98,15 +99,17 @@ object SyncMerge {
             if (ck.items.any { it.itemId.isEmpty() || it.observedAt <= 0 }) return false
         }
         if (snap.remoteLinks.size > MAX_REMOTE_LINKS) return false
-        for (link in snap.remoteLinks) {
-            if (!platformPattern.matches(link.id)) return false
-            if (link.label.isBlank() || link.label.length > 40) return false
-            if (link.host.isBlank() || link.host.length > 40) return false
-            if (link.accountHint.length > 64) return false
-            if (link.updatedAt <= 0) return false
-            if (!isValidRemoteUrl(link.kind, link.url)) return false
-        }
+        // 单条坏链接在 mergeRemoteLinks 逐条跳过，不再整源 PAYLOAD_INVALID 拖垮渠道/签到/历史（R1-P2-14）。
         return true
+    }
+
+    private fun isValidRemoteLink(link: RemoteLinkSnapshot): Boolean {
+        if (!platformPattern.matches(link.id)) return false
+        if (link.label.isBlank() || link.label.length > 40) return false
+        if (link.host.isBlank() || link.host.length > 40) return false
+        if (link.accountHint.length > 64) return false
+        if (link.updatedAt <= 0) return false
+        return isValidRemoteUrl(link.kind, link.url)
     }
 
     fun merge(
@@ -187,6 +190,7 @@ object SyncMerge {
         val picked = LinkedHashMap<Pair<String, String>, RemoteLinkSnapshot>()
         for (snap in snapshots) {
             for (link in snap.remoteLinks) {
+                if (!isValidRemoteLink(link)) continue
                 picked[snap.source to link.id] = link.copy(source = snap.source, stale = false)
             }
         }
@@ -199,13 +203,21 @@ object SyncMerge {
     }
 
     /**
-     * 部分来源失败/被水位跳过时，本轮合并会缺掉这些来源的渠道；整份覆盖缓存会让
-     * 已选条目变“—”，小部件显示“数据不完整”。这里把旧缓存里本轮未出现的渠道
-     * 放回来并标 stale：保留最后可信值，既不丢数据，也不把旧值冒充成本轮的新值。
-     * 是否保留由调用方决定（本轮确实有来源没参与合并时才传 previous）。
+     * 部分来源失败/被水位跳过时，仅保留对应失败来源的旧渠道与旧链接并标 stale，
+     * 避免把健康来源已撤销的链接或渠道错误复活（R1-P2-15）。
      */
-    fun retainMissing(next: MergedSnapshot, previous: MergedSnapshot?): MergedSnapshot {
+    fun retainMissing(
+        next: MergedSnapshot,
+        previous: MergedSnapshot?,
+        failedSources: Set<String> = emptySet(),
+    ): MergedSnapshot {
         if (previous == null) return next
+        val failedIds = if (failedSources.isNotEmpty()) {
+            failedSources
+        } else {
+            next.failedSources.mapTo(HashSet()) { it.substringBefore(':') }
+        }
+        if (failedIds.isEmpty()) return next
         val present = next.channels.mapTo(HashSet()) { it.platformId }
         val missing = previous.channels
             .filterNot { it.platformId in present }
@@ -214,7 +226,7 @@ object SyncMerge {
 
         val presentLinks = next.remoteLinks.mapTo(HashSet()) { it.stableKey }
         val missingLinks = previous.remoteLinks
-            .filterNot { it.stableKey in presentLinks }
+            .filter { it.source in failedIds && it.stableKey !in presentLinks }
             .map { it.copy(stale = true) }
         val remoteLinks = if (missingLinks.isEmpty()) {
             next.remoteLinks

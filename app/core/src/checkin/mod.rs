@@ -1060,26 +1060,45 @@ pub fn qoder_pick(body: &serde_json::Value) -> QoderPick {
             }
             continue;
         }
+        if status == "CLAIMED" {
+            // 过滤已明确结束的往期活动，避免往期 CLAIMED 误判本期已领或污染 has_campaign（R2-P2-07）。
+            let status_str = c
+                .get("campaignStatus")
+                .or_else(|| c.get("status"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("");
+            let ended_status = matches!(
+                status_str.to_ascii_uppercase().as_str(),
+                "ENDED" | "EXPIRED" | "FINISHED" | "CLOSED" | "INACTIVE"
+            );
+            let end_ts = ["endTime", "end_time", "expireTime", "endAt", "end_at"]
+                .iter()
+                .find_map(|k| c.get(*k))
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+                })
+                .map(|t| if t > 10_000_000_000 { t / 1000 } else { t });
+            let expired = end_ts.is_some_and(|t| t > 0 && t < crate::fetch::now_ts());
+            if ended_status || expired {
+                continue;
+            }
+            pick.has_campaign = true;
+            pick.already = true;
+            // 已领的那条也把数额带上(界面显示"今日已领 +100")
+            if pick.amount.is_none() {
+                pick.amount = qoder_benefit_amount(c);
+            }
+            continue;
+        }
         pick.has_campaign = true;
-        match status {
-            "CLAIMABLE" => {
-                if pick.claim_id.is_none() {
-                    pick.claim_id = c.get("campaignId").and_then(|i| {
-                        i.as_str()
-                            .map(String::from)
-                            .or_else(|| i.as_i64().map(|n| n.to_string()))
-                    });
-                    pick.amount = qoder_benefit_amount(c);
-                }
-            }
-            "CLAIMED" => {
-                pick.already = true;
-                // 已领的那条也把数额带上(界面显示"今日已领 +100")
-                if pick.amount.is_none() {
-                    pick.amount = qoder_benefit_amount(c);
-                }
-            }
-            _ => {}
+        if status == "CLAIMABLE" && pick.claim_id.is_none() {
+            pick.claim_id = c.get("campaignId").and_then(|i| {
+                i.as_str()
+                    .map(String::from)
+                    .or_else(|| i.as_i64().map(|n| n.to_string()))
+            });
+            pick.amount = qoder_benefit_amount(c);
         }
     }
     pick

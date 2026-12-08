@@ -273,12 +273,12 @@ impl DesktopApp {
     }
 
     fn focused_target(&self) -> Option<FocusTarget> {
+        let idx = self.focus_index?;
         let targets = self.visible_focus_targets();
         if targets.is_empty() {
             return None;
         }
-        let idx = self.focus_index.unwrap_or(0).min(targets.len() - 1);
-        targets.get(idx).cloned()
+        targets.get(idx.min(targets.len() - 1)).cloned()
     }
 
     fn move_focus(&mut self, delta: i32) {
@@ -306,7 +306,7 @@ impl DesktopApp {
     }
 
     pub(super) fn activate_focus(&mut self) -> Task<Msg> {
-        if self.detail_id.is_some() || self.show_promo || self.show_update_card {
+        if self.show_remote || self.detail_id.is_some() || self.show_promo || self.show_update_card {
             return Task::none();
         }
         if self.win.manage_open && self.manage_tab == ManageTab::Index {
@@ -413,7 +413,12 @@ impl DesktopApp {
                     crate::notify::checkin_alert(&name, &message, false);
                 }
             }
-            RuntimeEvent::CritAlert { .. } => {}
+            RuntimeEvent::CritAlert { name, body, .. } => {
+                if self.cfg.notify_on_crit {
+                    self.toast(format!("{name}：{body}"), true);
+                    crate::notify::checkin_alert(&name, &body, self.cfg.sound_on);
+                }
+            }
             RuntimeEvent::WebLoginFinished {
                 provider,
                 ok,

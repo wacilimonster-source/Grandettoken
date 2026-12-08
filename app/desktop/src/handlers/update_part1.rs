@@ -280,6 +280,7 @@ impl DesktopApp {
                 let form_str = self.win.form.as_str().to_string();
                 self.detail_id = None;
                 self.show_promo = false;
+                self.show_remote = false;
                 Task::batch([
                     self.sync_window_size(),
                     self.save_cfg(move |c| c.form = form_str),

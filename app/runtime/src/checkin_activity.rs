@@ -182,6 +182,44 @@ impl AppRuntime {
                     })
                     .or_else(|| activities_owned.first())
                     .cloned();
+                // 同步写入 activity_state，使可领活动能进入当日重试并解锁领取按钮（R2-P2-08）。
+                let period = cycle_day_of(&id_owned, now);
+                let region = if id_owned == "qoder-cn" { "CN" } else { "Global" }.to_string();
+                entry.activity_state = Some(match &entry.latest_activity {
+                    Some(a) => {
+                        let status = if checkin::qoder_action_claimable(&a.action_type, &a.claim_status) {
+                            "claimable"
+                        } else if a.claim_status.eq_ignore_ascii_case("CLAIMABLE") {
+                            "manual"
+                        } else if a.claim_status.eq_ignore_ascii_case("CLAIMED") {
+                            "claimed"
+                        } else {
+                            "inactive"
+                        };
+                        ActivityState {
+                            key: format!("{}:{}:{}", id_owned, period, a.id),
+                            title: a.title.clone(),
+                            status: status.into(),
+                            scope: "account".into(),
+                            region,
+                            period,
+                            reward: None,
+                            observed_at: Some(now),
+                            detail: None,
+                        }
+                    }
+                    None => ActivityState {
+                        key: format!("{id_owned}:{period}:account"),
+                        title: "Qoder 活动状态".into(),
+                        status: "inactive".into(),
+                        scope: "account".into(),
+                        region,
+                        period,
+                        reward: None,
+                        observed_at: Some(now),
+                        detail: Some("本期暂无可领活动".into()),
+                    },
+                });
             })
             .await;
         let notice = notice.lock().unwrap_or_else(|p| p.into_inner()).clone();

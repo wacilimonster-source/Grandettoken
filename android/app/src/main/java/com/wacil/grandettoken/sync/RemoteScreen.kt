@@ -171,6 +171,7 @@ private fun RemoteLinkCard(
     val kindTag = when (link.kind) {
         RemoteLinkKind.Zcode -> "ZCode"
         RemoteLinkKind.Antigravity -> "Antigravity"
+        RemoteLinkKind.Unknown -> "未知"
     }
 
     Card(

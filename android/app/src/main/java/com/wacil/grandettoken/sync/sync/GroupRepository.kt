@@ -194,7 +194,7 @@ class GroupRepository(context: Context) {
             is FetchResult.Loaded -> {
                 val accepted = mutableListOf<SyncSnapshot>()
                 val failed = mutableListOf<String>()
-                var skipped = 0
+                val skippedSources = mutableSetOf<String>()
                 for (file in fetched.files) {
                     val source = SyncCode.sourceFromFileName(file.name) ?: continue
                     val hash = SyncCrypto.hexEncode(
@@ -220,7 +220,7 @@ class GroupRepository(context: Context) {
                         if (wm != null && snap.seq < wm.first) {
                             // 回放/乱序：不能拿它覆盖已见水位，但也不能让整源从
                             // 本轮合并里消失；记下来，稍后用旧缓存补齐。
-                            skipped++
+                            skippedSources.add(source)
                             continue
                         }
                         if (wm != null && snap.seq == wm.first && hash != wm.second) {
@@ -254,15 +254,23 @@ class GroupRepository(context: Context) {
                     )
                 }
                 val merged = SyncMerge.merge(accepted, failed)
-                val kept = if (failed.isNotEmpty() || skipped > 0) {
-                    SyncMerge.retainMissing(merged, store.loadCache())
+                val retainSources = failed.mapTo(HashSet()) { it.substringBefore(':') } + skippedSources
+                val kept = if (retainSources.isNotEmpty()) {
+                    SyncMerge.retainMissing(merged, store.loadCache(), retainSources)
                 } else {
                     merged
                 }
-                store.saveCache(kept)
-                store.saveEtag(fetched.etag)
-                store.saveLastRefresh(now)
-                store.saveNextAllowed(0)
+                try {
+                    store.saveCache(kept)
+                    store.saveEtag(fetched.etag)
+                    store.saveLastRefresh(now)
+                    store.saveNextAllowed(0)
+                } catch (_: Exception) {
+                    return RefreshResult.Error(
+                        SyncCodes.KEY_INVALID,
+                        "保存本机同步缓存失败，请重新配对",
+                    )
+                }
                 RefreshResult.Loaded(kept)
             }
         }

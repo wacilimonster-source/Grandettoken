@@ -118,6 +118,7 @@ impl AppRuntime {
             c.sync_last_error = None;
         })
         .await?;
+        self.clear_remote_links_cache();
         let _ = expected;
         Ok(SyncCreateResult {
             gist_id: outcome.gist_id,
@@ -179,10 +180,10 @@ impl AppRuntime {
     }
 
     /// 找回旧组（按本机留存的旧组 ID）：允许在已有同步组时直接切换，保留原组密钥，恢复后暂停自动发布。
-    pub async fn sync_restore(&self, gist_id: String) -> Result<(), String> {
+    pub async fn sync_restore(&self, gist_id: String) -> Result<SyncRestoreResult, String> {
         let _guard = self.sync_flow.publish.lock().await;
         let code = stored_code(&gist_id, 0)?;
-        self.restore_with_code_locked(code).await.map(|_| ())
+        self.restore_with_code_locked(code).await
     }
 
     /// 粘贴 `GT1.…` 旧同步码远端验证并恢复：允许在已有同步组时直接切换，保留原组密钥，恢复后暂停自动发布。
@@ -248,6 +249,7 @@ impl AppRuntime {
             c.sync_github_user_id = Some(user_id);
         })
         .await?;
+        self.clear_remote_links_cache();
         Ok(SyncRestoreResult {
             gist_id,
             has_local_source,

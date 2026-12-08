@@ -43,6 +43,7 @@ if ($SkipRust) {
 }
 
 Write-Step 'secret scan'
+Gate 'scan-secrets --self-test' { powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1 -SelfTest }
 Gate 'scan-secrets' { powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1 }
 
 Write-Host ""
