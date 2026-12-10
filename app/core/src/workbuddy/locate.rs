@@ -37,6 +37,10 @@ pub fn auth_dirs() -> Vec<PathBuf> {
     if let Some(exe) = find_app_exe() {
         if let Some(dir) = exe.parent() {
             out.push(dir.join("CodeBuddyExtension").join("Data").join("Public").join("auth"));
+            // 5.12.1+ 主程序在 <root>\versions\<ver>\WorkBuddy-app.exe,同步看安装根目录
+            if let Some(install_root) = versioned_install_root(&exe) {
+                out.push(install_root.join("CodeBuddyExtension").join("Data").join("Public").join("auth"));
+            }
             // 盘根那一层:<盘>:\CodeBuddyExtension\...
             if let Some(root) = dir.ancestors().last() {
                 out.push(root.join("CodeBuddyExtension").join("Data").join("Public").join("auth"));
@@ -257,6 +261,115 @@ fn registry_app_roots() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// 解析 2~4 段纯数字语义版本号(如 `5.12.1`),拒绝路径分隔符和 `..`。
+pub(super) fn parse_semver(text: &str) -> Option<Vec<u64>> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if !(2..=4).contains(&parts.len()) {
+        return None;
+    }
+    let mut nums = Vec::with_capacity(parts.len());
+    for part in parts {
+        if part.is_empty() || part.len() > 8 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        nums.push(part.parse::<u64>().ok()?);
+    }
+    Some(nums)
+}
+
+/// 若 `exe` 位于 `<root>/versions/<ver>/<name>`,返回 `<root>`。
+fn versioned_install_root(exe: &Path) -> Option<PathBuf> {
+    let ver_dir = exe.parent()?;
+    let versions_dir = ver_dir.parent()?;
+    if versions_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("versions"))
+        != Some(true)
+    {
+        return None;
+    }
+    Some(versions_dir.parent()?.to_path_buf())
+}
+
+/// 在 `versions/<ver>/` 下查找固定命名的主程序(如 `WorkBuddy-app.exe`),并校验真实路径不越出 `versions/`。
+fn version_dir_exe(versions_dir: &Path, version: &str, exe_name: &str) -> Option<PathBuf> {
+    if parse_semver(version).is_none() {
+        return None;
+    }
+    let candidate = versions_dir.join(version).join(exe_name);
+    if !candidate.is_file() {
+        return None;
+    }
+    let canon_base = std::fs::canonicalize(versions_dir).ok()?;
+    let canon_cand = std::fs::canonicalize(&candidate).ok()?;
+    if !canon_cand.starts_with(&canon_base) {
+        return None;
+    }
+    Some(candidate)
+}
+
+/// 适配 WorkBuddy 5.12.1+ 版本目录启动器布局。
+///
+/// 自 5.12.1 起根目录 `WorkBuddy.exe` 改为原生启动器(会先向 stdout 打印 `activation-log`),
+/// 真实 Electron 主程序位于 `versions/<版本>/WorkBuddy-app.exe`(AI 版为 `WorkBuddyAI-app.exe`)。
+/// 优先读 `activation.record` 第 4 行激活版本;缺失或校验不通过时按语义版本号降序回退。
+/// 旧版无 `versions/` 目录或未找到 `-app` 主程序时原样返回 `exe_path`。
+pub(super) fn resolve_versioned_runtime(exe_path: &Path) -> PathBuf {
+    let Some(root) = exe_path.parent() else {
+        return exe_path.to_path_buf();
+    };
+    let versions_dir = root.join("versions");
+    if !versions_dir.is_dir() {
+        return exe_path.to_path_buf();
+    }
+    let Some(stem) = exe_path.file_stem().and_then(|s| s.to_str()) else {
+        return exe_path.to_path_buf();
+    };
+    if stem.to_ascii_lowercase().ends_with("-app") {
+        return exe_path.to_path_buf();
+    }
+    let exe_name = match exe_path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => format!("{stem}-app.{ext}"),
+        _ => format!("{stem}-app"),
+    };
+
+    // ① 优先读 activation.record(第 1 行 WB-ACTIVATION-1,第 4 行激活版本号)
+    if let Ok(raw) = std::fs::read(root.join("activation.record")) {
+        let cap = raw.len().min(4096);
+        if let Ok(text) = std::str::from_utf8(&raw[..cap]) {
+            let lines: Vec<&str> = text.lines().collect();
+            if lines.len() >= 4 && lines[0].trim() == "WB-ACTIVATION-1" {
+                let ver = lines[3].trim();
+                if let Some(found) = version_dir_exe(&versions_dir, ver, &exe_name) {
+                    return found;
+                }
+            }
+        }
+    }
+
+    // ② 兜底:按语义版本号降序扫描 versions/
+    let Ok(rd) = std::fs::read_dir(&versions_dir) else {
+        return exe_path.to_path_buf();
+    };
+    let mut versions: Vec<(Vec<u64>, String)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            let parsed = parse_semver(&name)?;
+            Some((parsed, name))
+        })
+        .collect();
+    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, ver) in versions {
+        if let Some(found) = version_dir_exe(&versions_dir, &ver, &exe_name) {
+            return found;
+        }
+    }
+
+    exe_path.to_path_buf()
+}
+
 /// 找桌面端可执行文件。探测链与结果会**原样写进诊断日志** —— 用户报"取不到数"时,
 /// 第一件事就是看这条链走到哪儿断了。
 ///
@@ -269,11 +382,15 @@ pub fn find_app_exe() -> Option<PathBuf> {
     // ① 显式覆盖
     if let Some(v) = std::env::var_os("WORKBUDDY_APP_EXECUTABLE") {
         let p = PathBuf::from(v);
-        // 允许给目录:给了目录就在里面找主程序名
+        // 允许给目录:给了目录就在里面找主程序名(并解析 5.12.1+ 版本目录);直接给文件则原样透传
         let hit = if p.is_file() {
             Some(p.clone())
         } else if p.is_dir() {
-            EXE_NAMES.iter().map(|n| p.join(n)).find(|c| c.is_file())
+            EXE_NAMES
+                .iter()
+                .map(|n| p.join(n))
+                .find(|c| c.is_file())
+                .map(|c| resolve_versioned_runtime(&c))
         } else {
             None
         };
@@ -300,16 +417,22 @@ pub fn find_app_exe() -> Option<PathBuf> {
         for name in EXE_NAMES {
             let p = r.join(name);
             if p.is_file() {
-                crate::diaglog::write_keyed(
-                    "wb",
-                    "exe-hit",
-                    &format!(
-                        "找到桌面端:{} · 命中目录 {}",
-                        p.display(),
+                let resolved = resolve_versioned_runtime(&p);
+                let detail = if resolved != p {
+                    format!(
+                        "找到桌面端:{} (版本目录主程序 · 根目录 {})",
+                        resolved.display(),
                         r.display()
-                    ),
-                );
-                return Some(p);
+                    )
+                } else {
+                    format!(
+                        "找到桌面端:{} · 命中目录 {}",
+                        resolved.display(),
+                        r.display()
+                    )
+                };
+                crate::diaglog::write_keyed("wb", "exe-hit", &detail);
+                return Some(resolved);
             }
         }
     }

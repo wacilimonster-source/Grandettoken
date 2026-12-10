@@ -615,3 +615,92 @@ fn auth_dir_env_override_comes_first() {
         None => std::env::remove_var("WORKBUDDY_AUTH_DIR"),
     }
 }
+
+/// 5.12.1+ 版本目录解析:优先按 activation.record 激活版本定位 `versions/<ver>/<stem>-app.exe`,
+/// 路径穿越或格式非法时拒绝并按数字语义版本降序兜底,旧版无 `versions/` 原样返回。
+#[test]
+fn resolve_versioned_runtime_handles_512_layout_and_fallbacks() {
+    use super::locate::resolve_versioned_runtime;
+    let base = std::env::temp_dir().join(format!("ts-wb-ver-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    // 1. 旧版平铺布局(无 versions/ 目录):原样返回根目录 WorkBuddy.exe
+    let launcher = base.join("WorkBuddy.exe");
+    std::fs::write(&launcher, b"launcher").unwrap();
+    assert_eq!(resolve_versioned_runtime(&launcher), launcher);
+
+    // 2. 5.12.1+ 布局 + activation.record 指向 5.12.1(即使存在更新的 5.12.2 目录也尊重激活记录)
+    let v511 = base.join("versions").join("5.11.0");
+    let v5121 = base.join("versions").join("5.12.1");
+    let v5122 = base.join("versions").join("5.12.2");
+    for d in [&v511, &v5121, &v5122] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("WorkBuddy-app.exe"), b"app").unwrap();
+    }
+    std::fs::write(
+        base.join("activation.record"),
+        "WB-ACTIVATION-1\n1\nhealthy\n5.12.1\n-\n0\n",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_versioned_runtime(&launcher),
+        v5121.join("WorkBuddy-app.exe")
+    );
+
+    // 3. activation.record 含路径穿越时拒绝,按语义版本降序回退(5.12.2 > 5.9.9)
+    let v599 = base.join("versions").join("5.9.9");
+    std::fs::create_dir_all(&v599).unwrap();
+    std::fs::write(v599.join("WorkBuddy-app.exe"), b"app").unwrap();
+    std::fs::write(
+        base.join("activation.record"),
+        "WB-ACTIVATION-1\n1\nhealthy\n../../evil\n-\n0\n",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_versioned_runtime(&launcher),
+        v5122.join("WorkBuddy-app.exe")
+    );
+
+    // 4. AI 版同样映射到 WorkBuddyAI-app.exe
+    let ai_launcher = base.join("WorkBuddyAI.exe");
+    std::fs::write(&ai_launcher, b"launcher").unwrap();
+    std::fs::write(v5122.join("WorkBuddyAI-app.exe"), b"ai-app").unwrap();
+    assert_eq!(
+        resolve_versioned_runtime(&ai_launcher),
+        v5122.join("WorkBuddyAI-app.exe")
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `derive_key` 容忍启动器在 stdout 前面打印非 JSON 日志行,但仍须拒绝无 JSON 或缺密钥的坏样本。
+#[test]
+fn derive_key_tolerates_prefix_logs_and_rejects_bad_payloads() {
+    let expected = Sha256::digest(b"my-secret-key").to_vec();
+
+    // 正常单行 JSON
+    assert_eq!(
+        derive_key(r#"{"atRestSecretKey":"my-secret-key"}"#).unwrap(),
+        expected
+    );
+
+    // 启动器先打激活日志再输出 JSON
+    let with_prefix = "[activation-log] launching versions/5.12.1/WorkBuddy-app.exe\n\
+                       {\"atRestSecretKey\":\"my-secret-key\"}\n";
+    assert_eq!(derive_key(with_prefix).unwrap(), expected);
+
+    // 坏样本 1:只有日志没有 JSON → 仍报 payload 不是 JSON
+    let err_no_json = derive_key("[activation-log] only launcher output\n").unwrap_err();
+    assert!(
+        matches!(&err_no_json, DesktopErr::KeyUnavailable(m) if m.contains("payload 不是 JSON")),
+        "坏样本应报 payload 不是 JSON,实得 {err_no_json:?}"
+    );
+
+    // 坏样本 2:有 JSON 但缺 atRestSecretKey → 报 payload 里没有 atRestSecretKey
+    let err_no_key = derive_key("[activation-log] hi\n{\"other\":1}\n").unwrap_err();
+    assert!(
+        matches!(&err_no_key, DesktopErr::KeyUnavailable(m) if m.contains("没有 atRestSecretKey")),
+        "缺密钥应明确报错,实得 {err_no_key:?}"
+    );
+}

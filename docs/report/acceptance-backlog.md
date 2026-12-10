@@ -74,6 +74,7 @@
 | C5 | 套餐临期用量计划:原生窗口显示与真实账号用量核验 | v0.3.70 | OpenCode Go / Codex / Antigravity 真实账号 | 待验收 |
 | C6 | Google Cloud 精确睡眠:连接赠金账号后到点自动打开页面刷新;隐藏渠道后不再自动刷新;登录后 90 秒未读到表格时出现超时提示 | 2026-11-22 | 原生窗口 + Google Cloud 赠金账号 | 待验收 |
 | C7 | Google Cloud 赠金结束日期:在真实赠金表显示「结束日期」列后刷新,逐笔核对日期及首页最早到期批次金额;隐藏列时核对余额仍可更新 | v0.3.76 | 安装版 + Google Cloud 赠金账号 | 待验收 |
+| C8 | WorkBuddy 5.12.1+ 版本目录启动器适配（自动定位 `versions/<ver>/WorkBuddy-app.exe` 与容忍前缀日志）：余额取数、每日签到及从 v0.4.6 在线覆盖升级 | v0.4.7 | 安装版 + WorkBuddy 5.12.1+ 桌面端 | 部分通过 2026-12-10（本机 WorkBuddy 5.12.3 实测 `wb_real_machine` 取数与 `wb_checkin_desktop_cred` 签到状态通过；安装版覆盖升级待验收） |
 
 ## D. 本地模型网关
 

@@ -474,10 +474,45 @@ fn kill_process_tree(_pid: u32) {}
 
 /// 从 payload 里派生 32 字节 key。
 /// **关键细节**:上游是对 `atRestSecretKey` 这个 base64 **字符串**做 sha256(不是解码后的字节)。
+/// 容忍启动器/运行时在 stdout 前面打印非 JSON 日志行:整串解析失败时从末尾逐行查找 JSON 对象。
 pub fn derive_key(payload_json: &str) -> Result<Vec<u8>, DesktopErr> {
-    let v: serde_json::Value = serde_json::from_str(payload_json)
-        .map_err(|e| DesktopErr::KeyUnavailable(format!("payload 不是 JSON: {e}")))?;
-    let secret = v
+    let parsed = match serde_json::from_str::<serde_json::Value>(payload_json) {
+        Ok(v) if v.is_object() => Ok(v),
+        first_res => {
+            let mut fallback_obj: Option<serde_json::Value> = None;
+            let mut found_with_key: Option<serde_json::Value> = None;
+            for line in payload_json.lines().rev() {
+                let s = line.trim();
+                if !s.starts_with('{') {
+                    continue;
+                }
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(s) {
+                    if v.is_object() {
+                        let has_key = v
+                            .get("atRestSecretKey")
+                            .and_then(|k| k.as_str())
+                            .map(|k| !k.is_empty())
+                            .unwrap_or(false);
+                        if has_key {
+                            found_with_key = Some(v);
+                            break;
+                        }
+                        if fallback_obj.is_none() {
+                            fallback_obj = Some(v);
+                        }
+                    }
+                }
+            }
+            match found_with_key.or(fallback_obj) {
+                Some(v) => Ok(v),
+                None => match first_res {
+                    Ok(_) => Err(DesktopErr::KeyUnavailable("payload 里没有 atRestSecretKey".into())),
+                    Err(e) => Err(DesktopErr::KeyUnavailable(format!("payload 不是 JSON: {e}"))),
+                },
+            }
+        }
+    }?;
+    let secret = parsed
         .get("atRestSecretKey")
         .and_then(|s| s.as_str())
         .filter(|s| !s.is_empty())

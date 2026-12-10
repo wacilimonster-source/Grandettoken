@@ -1149,3 +1149,10 @@
 - 网页登录、签到与交互：交互登录窗默认置顶；Google Cloud 交互登录放开切号；WorkBuddy 复登清除当天 `auth` 封锁；清除登录与换号同步清理 WebView2 profile；豆包登录窗统一桌面 UA；登录收尾实打接口探活；修复 Qoder 往期已结束 `CLAIMED` 活动误判与 `activity_state` 写入、`config_broken` 签到闸门、“全部签到”统计口径、Antigravity 首页仅按 Gemini 窗判限流，以及形态切换关闭远程浮层与无焦点 Enter 误激活。
 - Android（`android-v0.1.16`）与工程门禁：单条坏链接或未来未知枚举类型仅跳过该条不拖垮整源；`retainMissing` 仅保留失败与水位跳过来源；Keystore 失效自动重建 alias 并收敛刷新状态；修复 CI `--self-test` 退出码掩盖、纯文档提交接入跨平台凭据扫描与 UTF-8 自检、`CARGO_TARGET_DIR` 解析、先跑门禁再加载 `GH_TOKEN` 及文档同步。
 - 版本号同步至桌面 `0.4.6`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）、Android `0.1.16`。
+
+## 2026-12-10 v0.4.7 适配 WorkBuddy 5.12.1+ 版本目录启动器，修复桌面端凭据读取与自动签到
+
+- 适配 WorkBuddy 5.12.1+ 启动器拆分（`app/core/src/workbuddy/locate.rs`）：根目录 `WorkBuddy.exe` / `WorkBuddyAI.exe` 改为版本目录启动器后，自动发现优先读取 `activation.record`（校验 `WB-ACTIVATION-1` 头与语义版本号、拒绝路径穿越）定位 `versions/<版本>/WorkBuddy-app.exe`（AI 版对应 `WorkBuddyAI-app.exe`），记录缺失或失效时按语义版本号降序回退；旧版无 `versions/` 目录原样保留。`WORKBUDDY_APP_EXECUTABLE` 直接指定文件时原样透传，指定目录时走版本目录解析；`auth_dirs()` 同步反推版本目录对应的安装根目录。
+- 加固密钥响应解析（`app/core/src/workbuddy/mod.rs`）：`derive_key` 在整串 JSON 解析失败时从 stdout 末尾逐行扫描有效 JSON 对象提取 `atRestSecretKey`，容忍启动器或运行时输出的前缀日志，同时保留对无 JSON 与缺密钥坏样本的明确报错。
+- 补齐版本目录发现、路径穿越防护与前缀日志单测，并在本机升级至 WorkBuddy 5.12.3 后实测通过余额取数与每日签到状态接口。
+- 版本号同步至 `0.4.7`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
