@@ -1163,3 +1163,8 @@
 - 精简设置页交互：移除「Gemini 本机代理」页冗余的「随 Grandettoken 启动」独立开关，在代理与本地模型网关状态卡统一提示「开/关状态会自动记住，下次启动 Grandettoken 时保持当前状态」。
 - 补齐 `core` / `runtime` / `desktop` 配置默认与往返、配置损坏跳过自启、启停落盘与失败不误改单测，并同步更新 `AGENTS.md` §2.4 / §8.12。
 - 版本号同步至 `0.4.8`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-10 v0.4.9 Windows 系统托盘改为左键双击显示/隐藏窗口
+
+- 调整系统托盘交互（`app/desktop/src/tray.rs`）：Windows 上由左键单击改为左键双击切换窗口显示/隐藏，单击不再误触弹出窗口；右键菜单（「显示 / 隐藏面板」「刷新」「退出」）保持不变；补充托盘事件映射单元测试并同步更新 `DESIGN.md`。
+- 版本号同步至 `0.4.9`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

@@ -1,6 +1,6 @@
 //! 系统托盘（`tray-icon` + `muda`），事件由后台线程阻塞转发，空闲零轮询。
 //!
-//! 复用 `tokenscope_core::tray_icon` 原始 RGBA 动态数字渲染；左键点击是**切换**显隐，
+//! 复用 `tokenscope_core::tray_icon` 原始 RGBA 动态数字渲染；左键双击是**切换**显隐，
 //! 右键菜单保留「显示面板 / 刷新 / 退出」。
 
 use std::time::{Duration, Instant};
@@ -11,7 +11,9 @@ use tokenscope_core::config::Config;
 use tokenscope_core::fetch::{now_ts, ChannelView};
 use tokenscope_core::tray_icon as core_tray;
 use tokenscope_core::view::{HomeView, Tone};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+#[cfg(not(windows))]
+use tray_icon::MouseButtonState;
+use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -31,6 +33,34 @@ pub struct DesktopTray {
     last_digest: Option<u64>,
     icon_after: Instant,
     icon_size: u32,
+}
+
+/// 把系统托盘鼠标事件映射为应用动作。
+///
+/// Windows 上仅左键双击切换窗口显隐（单击不弹出，避免误触）；
+/// 非 Windows 平台 `tray-icon` 不产生 `DoubleClick`，保留左键单击抬起触发。
+fn tray_event_to_action(ev: &TrayIconEvent) -> Option<TrayAction> {
+    #[cfg(windows)]
+    {
+        match ev {
+            TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => Some(TrayAction::ToggleWindow),
+            _ => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match ev {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } => Some(TrayAction::ToggleWindow),
+            _ => None,
+        }
+    }
 }
 
 /// 托盘图标的物理像素尺寸：按系统 DPI 缩放，避免高分屏上发糊。
@@ -80,13 +110,8 @@ impl DesktopTray {
                 let Ok(ev) = TrayIconEvent::receiver().recv() else {
                     break;
                 };
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } = ev
-                {
-                    let _ = tx_icon.send(TrayAction::ToggleWindow);
+                if let Some(action) = tray_event_to_action(&ev) {
+                    let _ = tx_icon.send(action);
                 }
             })
             .map_err(|e| format!("启动托盘事件线程失败: {e}"))?;
@@ -181,6 +206,76 @@ impl DesktopTray {
             }
             // 图标切换有成本，限到 1.5 秒一次；数字轮播本身是分钟级。
             self.icon_after = now + Duration::from_millis(1500);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tray_icon::{dpi, MouseButtonState, Rect, TrayIconId};
+
+    fn sample_rect() -> Rect {
+        Rect {
+            position: dpi::PhysicalPosition::new(0.0, 0.0),
+            size: dpi::PhysicalSize::new(32, 32),
+        }
+    }
+
+    #[test]
+    fn left_double_click_toggles_window_and_single_click_is_ignored_on_windows() {
+        let id = TrayIconId::new("gt-test");
+        let pos = dpi::PhysicalPosition::new(10.0, 10.0);
+        let rect = sample_rect();
+
+        let single_up = TrayIconEvent::Click {
+            id: id.clone(),
+            position: pos,
+            rect,
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+        };
+        let single_down = TrayIconEvent::Click {
+            id: id.clone(),
+            position: pos,
+            rect,
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Down,
+        };
+        let left_double = TrayIconEvent::DoubleClick {
+            id: id.clone(),
+            position: pos,
+            rect,
+            button: MouseButton::Left,
+        };
+        let right_double = TrayIconEvent::DoubleClick {
+            id: id.clone(),
+            position: pos,
+            rect,
+            button: MouseButton::Right,
+        };
+        let middle_double = TrayIconEvent::DoubleClick {
+            id,
+            position: pos,
+            rect,
+            button: MouseButton::Middle,
+        };
+
+        #[cfg(windows)]
+        {
+            assert_eq!(tray_event_to_action(&left_double), Some(TrayAction::ToggleWindow));
+            assert_eq!(tray_event_to_action(&single_up), None);
+            assert_eq!(tray_event_to_action(&single_down), None);
+            assert_eq!(tray_event_to_action(&right_double), None);
+            assert_eq!(tray_event_to_action(&middle_double), None);
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(tray_event_to_action(&single_up), Some(TrayAction::ToggleWindow));
+            assert_eq!(tray_event_to_action(&single_down), None);
+            assert_eq!(tray_event_to_action(&left_double), None);
+            assert_eq!(tray_event_to_action(&right_double), None);
+            assert_eq!(tray_event_to_action(&middle_double), None);
         }
     }
 }
