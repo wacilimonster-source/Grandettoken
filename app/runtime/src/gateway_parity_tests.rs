@@ -281,4 +281,45 @@ mod tests {
         assert!(!masked.contains("AIzaSyDummySecret123456"));
         assert!(masked.contains("Bearer ***"));
     }
+
+    #[tokio::test]
+    async fn gateway_autostart_respects_config_and_broken_flag() {
+        let dir = std::env::temp_dir().join(format!("gt-gw-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = crate::AppRuntime::open(&dir.join("tokenscope.db")).unwrap();
+
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        rt.gateway_configure(port, false, false).unwrap();
+
+        // 默认关闭：不拉起
+        assert!(!rt.get_config().gateway_autostart);
+        rt.spawn_gateway_autostart();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert!(!rt.gateway_running());
+
+        // 开启但配置损坏：不拉起
+        let mut next = rt.get_config();
+        next.gateway_autostart = true;
+        rt.save_config_exact(next).await.unwrap();
+        rt.config_broken
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        rt.spawn_gateway_autostart();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert!(!rt.gateway_running());
+
+        // 开启且配置正常：自动拉起
+        rt.config_broken
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        rt.spawn_gateway_autostart();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !rt.gateway_running() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        assert!(rt.gateway_running(), "gateway_autostart=true 时应自动拉起网关");
+        rt.gateway_shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

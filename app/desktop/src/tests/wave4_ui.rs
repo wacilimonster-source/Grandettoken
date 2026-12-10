@@ -264,9 +264,9 @@ fn commander_and_sync_views_cover_all_wave4_states() {
         ..pairing_waiting.clone()
     };
     assert!(commander_description(&online).contains("托盘"));
-    let _c1 = commander_view(DARK, 1.0, &online, true, false, None);
-    let _c2 = commander_view(DARK, 1.0, &online, true, true, Some("停止中…"));
-    let _c3 = commander_view(DARK, 1.0, &pairing_waiting, false, false, None);
+    let _c1 = commander_view(DARK, 1.0, &online, false, None);
+    let _c2 = commander_view(DARK, 1.0, &online, true, Some("停止中…"));
+    let _c3 = commander_view(DARK, 1.0, &pairing_waiting, false, None);
 
     // Sync view: configured with keyError (empty code) must stay in configured mode
     let mut cfg = Config::default();

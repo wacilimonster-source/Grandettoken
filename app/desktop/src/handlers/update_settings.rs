@@ -54,10 +54,6 @@ impl DesktopApp {
                 }
                 task
             }
-            Msg::ToggleCommanderAutostart => {
-                let on = !self.cfg.commander_autostart;
-                self.save_cfg(move |c| c.commander_autostart = on)
-            }
             Msg::ToggleCheckinNotify => {
                 let on = !self.cfg.checkin_notify;
                 self.save_cfg(move |c| c.checkin_notify = on)

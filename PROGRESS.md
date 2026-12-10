@@ -1156,3 +1156,10 @@
 - 加固密钥响应解析（`app/core/src/workbuddy/mod.rs`）：`derive_key` 在整串 JSON 解析失败时从 stdout 末尾逐行扫描有效 JSON 对象提取 `atRestSecretKey`，容忍启动器或运行时输出的前缀日志，同时保留对无 JSON 与缺密钥坏样本的明确报错。
 - 补齐版本目录发现、路径穿越防护与前缀日志单测，并在本机升级至 WorkBuddy 5.12.3 后实测通过余额取数与每日签到状态接口。
 - 版本号同步至 `0.4.7`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-10 v0.4.8 Gemini 本机代理与本地模型网关开关状态持久化
+
+- 按用户最后一次显式启停自动记忆状态：新增 `Config.gateway_autostart` 并与 `Config.commander_autostart` 统一口径，新装默认关闭；用户显式启动成功记住开启、显式停止成功记住关闭，启动失败/停止失败/程序退出/在线更新维护停机均不覆盖用户意图，配置损坏时两项均跳过自启（更新失败恢复原运行态网关走独立路径）。
+- 精简设置页交互：移除「Gemini 本机代理」页冗余的「随 Grandettoken 启动」独立开关，在代理与本地模型网关状态卡统一提示「开/关状态会自动记住，下次启动 Grandettoken 时保持当前状态」。
+- 补齐 `core` / `runtime` / `desktop` 配置默认与往返、配置损坏跳过自启、启停落盘与失败不误改单测，并同步更新 `AGENTS.md` §2.4 / §8.12。
+- 版本号同步至 `0.4.8`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

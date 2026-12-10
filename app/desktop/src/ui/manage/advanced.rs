@@ -5,7 +5,7 @@ use iced::{Alignment, Border, Element, Length};
 use tokenscope_runtime::commander::CommanderSnapshot;
 
 use crate::theme::{self, body_px, card_style, semibold, text_btn, txt as text, Tokens};
-use crate::ui::widgets::{dot, switch, DotKind};
+use crate::ui::widgets::{dot, DotKind};
 use crate::Msg;
 
 const MCP_ADDRESS: &str = "https://mcp.desktopcommander.app/mcp";
@@ -92,7 +92,6 @@ pub fn commander_view<'a>(
     t: Tokens,
     u: f32,
     snap: &'a CommanderSnapshot,
-    autostart: bool,
     guide_open: bool,
     busy: Option<&'a str>,
 ) -> Element<'a, Msg> {
@@ -221,7 +220,7 @@ pub fn commander_view<'a>(
             .padding([5, 11]),
     );
     card = card.push(actions).push(
-        text("授权后，Gemini 可通过 Desktop Commander 访问当前 Windows 用户的文件和终端。")
+        text("授权后，Gemini 可通过 Desktop Commander 访问当前 Windows 用户的文件和终端。开/关状态会自动记住，下次启动 Grandettoken 时保持当前状态。")
             .size(body_px(10.5, u))
             .color(t.tx4),
     );
@@ -234,35 +233,9 @@ pub fn commander_view<'a>(
     ]
     .spacing(10);
 
-    // 随 Grandettoken 启动开关（统一收进卡片，与主状态卡、日志卡对齐）
-    let mut cfg_col = column![
-        row![
-            column![
-                text("随 Grandettoken 启动").size(body_px(12.5, u)).color(t.tx),
-                text("修改从下次打开 Grandettoken 生效")
-                    .size(body_px(10.5, u))
-                    .color(t.tx3),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            switch(t, u, autostart, Msg::ToggleCommanderAutostart),
-        ]
-        .align_y(Alignment::Center),
-    ]
-    .spacing(8);
-
     // 首次连接 Gemini 折叠引导：仅在 phase == "online" 时渲染，且展开严格只由 guide_open 控制。
     if phase == "online" {
-        cfg_col = cfg_col.push(
-            container(Space::with_height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .height(Length::Fixed(1.0))
-                .style(move |_| container::Style {
-                    background: Some(t.line.into()),
-                    ..Default::default()
-                }),
-        );
-        cfg_col = cfg_col.push(
+        let mut cfg_col = column![
             button(
                 row![
                     text(if guide_open { "▾" } else { "▸" })
@@ -278,7 +251,8 @@ pub fn commander_view<'a>(
             .style(text_btn(t))
             .padding([2, 0])
             .width(Length::Fill),
-        );
+        ]
+        .spacing(8);
         if guide_open {
             cfg_col = cfg_col.push(
                 column![
@@ -326,13 +300,13 @@ pub fn commander_view<'a>(
                 .spacing(5),
             );
         }
+        col = col.push(
+            container(cfg_col)
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(move |_| card_style(t)),
+        );
     }
-    col = col.push(
-        container(cfg_col)
-            .padding([10, 14])
-            .width(Length::Fill)
-            .style(move |_| card_style(t)),
-    );
 
     // 常驻运行日志卡（去折叠，直接展示白名单状态行；不含配对码）
     let log_count = snap.logs.len();

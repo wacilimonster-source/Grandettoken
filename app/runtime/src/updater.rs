@@ -388,7 +388,7 @@ impl PreparedUpdate {
                 // 启动失败：先释放维护许可，再恢复原本运行中的网关服务（R2-P2-13）。
                 drop(self.permit);
                 if self.was_gw_running {
-                    self.runtime.spawn_gateway_autostart();
+                    self.runtime.spawn_gateway_start_saved();
                 }
                 Err(e)
             }

@@ -180,11 +180,14 @@ pub struct Config {
     /// "需重新登录",要靠打开官方客户端续期。只读模式必须连刷新一起停
     /// (刷新消费了轮换却不回写,会把客户端的链作废),见 `crate::minimax`。
     pub minimax_writeback: bool,
-    /// Desktop Commander 代理随程序自启(2026-11-29 用户裁决:**默认开**)。
-    /// 高权限能力(可访问当前用户文件与终端),所以开关必须常驻设置页、
-    /// README 披露;关掉后只在设置页手动启动。配置损坏回落默认值时不自启,
-    /// 见 src-tauri 的 startup(与 sync 迁移同口径)。
+    /// Desktop Commander 代理开关持久化(2026-12-10 用户裁决:**新装默认关**,
+    /// 按用户最后一次显式启动/停止自动记住,下次启动保持当前开/关)。
+    /// 高权限能力(可访问当前用户文件与终端);配置损坏回落默认值时不自启。
     pub commander_autostart: bool,
+    /// 本地模型网关开关持久化(2026-12-10 用户裁决:**新装默认关**,
+    /// 按用户最后一次显式启动/停止自动记住,下次启动保持当前开/关)。
+    /// 配置损坏回落默认值时不自启。
+    pub gateway_autostart: bool,
     /// 同步到手机：总开关。默认关；开启后按 `syncPublishIntervalSec` 发布。
     pub sync_enabled: bool,
     /// 同步到手机：是否附带 PC 端远程访问链接（ZCode / Antigravity）。默认关。
@@ -294,7 +297,8 @@ impl Default for Config {
             peek_on_click: true,
             diag_verbose: false,
             minimax_writeback: true,
-            commander_autostart: true,
+            commander_autostart: false,
+            gateway_autostart: false,
             sync_enabled: false,
             sync_remote_links: false,
             sync_relay_kind: "gist".into(),
@@ -681,5 +685,26 @@ mod tests {
         assert!(json.contains("\"antigravityCliPath\""));
         let back: Config = serde_json::from_str(&json).unwrap();
         assert_eq!(back.antigravity_cli_path.as_deref(), Some(r"C:\tools\agy.exe"));
+    }
+
+    #[test]
+    fn service_autostart_defaults_off_and_roundtrips() {
+        let fresh = Config::default();
+        assert!(!fresh.commander_autostart, "新装默认关闭 Gemini 本机代理");
+        assert!(!fresh.gateway_autostart, "新装默认关闭本地模型网关");
+
+        let legacy: Config = serde_json::from_str(r#"{"form":"panel"}"#).unwrap();
+        assert!(!legacy.commander_autostart);
+        assert!(!legacy.gateway_autostart);
+
+        let mut on = Config::default();
+        on.commander_autostart = true;
+        on.gateway_autostart = true;
+        let json = serde_json::to_string(&on).unwrap();
+        assert!(json.contains("\"commanderAutostart\":true"));
+        assert!(json.contains("\"gatewayAutostart\":true"));
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert!(back.commander_autostart);
+        assert!(back.gateway_autostart);
     }
 }

@@ -78,7 +78,7 @@ impl DesktopApp {
                 rt.gateway_stop().await?;
                 rt.gateway_status()
             },
-            Msg::GatewayOpDone,
+            Msg::GatewayStopDone,
         )
     }
 

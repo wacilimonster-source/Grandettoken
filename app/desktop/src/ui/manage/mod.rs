@@ -192,7 +192,6 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
             t,
             u,
             ctx.commander,
-            ctx.cfg.commander_autostart,
             ctx.run_state.commander_guide_open,
             ctx.run_state.commander_busy,
         ),

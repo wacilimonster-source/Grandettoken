@@ -124,7 +124,22 @@ impl DesktopApp {
                 }) {
                     self.gateway.dirty_network = false;
                 }
-                self.update(Msg::GatewayOpDone(res))
+                let started = res.as_ref().is_ok_and(|st| st.running);
+                let op_task = self.update(Msg::GatewayOpDone(res));
+                if started {
+                    Task::batch([op_task, self.save_cfg(|c| c.gateway_autostart = true)])
+                } else {
+                    op_task
+                }
+            }
+            Msg::GatewayStopDone(res) => {
+                let stopped = res.as_ref().is_ok_and(|st| !st.running);
+                let op_task = self.update(Msg::GatewayOpDone(res));
+                if stopped {
+                    Task::batch([op_task, self.save_cfg(|c| c.gateway_autostart = false)])
+                } else {
+                    op_task
+                }
             }
             Msg::GatewayOpDone(res) => {
                 let form_op = self.gateway_form_op();
@@ -417,10 +432,15 @@ impl DesktopApp {
                 self.run.commander_busy = None;
                 self.commander_snap = self.commander.status();
                 match res {
-                    Ok(()) => self.toast("代理已启动", false),
-                    Err(e) => self.toast(format!("启动代理失败：{e}"), true),
+                    Ok(()) => {
+                        self.toast("代理已启动", false);
+                        self.save_cfg(|c| c.commander_autostart = true)
+                    }
+                    Err(e) => {
+                        self.toast(format!("启动代理失败：{e}"), true);
+                        Task::none()
+                    }
                 }
-                Task::none()
             }
             Msg::CommanderStop => {
                 if self.run.commander_busy.is_some() {
@@ -439,7 +459,7 @@ impl DesktopApp {
                 self.run.commander_busy = None;
                 self.commander_snap = self.commander.status();
                 self.toast("代理已停止", false);
-                Task::none()
+                self.save_cfg(|c| c.commander_autostart = false)
             }
             other => return Err(other),
         })

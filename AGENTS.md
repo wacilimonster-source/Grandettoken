@@ -68,7 +68,7 @@
 
 - 用 `ELECTRON_RUN_AS_NODE=1` 启动其它桌面应用并读其内部存储派生凭据密钥,超时用 `taskkill /T /F` 杀进程树;
 - 读取并解密本机 WebView2 Cookie / 桌面端加密凭据(含 Windows DPAPI,见 `app/core/src/backup_crypto.rs`);
-- 2026-11-29 Desktop Commander 代理(**默认随程序自启**,设置可关):经 npm 取固定版本接入远程配对,代理可访问当前用户文件与终端;进程树入 kill-on-close Job,日志只留白名单状态行。
+- 2026-12-10 Desktop Commander 代理与本地模型网关(**新装默认关**,按用户最后一次显式启停自动记忆,配置损坏跳过自启):代理经 npm 取固定版本接入远程配对,可访问当前用户文件与终端;进程树入 kill-on-close Job,日志只留白名单状态行。
 - 默认开启的每日自动签到、写注册表自启动、监听局域网的本地网关。
 
 **新增同类能力前先问用户**,禁止以「方便」为由默认打开。禁止把凭据、令牌、Cookie 写入日志/配置/导出/QA 数据 —— `app/core/src/diaglog.rs` 脱敏白名单和 `app/core/src/sync/publish.rs` 的 `crypto::seal` 是既有防线,改动先跑单测。
@@ -234,5 +234,5 @@ jsdom 桩曾对未登记 invoke `return null`,命令漏注册也全绿。**mock 
 
 ### 8.12 Desktop Commander 代理
 - 2026-11-29 先入 kill-on-close Job 再握手，停止 drop Job 杀整树；先放行会逃逸。
-- 2026-11-29 默认自启，配置损坏跳过。钉版直启，首装建 manifest 并设看门狗；npm 无 manifest 会装空。门禁 `verify-commander.js`。
+- 2026-12-10 新装默认关，按显式启停记忆，配置损坏跳过自启。钉版直启，首装建 manifest 并设看门狗；npm 无 manifest 会装空。门禁 `verify-commander.js`。
 - 2026-11-30 按钉版去时间戳，限定配对码缩进和读取行数，防止合流日志抢占。退出读完输出再结算。可见页轮询丢弃迟到快照，配对信息仅待验证时展示且不进日志。

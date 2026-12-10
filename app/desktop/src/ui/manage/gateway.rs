@@ -124,7 +124,15 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: GatewayCtx<'a>) -> Element<'a, Msg> {
         );
     }
 
-    let mut col = column![card(t, header_row)].spacing(8);
+    let header_card = column![
+        header_row,
+        text("开/关状态会自动记住，下次启动 Grandettoken 时保持当前状态。")
+            .size(body_px(10.5, u))
+            .color(t.tx4),
+    ]
+    .spacing(6);
+
+    let mut col = column![card(t, header_card)].spacing(8);
 
     if let Some(err) = startup_err {
         col = col.push(

@@ -402,13 +402,44 @@ fn sync_reauth_channels_conceal_and_no_plaintext_leak_in_note() {
         &["antigravity".to_string()]
     ));
 
-    // Commander busy guard
+    // Commander busy guard & persistent toggle state
+    assert!(!app.cfg.commander_autostart, "新装默认关闭 Gemini 本机代理");
     let _ = app.update(Msg::CommanderStart);
     assert_eq!(app.run.commander_busy, Some("启动中…"));
+    let _ = app.update(Msg::CommanderStartDone(Err("no node".into())));
+    assert_eq!(app.run.commander_busy, None);
+    assert!(!app.cfg.commander_autostart, "启动失败不应记成已开启");
+    let _ = app.update(Msg::CommanderStart);
     let _ = app.update(Msg::CommanderStartDone(Ok(())));
     assert_eq!(app.run.commander_busy, None);
+    assert!(app.cfg.commander_autostart, "显式启动成功后应记住开启");
     let _ = app.update(Msg::CommanderStop);
     assert_eq!(app.run.commander_busy, Some("停止中…"));
     let _ = app.update(Msg::CommanderStopDone);
     assert_eq!(app.run.commander_busy, None);
+    assert!(!app.cfg.commander_autostart, "显式停止后应记住关闭");
+
+    // Gateway persistent toggle state
+    assert!(!app.cfg.gateway_autostart, "新装默认关闭本地模型网关");
+    let running_st = GatewayStatus {
+        running: true,
+        revision: 1,
+        startup_error: None,
+        settings: GwSettings::default(),
+        lan_ips: vec![],
+        sync_pending: false,
+        sync_error: None,
+    };
+    let stopped_st = GatewayStatus {
+        running: false,
+        ..running_st.clone()
+    };
+    let _ = app.update(Msg::GatewayNetworkDone(false, Err("port in use".into())));
+    assert!(!app.cfg.gateway_autostart, "网关启动失败不应记成已开启");
+    let _ = app.update(Msg::GatewayNetworkDone(false, Ok(running_st)));
+    assert!(app.cfg.gateway_autostart, "网关显式启动成功后应记住开启");
+    let _ = app.update(Msg::GatewayStopDone(Err("stop failed".into())));
+    assert!(app.cfg.gateway_autostart, "停止失败不应改写为关闭");
+    let _ = app.update(Msg::GatewayStopDone(Ok(stopped_st)));
+    assert!(!app.cfg.gateway_autostart, "网关显式停止后应记住关闭");
 }

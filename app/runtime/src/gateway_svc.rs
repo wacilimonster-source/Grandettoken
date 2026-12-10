@@ -152,8 +152,18 @@ impl AppRuntime {
         })
     }
 
-    /// 与原版一致：启动后自动拉起上次保存的网关配置，失败写入启动错误。
+    /// 启动阶段按持久化开关拉起上次保存的网关配置；关闭或配置损坏时跳过。
     pub fn spawn_gateway_autostart(self: &Arc<Self>) {
+        if self.config_broken.load(std::sync::atomic::Ordering::Relaxed)
+            || !self.get_config().gateway_autostart
+        {
+            return;
+        }
+        self.spawn_gateway_start_saved();
+    }
+
+    /// 无条件按已保存的网关配置异步拉起服务（供自启与更新失败恢复共用）。
+    pub fn spawn_gateway_start_saved(self: &Arc<Self>) {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
