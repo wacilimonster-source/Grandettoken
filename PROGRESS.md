@@ -1168,3 +1168,10 @@
 
 - 调整系统托盘交互（`app/desktop/src/tray.rs`）：Windows 上由左键单击改为左键双击切换窗口显示/隐藏，单击不再误触弹出窗口；右键菜单（「显示 / 隐藏面板」「刷新」「退出」）保持不变；补充托盘事件映射单元测试并同步更新 `DESIGN.md`。
 - 版本号同步至 `0.4.9`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-12 v0.4.10 修复系统托盘多余空白图标，Gemini 本机代理启动期瞬时断网自动重试
+
+- 修复系统托盘多余透明占位图标（`app/desktop/src/notify.rs`）：原系统气泡通知通过 `Shell_NotifyIconW(NIM_ADD)` 额外注册了无图标、无提示文字的隐藏托盘项（`uID = 0x4754` / `18260`）且常驻至进程退出；现改为通过 `FindWindowExW` + `Shell_NotifyIconGetRect` 定位本进程已有主托盘图标并直接以 `NIM_MODIFY` 发送 `NIF_INFO` 气泡，彻底消除多余空白图标。
+- Gemini 本机代理启动期瞬时网络失败自动退避重试与诊断日志（`app/runtime/src/commander.rs`、`app/runtime/src/commander_policy.rs`、`app/desktop/src/ui/manage/advanced.rs`）：首次上线前遇到 `fetch failed` / `TypeError: terminated` / 超时等瞬时网络错误时自动按 `5s / 15s / 30s` 最多退避重试 3 次，重试期间展示倒计时与白名单错误标签，停止或退出时立即取消；配对超时、Node 版本不足、会话过期等不可重试错误直接失败；脱敏后的失败原因与重试记录同步写入 `diag.log`。
+- 补充失败分类与脱敏、端到端重试/耗尽/取消、以及通知气泡复用主托盘单元测试。
+- 版本号同步至 `0.4.10`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

@@ -258,6 +258,12 @@ fn commander_and_sync_views_cover_all_wave4_states() {
         ..pairing_waiting.clone()
     };
     assert_eq!(commander_description(&failed), "端口被占用");
+    let retrying = CommanderSnapshot {
+        phase: "reconnecting".into(),
+        status: "网络连接失败（fetch failed），5 秒后第 1/3 次自动重试…".into(),
+        ..pairing_waiting.clone()
+    };
+    assert!(commander_description(&retrying).contains("fetch failed"));
     let online = CommanderSnapshot {
         phase: "online".into(),
         status: "raw online".into(),

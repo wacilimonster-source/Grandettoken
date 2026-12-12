@@ -175,3 +175,198 @@ fn shutdown_all_tracks_live_sessions() {
     drop(service);
     assert!(shutdown_all() < during);
 }
+
+#[test]
+fn startup_failure_classification_and_redaction() {
+    use crate::commander_policy::{classify_startup_failure, final_failure_message, StartupFailureKind};
+
+    assert_eq!(
+        classify_startup_failure("- ❌ Device startup failed: fetch failed", false),
+        StartupFailureKind::NetworkTransient("fetch failed")
+    );
+    assert_eq!(
+        classify_startup_failure(
+            "- ❌ Device startup failed: Failed to register device: TypeError: terminated",
+            false
+        ),
+        StartupFailureKind::NetworkTransient("connection terminated")
+    );
+    assert_eq!(
+        classify_startup_failure("- ❌ Device startup failed: Authorization timeout", false),
+        StartupFailureKind::PairingTimeout
+    );
+    assert_eq!(
+        classify_startup_failure("- ❌ Device startup failed: fetch failed", true),
+        StartupFailureKind::PairingTimeout
+    );
+    assert_eq!(
+        classify_startup_failure("- ❌ Device startup failed: invalid license", false),
+        StartupFailureKind::Other
+    );
+    let exhausted = final_failure_message(StartupFailureKind::NetworkTransient("fetch failed"), 3);
+    assert!(exhausted.contains("3 次") && exhausted.contains("fetch failed"));
+
+    // 坏样本：原始行夹带 JWT 与配对码，绝不能泄露到 status 或 logs。
+    let mut info = Info { active: true, can_retry: false, ..Default::default() };
+    info.observe_line(
+        "- ❌ Device startup failed: fetch failed token=eyJhbGciOiJIUzI1NiJ9.payload.sig code=AB12-CD34",
+    );
+    let snap = info.snapshot();
+    assert_eq!(snap.phase, "failed");
+    assert!(snap.status.contains("fetch failed"));
+    assert!(!snap.status.contains("eyJhbGci") && !snap.status.contains("AB12-CD34"));
+    assert!(!snap.logs.iter().any(|l| l.contains("eyJhbGci") || l.contains("AB12-CD34")));
+}
+
+fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if pred() { return true; }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    pred()
+}
+
+fn temp_test_dir(tag: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("gt-cmd-{tag}-{}-{nanos}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn transient_startup_failure_retries_and_comes_online() {
+    if find_node_exe().is_none() { return; }
+    let dir = temp_test_dir("retry-ok");
+    let script = r#"
+const fs = require("node:fs");
+process.stdin.once("data", () => {
+  process.stdin.destroy();
+  const n = (fs.existsSync("count.txt") ? Number(fs.readFileSync("count.txt", "utf8")) : 0) + 1;
+  fs.writeFileSync("count.txt", String(n));
+  if (n === 1) {
+    console.log("[23:52:35]  - ❌ Device startup failed: fetch failed");
+    process.exit(1);
+  }
+  console.log("[23:52:40] ✅ Desktop Commander Remote is connected");
+  setInterval(() => {}, 10000);
+});
+"#;
+    let svc = CommanderService::with_spec(LaunchSpec {
+        script: script.into(),
+        cwd: Some(dir.clone()),
+        retry_backoff: vec![Duration::from_millis(30), Duration::from_millis(30)],
+    });
+    assert!(svc.start().is_ok());
+    let online = wait_until(Duration::from_secs(5), || svc.status().phase == "online");
+    let snap = svc.status();
+    svc.stop();
+    let count = std::fs::read_to_string(dir.join("count.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(online, "expected online after retry, got: {snap:?}");
+    assert_eq!(count.trim(), "2");
+}
+
+#[test]
+fn transient_startup_failure_stops_after_max_retries() {
+    if find_node_exe().is_none() { return; }
+    let dir = temp_test_dir("retry-exhaust");
+    let script = r#"
+const fs = require("node:fs");
+process.stdin.once("data", () => {
+  process.stdin.destroy();
+  const n = (fs.existsSync("count.txt") ? Number(fs.readFileSync("count.txt", "utf8")) : 0) + 1;
+  fs.writeFileSync("count.txt", String(n));
+  console.log("[00:02:08]  - ❌ Device startup failed: Failed to register device: TypeError: terminated");
+  process.exit(1);
+});
+"#;
+    let svc = CommanderService::with_spec(LaunchSpec {
+        script: script.into(),
+        cwd: Some(dir.clone()),
+        retry_backoff: vec![Duration::from_millis(20), Duration::from_millis(20)],
+    });
+    assert!(svc.start().is_ok());
+    let failed = wait_until(Duration::from_secs(5), || {
+        let s = svc.status();
+        s.phase == "failed" && !s.active
+    });
+    let snap = svc.status();
+    svc.stop();
+    let count = std::fs::read_to_string(dir.join("count.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failed, "expected failed after max retries, got: {snap:?}");
+    assert_eq!(count.trim(), "3", "首启 1 次 + 自动重试 2 次");
+    assert!(snap.status.contains("connection terminated"), "status: {}", snap.status);
+    assert!(snap.status.contains("2 次"), "status: {}", snap.status);
+}
+
+#[test]
+fn non_retryable_failure_does_not_retry() {
+    if find_node_exe().is_none() { return; }
+    let dir = temp_test_dir("no-retry");
+    let script = r#"
+const fs = require("node:fs");
+process.stdin.once("data", () => {
+  process.stdin.destroy();
+  const n = (fs.existsSync("count.txt") ? Number(fs.readFileSync("count.txt", "utf8")) : 0) + 1;
+  fs.writeFileSync("count.txt", String(n));
+  console.log("[00:02:08]  - ❌ Device startup failed: Authorization timeout");
+  process.exit(1);
+});
+"#;
+    let svc = CommanderService::with_spec(LaunchSpec {
+        script: script.into(),
+        cwd: Some(dir.clone()),
+        retry_backoff: vec![Duration::from_millis(20)],
+    });
+    assert!(svc.start().is_ok());
+    let failed = wait_until(Duration::from_secs(5), || {
+        let s = svc.status();
+        s.phase == "failed" && !s.active
+    });
+    std::thread::sleep(Duration::from_millis(80));
+    let count = std::fs::read_to_string(dir.join("count.txt")).unwrap_or_default();
+    svc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failed);
+    assert_eq!(count.trim(), "1");
+}
+
+#[test]
+fn stop_cancels_pending_retry_backoff() {
+    if find_node_exe().is_none() { return; }
+    let dir = temp_test_dir("cancel-retry");
+    let script = r#"
+const fs = require("node:fs");
+process.stdin.once("data", () => {
+  process.stdin.destroy();
+  const n = (fs.existsSync("count.txt") ? Number(fs.readFileSync("count.txt", "utf8")) : 0) + 1;
+  fs.writeFileSync("count.txt", String(n));
+  console.log("[23:52:35]  - ❌ Device startup failed: fetch failed");
+  process.exit(1);
+});
+"#;
+    let svc = CommanderService::with_spec(LaunchSpec {
+        script: script.into(),
+        cwd: Some(dir.clone()),
+        retry_backoff: vec![Duration::from_secs(10)],
+    });
+    assert!(svc.start().is_ok());
+    let waiting = wait_until(Duration::from_secs(5), || {
+        let s = svc.status();
+        s.phase == "reconnecting" && s.status.contains("自动重试")
+    });
+    assert!(waiting, "expected reconnecting backoff, got: {:?}", svc.status());
+    svc.stop();
+    let snap = svc.status();
+    assert_eq!(snap.phase, "stopped");
+    assert!(!snap.active);
+    std::thread::sleep(Duration::from_millis(120));
+    let count = std::fs::read_to_string(dir.join("count.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(count.trim(), "1");
+}

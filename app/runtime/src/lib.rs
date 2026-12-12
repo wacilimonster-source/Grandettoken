@@ -18,6 +18,7 @@ pub mod checkin_activity;
 pub mod checkin_run;
 pub mod codex_reset;
 pub mod commander;
+mod commander_policy;
 pub mod config;
 pub mod detail;
 pub mod gateway_publish;

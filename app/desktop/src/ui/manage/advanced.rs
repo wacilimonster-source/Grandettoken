@@ -52,7 +52,7 @@ pub(crate) fn phase_hint(phase: &str) -> &'static str {
 pub(crate) fn commander_description<'a>(snap: &'a CommanderSnapshot) -> &'a str {
     let phase = snap.phase.as_str();
     let can_verify = phase == "pairing" && snap.code.is_some() && snap.verification_url.is_some();
-    if phase == "failed" && !snap.status.trim().is_empty() {
+    if matches!(phase, "failed" | "reconnecting") && !snap.status.trim().is_empty() {
         snap.status.as_str()
     } else if phase == "pairing" && !can_verify {
         "正在获取配对码和验证地址。"
