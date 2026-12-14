@@ -9,8 +9,8 @@ const path = require("path");
 
 const root = path.join(__dirname, "..");
 const masterDir = path.join(root, "app", "branding");
-const winDir = path.join(root, "app", "src-tauri", "icons");
-const webDir = path.join(root, "app", "src", "brand");
+const winDir = path.join(root, "app", "desktop", "icons");
+const webDir = path.join(root, "app", "desktop", "assets", "brand");
 const androidDir = path.join(root, "android", "app", "src", "main", "res", "drawable-nodpi");
 const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -224,6 +224,6 @@ fs.writeFileSync(path.join(androidDir, "ic_launcher_monochrome.png"), png(432, r
 
 console.log("品牌图标已生成:");
 console.log("  母版  app/branding/logo-source.png (1024)");
-console.log("  Windows app/src-tauri/icons/{32,128,256}.png + icon.ico (16–256)");
-console.log("  前端  app/src/brand/{logo,mark,mark-ink,logo-tray}.png (128)");
+console.log("  Windows app/desktop/icons/{32,128,256}.png + icon.ico (16–256)");
+console.log("  桌面资源 app/desktop/assets/brand/{logo,mark,mark-ink,logo-tray}.png (128)");
 console.log("  Android drawable-nodpi/ic_launcher_{background,foreground,monochrome}.png (432)");

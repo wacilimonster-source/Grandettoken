@@ -48,9 +48,10 @@ pub(crate) fn recovery_card<'a>(
     }
 
     for id in &st.recovery {
+        let id_prefix: String = id.chars().take(10).collect();
         col = col.push(
             row![
-                text(format!("旧组中继 {}…", &id[..10.min(id.len())]))
+                text(format!("旧组中继 {id_prefix}…"))
                     .size(body_px(10.5, u))
                     .color(t.tx2)
                     .width(Length::Fill),

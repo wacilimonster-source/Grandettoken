@@ -337,13 +337,12 @@ pub(super) fn resolve_versioned_runtime(exe_path: &Path) -> PathBuf {
     // ① 优先读 activation.record(第 1 行 WB-ACTIVATION-1,第 4 行激活版本号)
     if let Ok(raw) = std::fs::read(root.join("activation.record")) {
         let cap = raw.len().min(4096);
-        if let Ok(text) = std::str::from_utf8(&raw[..cap]) {
-            let lines: Vec<&str> = text.lines().collect();
-            if lines.len() >= 4 && lines[0].trim() == "WB-ACTIVATION-1" {
-                let ver = lines[3].trim();
-                if let Some(found) = version_dir_exe(&versions_dir, ver, &exe_name) {
-                    return found;
-                }
+        let text = String::from_utf8_lossy(&raw[..cap]);
+        let lines: Vec<&str> = text.lines().collect();
+        if lines.len() >= 4 && lines[0].trim_start_matches('\u{feff}').trim() == "WB-ACTIVATION-1" {
+            let ver = lines[3].trim();
+            if let Some(found) = version_dir_exe(&versions_dir, ver, &exe_name) {
+                return found;
             }
         }
     }

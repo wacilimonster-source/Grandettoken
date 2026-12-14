@@ -38,6 +38,9 @@ if ($SkipRust) {
     try {
       Gate "$crate cargo test" { cargo test --locked }
       Gate "$crate cargo check" { cargo check --all-targets --locked }
+      Gate "$crate cargo clippy" {
+        cargo clippy --all-targets --locked -- -D clippy::correctness -D clippy::suspicious -A clippy::style -A clippy::complexity -A clippy::perf
+      }
     } finally { Pop-Location }
   }
 }

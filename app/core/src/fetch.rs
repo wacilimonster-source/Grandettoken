@@ -1073,8 +1073,7 @@ impl Fetcher {
                     // 失败也要给界面一个"凭据是从哪读的",否则 App 型渠道的说明会退化成
                     // "未检测到登录信息",与真正的失败原因(token 过期)自相矛盾
                     let shown_cred = chosen.or_else(|| last_cred.clone());
-                    let fetched = if result.valid {
-                        let cred = shown_cred.as_ref().unwrap(); // creds 非空且 result.valid 为真时 chosen/last_cred 必为 Some
+                    let fetched = if let (true, Some(cred)) = (result.valid, shown_cred.as_ref()) {
                         let actual_scope = credential_scope(cred);
                         if def.id == "codex" {
                             if let Some(cards) = result.reset_credits.as_mut().filter(|r| r.error.is_some() && r.updated_at == 0) {

@@ -122,8 +122,12 @@ pub fn estimate_channel_cost_cny(
 
 pub(crate) fn uses_4sapi_pricing(template: &str, base_url: &str) -> bool {
     if template.eq_ignore_ascii_case("4sapi") { return true; }
-    let lower_url = base_url.to_ascii_lowercase();
-    four_s_api_hosts().iter().any(|h| lower_url.contains(&h.to_ascii_lowercase()))
+    let Ok(url) = reqwest::Url::parse(base_url.trim()) else { return false };
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else { return false };
+    four_s_api_hosts().iter().any(|h| {
+        let h = h.to_ascii_lowercase();
+        host == h || host.ends_with(&format!(".{h}"))
+    })
 }
 
 pub(crate) struct PricingLookup(HashMap<String, (Price, f64)>);
@@ -556,5 +560,15 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn uses_4sapi_pricing_matches_exact_host_only() {
+        assert!(uses_4sapi_pricing("4sapi", "https://custom.example/v1"));
+        assert!(uses_4sapi_pricing("custom", "https://4sapi.com/v1"));
+        assert!(uses_4sapi_pricing("custom", "https://api.4sapi.com/v1"));
+        assert!(!uses_4sapi_pricing("custom", "https://evil-4sapi.com/v1"));
+        assert!(!uses_4sapi_pricing("custom", "https://example.com/?ref=4sapi.com"));
+        assert!(!uses_4sapi_pricing("custom", "not-a-url/4sapi.com"));
     }
 }

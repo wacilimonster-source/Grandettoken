@@ -687,14 +687,14 @@ pub fn advise(input: &AdviceInput, now: i64) -> Advice {
     if !m.plan_available {
         warnings.push("plan_unavailable".into());
     }
-    if m.plan_available {
+    if let (true, Some(plan_end_at)) = (m.plan_available, m.plan_end_at) {
         let plan_burn = input
             .plan_burn_percent_per_day
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(burn);
         let (planned, _used, shortfall, cover) = plan_horizon(
             now,
-            m.plan_end_at.unwrap(),
+            plan_end_at,
             reset,
             plan_burn,
             m.weekly_remain_percent,

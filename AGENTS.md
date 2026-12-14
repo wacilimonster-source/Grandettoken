@@ -96,10 +96,11 @@ node build/check-lock-unwrap.js --self-test && node build/check-lock-unwrap.js
 node build/verify-qoder-expiry.js --self-test
 node build/verify-antigravity-capture.js
 
-# Rust 四 crate 串行测试与检查(用例数看输出,不写死)
-for c in core runtime webcapture desktop; do (cd app/$c && cargo test --locked && cargo check --all-targets --locked) || exit 1; done
+# Rust 四 crate 串行测试、检查与 clippy 正确性/可疑性门禁(用例数看输出,不写死)
+for c in core runtime webcapture desktop; do (cd app/$c && cargo test --locked && cargo check --all-targets --locked && cargo clippy --all-targets --locked -- -D clippy::correctness -D clippy::suspicious -A clippy::style -A clippy::complexity -A clippy::perf) || exit 1; done
 
-# 凭据扫描(非零退出必须停)
+# 凭据扫描(先证红再正式扫描,非零退出必须停)
+powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1 -SelfTest
 powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1
 ```
 
@@ -108,7 +109,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build/scan-secrets.ps1
 
 ### 4.2 发版
 
-- **2026-11-28 起改本机发版**:桌面 `build/release-desktop.ps1`、Android `build/release-android.ps1`,共用 `../_release/` 工具链与归档库(`tool/release.json`)。版本号同步 → 推 `main` → `-Stage Release`;禁在未推提交上发版。
+- **2026-11-28 起改本机发版**:桌面 `build/release-desktop.ps1`、Android `build/release-android.ps1`,共用 `../_release/` 工具链与归档库(`tool/release.json`)。版本号同步 → 推 `main` → `-Stage Release`;禁在未推提交上发版。`Preflight` 同步运行 `verify-signature.js --self-test`。
 - **验签与核对**:桌面离线 `verify-signature.js` 验签再上传草稿,逐件核字节/SHA-256 后转正,末跑 `verify-release.js`;Android 用 `verify-android-release.py` 验包与 `android-stable` 指针,绝不抢桌面 `Latest`。
 - **说明与历史收敛**:说明取自提交正文(桌面须满足 `verify-release.js` 中文与长度要求),不入库 `build/release-notes-*.md`;覆盖升级验收后跑 `-Stage Accept` 与 `-Stage Prune`,本地与远端各渠道仅留最近 3 版。详见 `RELEASE.md`。
 

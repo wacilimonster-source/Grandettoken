@@ -398,9 +398,9 @@ impl DesktopApp {
                 Task::perform(
                     async move {
                         rt.sync_read_group(id).await.map(|p| {
+                            let gid: String = p.gist_id.chars().take(8).collect();
                             format!(
-                                "组 {}：{} 个来源 · {} 个渠道 · {} 个文件 · 生成于 {}",
-                                &p.gist_id[..8.min(p.gist_id.len())],
+                                "组 {gid}：{} 个来源 · {} 个渠道 · {} 个文件 · 生成于 {}",
                                 p.sources,
                                 p.channels,
                                 p.files,

@@ -99,7 +99,7 @@ impl DesktopApp {
             Msg::CodexAdviceLoaded(res) => {
                 match res {
                     Ok(adv) => {
-                        self.codex_advice = Some(adv);
+                        self.codex_advice = Some(*adv);
                         self.codex_status.clear();
                     }
                     Err(e) => {

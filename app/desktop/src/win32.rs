@@ -34,7 +34,7 @@ pub struct InstanceGuard {
 pub fn try_acquire_single_instance() -> Option<InstanceGuard> {
     #[cfg(windows)]
     unsafe {
-        let name: Vec<u16> = "Global\\GrandettokenNativeSingleInstance\0"
+        let name: Vec<u16> = "Local\\GrandettokenNativeSingleInstance\0"
             .encode_utf16()
             .collect();
         let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());

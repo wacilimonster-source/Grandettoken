@@ -728,10 +728,8 @@ pub(crate) fn build_view(
     if matches!(def.auth, AuthKind::WebSession)
         && cred.map(|c| weblogin::cookie_header(&c.token).is_some()) == Some(true)
     {
-        let at = store
-            .get_setting(weblogin::WEB_SESSION_AT_KEY)
-            .ok()
-            .flatten()
+        let at = weblogin::web_session_at_key(def.id)
+            .and_then(|k| store.get_setting(k).ok().flatten())
             .and_then(|s| s.parse::<i64>().ok());
         if let Some(text) = weblogin::web_session_hint(at, now2) {
             result.extra.push(("网页会话".into(), text));

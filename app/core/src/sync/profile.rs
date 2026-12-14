@@ -109,9 +109,8 @@ pub fn load(store: &Store) -> Result<SyncProfile, String> {
         .map_err(|_| "同步配置校验失败")?;
     let present = value.as_object().ok_or("同步配置格式不正确,已保留原始数据")?;
     const OPTIONAL_KEYS: &[&str] = &["remoteLinks"];
-    if required
-        .as_object()
-        .unwrap()
+    let required_obj = required.as_object().ok_or("同步配置校验失败")?;
+    if required_obj
         .keys()
         .any(|key| !OPTIONAL_KEYS.contains(&key.as_str()) && !present.contains_key(key))
     {

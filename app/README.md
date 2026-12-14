@@ -9,21 +9,13 @@
 安装 / 使用 / 下载入口看[根 README](../README.md),产品设计看 [DESIGN.md](../DESIGN.md),
 进展与踩坑看 [PROGRESS.md](../PROGRESS.md),本文只讲代码内部的事。
 
-面板底部提供单列、双列、缩略三种布局。缩略复用单列窗口尺寸，以两列小卡展示渠道，
-配置值为 `panelLayout: thumbnail`。布局选择、状态摘要和可用高度适配位于
-`src/panel-layout.js`，样式位于 `src/panel-layout.css`，详情和余额继续使用现有渲染。
-详细规格与浏览器验证步骤见 [缩略详细设计](../docs/design/design-thumbnail-mode-2026-11-15.md)。
+面板底部提供单列、双列、缩略三种布局。缩略复用单列窗口尺寸，以两列小卡展示渠道，配置值为 `panelLayout: thumbnail`；布局与卡片渲染位于纯 Rust 桌面端 `app/desktop/src/ui/home/`。
 
 ## 当前渠道
 
-Google Cloud 赠金渠道另由 `core/src/google_cloud.rs`、`src-tauri/src/google_cloud_web.rs`、
-`src-tauri/src/google_cloud_capture.js` 与 `src/google-cloud.js` 接入。用户主动连接后读取独立网页窗口的
-赠金表，按结算账号保存每笔赠金余额及自动提取的结束日期，并在状态轨绑定最早到期批次金额展示。测试入口为 `node build/verify-google-cloud.js`，
-需通过 `npm install jsdom --no-save` 安装开发依赖；真实 Google 登录与页面读取需另做在线验证。
+Google Cloud 赠金渠道由 `app/core/src/google_cloud.rs`、`app/webcapture/src/browser.rs` 与 `app/runtime/src/web_google_cloud.rs` 接入。用户主动连接后读取独立网页窗口的赠金表，按结算账号保存每笔赠金余额及自动提取的结束日期，并在状态轨绑定最早到期批次金额展示。
 
-首页临期筛选由 `src/expiry-ui.js` 统一判断：今天起七个本地自然日内的逐笔积分计入金额，
-Qoder 账户额度到期单独进入筛选而不折算积分；旧逐笔快照不算作当前已确认金额。
-`node build/verify-expiry.js` 覆盖时间边界及反向哨兵，界面交互由 jsdom 冒烟覆盖。
+首页临期筛选由 `app/desktop/src/ui/home/metrics.rs` 统一判断：今天起七个本地自然日内的逐笔积分计入金额，Qoder 账户额度到期单独进入筛选而不折算积分；旧逐笔快照不算作当前已确认金额，由 `desktop` 单元测试覆盖。
 
 | 渠道 | 接口 | 类型 | 说明 |
 |---|---|---|---|
@@ -141,158 +133,70 @@ node build/check-lock-unwrap.js --self-test && node build/check-lock-unwrap.js
 
 ```
 app/
-  core/                   纯逻辑层,不依赖 Tauri(可独立跑测试)
+  core/                   纯逻辑层（不依赖 GUI 框架，可独立跑全量单测）
     src/
       lib.rs              核心模块入口
-      providers.rs        9 个内置渠道定义 + 响应解析(万元组测试)
-      store/              SQLite 快照、消耗推算、365 天归档、变动台账
-      secrets.rs          Windows 凭据管理器封装(渠道密钥 + 密钥箱两个服务名)
-      vault.rs            密钥箱的校验/去重/搜索/排序
-      config.rs           设置项(含申请制额度、胶囊渠道、自定义排序、签到默认开)
-      fetch.rs            取数、失败降级、峰谷、计划成本、视图组装
-      appauth.rs          本机已登录应用的凭据(Trae tc 容器解密 / Codex OAuth / Qoder)
-      qoder.rs            Qoder 桌面端凭据(DPAPI 解密钥 + AES-256-GCM safeStorage)
-      workbuddy.rs        WorkBuddy 桌面端凭据信封(AES-256-GCM)+ refresh 续期
-      weblogin.rs         WorkBuddy 网页会话(兜底路径)
-      checkin.rs          每日签到的纯逻辑(周期日、退避、幂等、状态机)
-      inject/             客户端写入契约(备份/校验/回滚/幂等)
-      models.rs           模型页多来源(价目表、可用集合、单价换算、缓存)
-      yamledge.rs         极小 YAML 子集解析与行范围编辑(DSH 的 cordis.patch.yml)
-      peak.rs             DeepSeek 峰谷时段与法定节假日表
-      fx.rs               公开汇率接口解析(OpenCode Go 按天摊费用)
-      custom.rs           自定义渠道的字段与校验
-  src/                    前端(纯静态,无打包器)
-    index.html
-    styles.css
-    app-core.js … app-boot.js  主应用按加载序拆分的 14 个普通脚本(由 build/check-app-split.js 守护)
-    vault-view.js / vault-view.css  密钥箱紧凑列表、详情与明文显示状态
-    logos/                渠道官方图标(来源与版权见该目录 README)
-  src-tauri/
+      providers/          内置渠道定义 + 响应解析
+      store/              SQLite 快照、消耗推算、365 天归档、网关台账
+      secrets.rs          Windows 凭据管理器封装（渠道密钥 + 密钥箱 + 同步密钥）
+      vault/              密钥箱的校验/去重/搜索/排序/事务
+      vault_models.rs     泛化可用模型发现（4SAPI/OpenCode Go/Gemini/Vertex/OpenAI 兼容等）
+      config.rs           设置项（含自启动记忆、申请制额度、胶囊渠道、自定义排序、签到默认开）
+      fetch.rs / fetch_view.rs  取数、失败降级、峰谷、计划成本、视图组装
+      appauth.rs          本机已登录应用的凭据（Trae / Codex / Qoder）
+      qoder.rs / qoderweb.rs    Qoder 桌面端凭据与网页明细
+      workbuddy/          WorkBuddy 5.12.1+ 版本目录启动器与桌面端凭据信封
+      weblogin.rs         网页会话（WorkBuddy / 豆包 / Qoder）与分渠道年龄提示
+      checkin/            每日签到的纯逻辑（周期日、抖动、退避、幂等、状态机）
+      gateway/ & gateway_proto/ 本地模型网关（OpenAI / Anthropic / Responses / Vertex 原生）
+      sync/               端到端加密同步载荷、发布、恢复与远端链接同步
+      models.rs           公开价目表与单价换算
+      peak.rs / fx.rs / custom.rs / diaglog/
+  runtime/                无 GUI 依赖的异步运行层（轮询、签到调度、网关/代理宿主、更新、同步、密钥箱服务）
+  webcapture/             按需拉起的临时 WebView2 网页会话登录与 Google Cloud 赠金采集窗口
+  desktop/                纯 Rust 原生 GUI（Iced 0.13 + wgpu GPU 渲染 + tiny-skia 兜底）
     src/
-      lib.rs              命令注册、托盘、轮询调度、开机自启、置顶
-      main.rs             入口
-    capabilities/         Tauri 2 ACL:窗口尺寸/位置/置顶等权限
-    build.rs              链接静态 WebView2 加载器 + 断言两处版本号一致
-    tauri.conf.json
-    icons/
+      app.rs / handlers/  应用状态机与消息处理
+      ui/                 首页（单列/双列/缩略/胶囊/紧凑条）与设置全管理页
+      tray.rs / notify.rs / win32.rs / win32_wake.rs  系统托盘、主托盘复用通知、Win32 窗口互操作
+    icons/ & assets/      Windows 图标与品牌/渠道图标资源
 build/
-  install-toolchain.ps1   免管理员工具链安装
-  build.ps1               构建入口(check/test/dev/build/bundle,含单 exe 静态加载器准备)
-  run-gates.ps1           发版前串行全量门禁(静态门 + jsdom + Rust + 凭据扫描)
-  release-common.ps1      NW 共享发版库(`../_release/`)接入辅助函数
-  release-desktop.ps1     桌面本机发版入口(Preflight / Build / Publish / Accept / Prune)
-  release-android.ps1     Android 本机发版入口(Build / Publish / Release / Accept / Prune)
-  make-webview2-static.ps1 把 MSVC 静态加载器 + CRT 垫片重打成 GNU 归档
-  make-latest-json.js     生成更新清单(校验版本/tag/.sig/安装包四件事)
-  gen-icons.js            图标生成(手写 PNG/ICO,无依赖)
-  shot-panel.js           给 README 截三形态图(仿真数据注入 + 还原现场)
-  verify-form.js          三形态 / 固定尺寸 / 圆角透明的 CDP 断言
-  verify-ui-0923.js       2026-09-23 UI 轮的运行时断言
-  win-style.ps1           读运行中窗口的 Win32 样式位
-  launch-debug.ps1        带调试端口启动,stdout/stderr 落盘
-  cdp-probe.js            读运行中实例的 DOM 状态
-  probe-frontend.js       假 DOM 里跑 app.js,看 body 最终 class
-  scan-secrets.ps1        推送前扫凭据(文件名 + 内容 + minisign 三条)
-  verify-push.js          验证推送结果,并确认 token 没落到本地文件
-  stop-app.ps1            停掉运行中的实例
-  webview2-static/        垫片源码(msvc-shim.c / msvc-alias.S)
+  install-toolchain.ps1   免管理员工具链安装（Rust GNU + MinGW）
+  build-native.ps1        编译纯 Rust release 二进制 + WebView2Loader.dll
+  run-gates.ps1           发版前串行全量门禁（静态门 + 四 crate Rust test/check + 凭据扫描）
+  check-*.js              零依赖静态门禁（产物/文件规模/UTF-8 编码/锁中毒，均含 --self-test）
+  verify-qoder-expiry.js / verify-antigravity-capture.js  领域回归与反向哨兵
+  release-common.ps1      NW 共享发版库（`../_release/`）接入辅助函数
+  release-desktop.ps1     桌面本机发版入口（Preflight / Build / Publish / Accept / Prune）
+  release-android.ps1     Android 本机发版入口（Build / Publish / Release / Accept / Prune）
+  native-installer.nsi    NSIS 安装包脚本（兼容 v0.3.x 覆盖升级）
+  make-latest-json.js     生成更新清单（校验版本/tag/.sig/安装包）
+  verify-signature.js / verify-release.js / verify-android-release.py  验签与发布验收
+  gen-icons.js / gen-ui-icons.js  图标生成（零外部依赖）
+  scan-secrets.ps1        推送前凭据扫描（含 -SelfTest）
+  verify-push.js / stop-app.ps1
 tool/
   release.json            渠道声明、NW 共享工具链选择与本地/远端保留数量
 .github/workflows/
-  ci.yml                  push/PR:core cargo test + 两个 crate 的 check + 静态与 jsdom 门禁
-  text-encoding.yml       纯文档改动亦覆盖的 UTF-8 / U+FFFD 与产物门禁
+  ci.yml                  push/PR：四 crate 串行 test/check + 静态门禁 + 凭据扫描
+  text-encoding.yml       纯文档改动亦覆盖的 UTF-8 / U+FFFD、产物与凭据门禁
 ```
 
 ## 加新渠道
 
-1. 在 `app/core/src/providers.rs` 写一个 `extract_xxx(&Value) -> FetchResult`
+1. 在 `app/core/src/providers/` 写一个 `extract_xxx(&Value) -> FetchResult`
 2. 加一条 `ProviderDef` 到 `PROVIDERS` 数组
 3. 加一个 `#[test]` 覆盖正常返回和错误分支
 
-前端会按 `kind` 自动选择渲染方式,无需改动。
+桌面端会按 `kind` 自动选择渲染方式。
 
-## 模型页(多来源)+ 一键配置到客户端
+## 密钥箱与可用模型（方案 B）
 
-### 三个来源
+密钥箱（设置第 2 位）统一管理 API Key、端点与当前密钥可用模型（`app/core/src/vault_models.rs`、`app/runtime/src/models_svc.rs`）：
 
-| 来源 | 列表接口 | 价格 | 列表公开 |
-|---|---|---|---|
-| 4SAPI | `/v1/models` + `/api/pricing` | 有 | 价目表公开 |
-| Hapi | `/v1/models` | 无(站点不提供) | 否(要密钥) |
-| OpenCode Go | `/inference/go/v1/models` | 无(订阅制) | 是 |
-
-来源定义在 `core/src/models.rs` 的 `SOURCES`。加一个来源 = 加一条 `SourceDef`
-(列表路径 / 是否有价目表 / 写进客户端的 base_url / 判定用的域名),前端芯片是后端返回的,不用改。
-
-端点按官网协议区分:4SAPI 的模型配置仍使用 `https://4sapi.com/v1`,
-OpenAI Chat Completions 请求落到 `/chat/completions`；OpenCode Go 的公开模型表只返回模型 ID,
-协议按[官方端点表](https://dev.opencode.ai/v2/docs/console/go/)匹配,分别使用
-`/openai/v1/chat/completions`、`/openai/v1/responses`、`/anthropic/v1/messages` 或
-`/google/v1beta/models/<model>:generateContent`。官网文档未标注协议的新模型会暂停自动接入,
-并显示“协议待确认”,不猜通用 Chat API。
-
-**「已配置」按来源判定**:客户端条目里的 `url` 命中哪个来源的域名就属于哪个来源 ——
-同一个模型名可能在多个来源里都有,只看 id 会串台。
-
-
-
-「模型」页签列出 4SAPI 的可用模型,并把选中的模型写进本机的 Trae / WorkBuddy / WorkBuddy AI / ZCode。
-
-两个**元数据接口**(不产生 token 计费):`GET /api/pricing` 是公开价目表(160 个模型,含说明、
-标签、厂商、倍率、支持分组),`GET /v1/models` 带密钥返回**这把 key 真能调**的集合。写进客户端的
-接入地址优先用"实测接受过这把密钥"的域名。
-
-单价口径与站点自己的前端逐行一致(见 `DESIGN.md` 12.2):
-
-```text
-输入单价(元/百万 token) = 2 × model_ratio × 分组倍率
-输出单价                = 输入单价 × completion_ratio
-```
-
-### 写入四条共同前提(缺一不写)
-
-1. **目标进程不在运行** —— 它们的配置是内存态落盘,边跑边写会被覆盖(Trae 的 SQLite 还可能写坏);
-2. **先备份** —— `<配置目录>/backup-inject/<时间戳>/`,含 `-wal/-shm`,保留最近 5 份;
-3. **只增改自己写的那条** —— 不碰账号、登录态、内置模型、别人的 provider;
-4. **写完读回校验** —— 不过就自动回滚到备份并如实报错。
-
-**取消写入**(写入的逆操作)走同一套规矩:`inject::remove()` 只把这一条删掉 ——
-其余条目与用户的手改都不动(这与「回滚这次写入」把整个文件盖回备份是两件事,两个都保留)。
-Trae 是每个 agent 组各一条;客户端的选中项若正指向这条模型会一并清掉并在预告里说明;
-ZCode 删到最后一个模型时连 provider 与它的 providerRule 一起收走。
-
-客户端契约在 `core/src/inject/`,每个客户端一张表:WorkBuddy 是明文 JSON 数组(带 BOM、2 空格),
-ZCode 是两份 JSON(`schemaVersion` 不是 1 就放弃),Trae 是 SQLite 的 `ItemTable`(按后缀找键名,
-键前缀是区域/租户号,会随版本变)。
-
-### 第五个写入目标:DeepSeek Harness(两份 YAML)
-
-落点是 `~/.dsh/profiles/<profile>/cordis.patch.yml` 里 `llm-pi-ai` 条目的 `config.providers.<route>`
-与 `~/.dsh/.credentials.yaml` 的 `refs.<ROUTE>_API_KEY`(一次备份、一起校验)。
-
-- **route 键与显示名**:`4sapi` → `foursapi`、`hapi` → `hapi`、`opencode-go` → 同名;
-  模型显示名按来源分前缀 `4S-` / `HP-` / `OG `(如 `OG DeepSeek V4.1 Flash`)。
-- **目录内外按模型分派**:pi-ai 已安装目录里有的模型留在目录 route(不写 `api`/`baseURL`,能力照目录抄);
-  目录里没有的 OpenCode Go 模型按官网协议写入自建 route:Chat Completions 用
-  `<route>-custom`,Responses 用 `<route>-custom-responses`,Anthropic Messages 用
-  `<route>-custom-anthropic`,并写入匹配的 `api` 与端点。当前 DSH 自建 route 不支持 Google
-  Generative API,协议未知时也会拦截,避免写出无法调用的配置。OpenCode Go 官网目前还将 DSH
-  列为会话标识支持不完整的客户端;写入预览会提示部分请求可能缺少 `x-opencode-session`。
-- **引用名必须合法**:DSH 的凭据引用名要匹配 `^[A-Za-z_][A-Za-z0-9_]*$`,否则整份凭据文件
-  连同 pi-ai 全部 route 一起失效 —— 所以 route 键不能以数字开头。
-- 它是唯一**允许在运行中写入**的客户端;`agent-default-model` 只读不写。
-
-### 加一个新客户端
-
-1. `core/src/inject/` 的 `Client` 枚举加一项(短标签 / 名字 / id / 进程名);
-2. `sites()` 里加落点检测(配置目录存在才返回);
-3. 写一个 `write_xxx_site(&Site, &ModelSpec, ...) -> Result<SiteOutcome, String>`,
-   落盘走 `commit()`(备份 → 写 → 读回校验 → 失败回滚),不要自己拼;
-4. `preview()` / `state()` 各加一个分支(预告要说清"改哪个文件的哪一条");
-5. 前端的 `CLIENT_NAME` 加一行,模型行上的按钮是**按 `CLIENTS` 状态动态渲染**的,不用改。
-
-**规矩**:认不出来的结构就放弃(不写、不改、不猜);密钥只从凭据管理器现读现写,
-不落盘、不进日志、不进备份。
+- 严格只列出当前密钥实测可用的模型（含 4SAPI，缺密钥或 `/v1/models` 失败不展示公开价目表）；
+- 支持 4SAPI（CNY 单价：`输入 = 2 × model_ratio × 分组倍率`，`输出 = 输入 × completion_ratio`）、OpenCode Go（按官方协议表映射 `/openai/v1/chat/completions`、`/openai/v1/responses`、`/anthropic/v1/messages`、`/google/v1beta/models/<model>:generateContent`）、Hapi、DeepSeek、OpenRouter、SiliconFlow、OpenAI、Gemini AI Studio、Agent Platform (Vertex) 及自建 OpenAI 兼容端点，支持手动补充模型；
+- 提供模型名、接入地址、完整端点、不含密钥配置与三件套一键复制，不再自动写入外部客户端或 IDE 配置文件（旧 `inject/` 与 `yamledge.rs` 已于 `v0.4.2` 全量移除）。
 
 ## 每日签到(Trae / WorkBuddy / Qoder / MiniMax)
 
@@ -340,7 +244,7 @@ ZCode 是两份 JSON(`schemaVersion` 不是 1 就放弃),Trae 是 SQLite 的 `It
 WorkBuddy 的取数与签到**必须用同一套凭据候选顺序**(桌面端凭据优先、网页会话兜底)。
 2026-10-20 之前签到只读网页 Cookie,而取数已改成桌面端优先 —— 结果是
 **余额天天出数、打卡连续三天报 `auth`**(网页会话失效了,而桌面端凭据明明可用)。
-签到侧的修复在 `src-tauri` 的 `checkin_credential()`,两边共用同一份
+签到侧的修复在 `app/runtime/src/checkin_run.rs` 的 `credentials()`,两边共用同一份
 `workbuddy::desktop_tokens()`。**注意别把 `desktop:` 前缀带进请求头**(那是取数层的标记,
 带进去会变成 `Bearer desktop:xxx`,必然 401)。
 
@@ -386,7 +290,5 @@ WorkBuddy 的取数与签到**必须用同一套凭据候选顺序**(桌面端�
 - OpenCode Go 的接口未公开,无稳定性保证,响应结构变化时该渠道会显示取数失败。
   渠道定义里标了 `unstable: true`,便于界面上区分。
 - OpenCode Zen 的按量付费 credits 余额没有公开接口,只能在网页控制台查看。
-- 开机自启已接通系统 API(winreg 写 HKCU Run 键,启动时按当前 exe 路径重写);
-  贴边吸附也已落地(拖到屏幕左/右边缘松手即吸附,鼠标移入展开、移出 1 秒收回)。
-- 单 exe 交付:exe 静态链接 WebView2 加载器,不再需要旁边的 `WebView2Loader.dll`
-  (见 `app/src-tauri/build.rs` 与 `build/make-webview2-static.ps1`)。
+- 开机自启已接通系统 API（`winreg` 写 HKCU Run 键，启动时按当前 exe 路径重写）。
+- 纯 Rust 原生交付：零常驻 WebView2，仅按需网页登录/Google Cloud 采集时经 `app/webcapture` 与随包 `WebView2Loader.dll` 拉起临时登录窗。

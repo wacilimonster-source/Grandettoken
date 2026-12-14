@@ -522,12 +522,14 @@ async fn sticky_prompt_masking_default_off_enabled_sticky_and_cross_chunk_sse_un
         let restored = resp["choices"][0]["message"]["content"].as_str().unwrap();
         assert!(restored.contains(MASK_SECRET), "client must receive restored secret: {restored}");
     }
-    let upstream_seen = crate::gateway::lock(&f_on.primary_bodies);
-    assert_eq!(upstream_seen.len(), 2);
-    for req in upstream_seen.iter() {
-        let txt = req["messages"][0]["content"].as_str().unwrap();
-        assert!(!txt.contains(MASK_SECRET), "upstream must never see plaintext secret: {txt}");
-        assert!(txt.contains("[MASKED_KEY_01]"), "sticky placeholder must remain [MASKED_KEY_01]: {txt}");
+    {
+        let upstream_seen = crate::gateway::lock(&f_on.primary_bodies);
+        assert_eq!(upstream_seen.len(), 2);
+        for req in upstream_seen.iter() {
+            let txt = req["messages"][0]["content"].as_str().unwrap();
+            assert!(!txt.contains(MASK_SECRET), "upstream must never see plaintext secret: {txt}");
+            assert!(txt.contains("[MASKED_KEY_01]"), "sticky placeholder must remain [MASKED_KEY_01]: {txt}");
+        }
     }
 
     // Cross-SSE-chunk unmasking on backup channel ("backup/m-b")

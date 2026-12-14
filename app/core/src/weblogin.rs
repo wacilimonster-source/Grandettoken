@@ -120,6 +120,18 @@ pub fn is_session_cookie(name: &str) -> bool {
 
 /// 网页会话验证通过时刻的 settings 键(挂件外壳在登录成功时写,unix 秒字符串)。
 pub const WEB_SESSION_AT_KEY: &str = "wb_web_session_at";
+pub const DOUBAO_WEB_SESSION_AT_KEY: &str = "doubao_web_session_at";
+
+/// 按渠道 id 返回对应的网页会话时间戳 settings 键，避免不同渠道混用同一时间戳（R2-P3-22）。
+pub fn web_session_at_key(channel_id: &str) -> Option<&'static str> {
+    match channel_id {
+        "workbuddy" => Some(WEB_SESSION_AT_KEY),
+        "doubao" => Some(DOUBAO_WEB_SESSION_AT_KEY),
+        "qoder" => Some(QODER_WEB_SESSION_AT_KEY),
+        "qoder-cn" => Some(QODER_CN_WEB_SESSION_AT_KEY),
+        _ => None,
+    }
+}
 
 /// 网页会话的年龄提示。
 ///
@@ -527,5 +539,15 @@ mod tests {
         let h = qoder_web_session_hint(Some(now - 6 * 86_400), now).unwrap();
         assert!(h.contains("已使用 6"), "{h}");
         assert!(!h.contains("7 天"), "不给没证据的 TTL:{h}");
+    }
+
+    #[test]
+    fn web_session_at_key_isolates_channels() {
+        assert_eq!(web_session_at_key("workbuddy"), Some(WEB_SESSION_AT_KEY));
+        assert_eq!(web_session_at_key("doubao"), Some(DOUBAO_WEB_SESSION_AT_KEY));
+        assert_ne!(web_session_at_key("workbuddy"), web_session_at_key("doubao"));
+        assert_eq!(web_session_at_key("qoder"), Some(QODER_WEB_SESSION_AT_KEY));
+        assert_eq!(web_session_at_key("qoder-cn"), Some(QODER_CN_WEB_SESSION_AT_KEY));
+        assert_eq!(web_session_at_key("unknown"), None);
     }
 }

@@ -1175,3 +1175,10 @@
 - Gemini 本机代理启动期瞬时网络失败自动退避重试与诊断日志（`app/runtime/src/commander.rs`、`app/runtime/src/commander_policy.rs`、`app/desktop/src/ui/manage/advanced.rs`）：首次上线前遇到 `fetch failed` / `TypeError: terminated` / 超时等瞬时网络错误时自动按 `5s / 15s / 30s` 最多退避重试 3 次，重试期间展示倒计时与白名单错误标签，停止或退出时立即取消；配对超时、Node 版本不足、会话过期等不可重试错误直接失败；脱敏后的失败原因与重试记录同步写入 `diag.log`。
 - 补充失败分类与脱敏、端到端重试/耗尽/取消、以及通知气泡复用主托盘单元测试。
 - 版本号同步至 `0.4.10`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-15 v0.4.11 / Android v0.1.17 全维度工程打磨、隐患清零与门禁升级
+
+- 代码健壮性与生产 panic 清零：本地数据库打开失败改用原生错误弹窗与诊断日志体面退出（不再静默崩溃）；4 处持久化/远端中继 ID UTF-8 字节切片改为字符安全前缀；清零多处非局部 `.unwrap()`；`UiSnapshot` 改为 `watch::Sender::send_modify` 原子更新消除并发覆盖；`gateway_stop` 无论尾刷是否报错均清掉运行态并接入 `dropped_records` 丢弃计数；Antigravity 阻塞探针移入 `spawn_blocking` 并先释放全局锁。
+- 业务与交互缺陷修复：修复自动签到凭据失败双重记账与领取回查吞没 `AuthNeeded`/`Inactive`/`BadShape`；网页会话年龄时间戳按渠道独立隔离（新增 `doubao_web_session_at`）；统一十进制校验与解析口径、4SAPI 主机精确匹配与归档 `LAG()` 同秒确定性排序；移除 `Config::sanitize()` 全局副作用；修复更新失败误写 24h 节流戳、网关编辑态冗余「回写端点」按钮、单实例互斥体 `Local\` 会话作用域与 WebCapture 超时覆盖真实错误；Android（`android-v0.1.17`）远程卡片对过期/禁用链接置灰操作按钮。
+- 仓库卫生、文档与工程门禁升级：清理 `build/` 下 23 个旧版 Tauri/WebView2 废弃脚本并修正 `gen-icons.js` 输出路径；对齐 `app/README.md`、`RELEASE.md`、`acceptance-backlog.md` 与 `AGENTS.md`；将 `cargo clippy` 正确性/可疑性门禁同步接入 `run-gates.ps1` 与 `ci.yml`，CI 新增 `android-test` 作业，本地发版前检接入 `verify-signature.js --self-test`，`scan-secrets.ps1` 补齐 PEM 私钥/Google API Key/`gho_`/`ghs_` 扫描与自检；将桌面端 `Msg::CodexAdviceLoaded` 装箱并拆分 `diaglog` 与 `view` 测试模块。
+- 版本号同步至桌面 `0.4.11`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）、Android `0.1.17`。

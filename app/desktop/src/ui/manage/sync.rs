@@ -306,10 +306,10 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: SyncCtx<'a>) -> Element<'a, Msg> {
                 .color(t.tx3),
         );
         if let Some(rid) = ctx.cfg.sync_relay_id.as_deref() {
+            let rid_prefix: String = rid.chars().take(10).collect();
             code_sec = code_sec.push(
                 text(format!(
-                    "中继 {}… · 可与手机设置中的中继辅助核对",
-                    &rid[..10.min(rid.len())]
+                    "中继 {rid_prefix}… · 可与手机设置中的中继辅助核对",
                 ))
                 .size(body_px(10.5, u))
                 .color(t.tx4),

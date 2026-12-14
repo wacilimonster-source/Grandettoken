@@ -204,6 +204,9 @@ impl AppRuntime {
                     Outcome::Retry(r) if r == "ready" || r.starts_with("ready:") => {
                         Outcome::Retry("claim 未见生效".into())
                     }
+                    Outcome::AuthNeeded => Outcome::AuthNeeded,
+                    Outcome::Inactive(reason) => Outcome::Inactive(reason.clone()),
+                    Outcome::BadShape(reason) => Outcome::BadShape(reason.clone()),
                     _ => Outcome::Confirming(credits),
                 };
             }
@@ -362,10 +365,8 @@ impl AppRuntime {
             .map(|def| def.id)
             .collect();
         for id in due {
-            if let Err(CheckinError::Credential(message)) = self.checkin_now(id, app_version).await {
-                let now = now_ts();
-                self.record_checkin_skip(id, &cycle_day_of(id, now), now, &message).await;
-            }
+            // 凭据失败已在 `checkin_now` 内记过一次 skip 流水，这里不重复记账（R1-P3-23）。
+            let _ = self.checkin_now(id, app_version).await;
             // 渠道之间串行并留间隔，避免同一时刻打满平台。
             tokio::time::sleep(Duration::from_millis(800)).await;
         }

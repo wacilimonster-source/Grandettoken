@@ -508,28 +508,29 @@ pub fn valid_decimal(s: &str) -> bool {
             return false;
         }
     }
-    let mut digits = 0usize;
+    let mut int_digits = 0usize;
     let mut dot = false;
     let mut frac = 0usize;
     while i < bytes.len() {
         match bytes[i] {
             b'.' => {
-                if dot {
+                if dot || int_digits == 0 {
                     return false;
                 }
                 dot = true;
             }
             b'0'..=b'9' => {
-                digits += 1;
                 if dot {
                     frac += 1;
+                } else {
+                    int_digits += 1;
                 }
             }
             _ => return false,
         }
         i += 1;
     }
-    digits > 0 && frac <= 6 && !(dot && bytes.last() == Some(&b'.'))
+    int_digits > 0 && frac <= 6 && !(dot && frac == 0)
 }
 
 /// f64 → 规范十进制字符串;非有限值返回 None(绝不把 NaN/Inf 发出去)。
@@ -786,5 +787,15 @@ mod tests {
         let mut bad = ck.clone();
         bad.done = 3;
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn valid_decimal_matches_parse_decimal_micros_on_leading_dot() {
+        for bad in [".5", "-.5", "1.", "-1.", "."] {
+            assert!(!valid_decimal(bad), "should reject {bad}");
+            assert!(parse_decimal_micros(bad).is_none(), "should not parse {bad}");
+        }
+        assert_eq!(parse_decimal_micros("0.5"), Some(500_000));
+        assert_eq!(parse_decimal_micros("-0.5"), Some(-500_000));
     }
 }

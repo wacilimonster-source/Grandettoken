@@ -4,6 +4,20 @@
 //! 提示音开关来自 `Config::sound_on`：关掉时用 `NIIF_NOSOUND` 让系统气泡也静音。
 //! 绝不通过 `NIM_ADD` 注册第二个隐藏托盘图标，避免在系统托盘留下透明占位格。
 
+/// 致命启动错误弹窗（如本地数据库无法打开），避免 GUI 进程静默崩溃。
+pub fn fatal_error_dialog(title: &str, body: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let t: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let b: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: 传入以 NUL 结尾的只读 UTF-16 缓冲区。
+        unsafe { MessageBoxW(std::ptr::null_mut(), b.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR) };
+    }
+    #[cfg(not(windows))]
+    eprintln!("{title}: {body}");
+}
+
 /// 签到需要用户处理时的通知；始终静音（`play_sound == false`）。
 pub fn checkin_alert(title: &str, body: &str, play_sound: bool) {
     bubble(title, body, play_sound);
@@ -37,11 +51,16 @@ extern "system" {
 
 #[cfg(windows)]
 fn write_wide(dst: &mut [u16], src: &str) {
+    if dst.is_empty() { return; }
     let mut i = 0;
     for unit in src.encode_utf16() {
         if i + 1 >= dst.len() { break; }
         dst[i] = unit;
         i += 1;
+    }
+    // 截断时若末尾落在 UTF-16 高代理项，退一位避免孤立代理项。
+    if i > 0 && (0xD800..=0xDBFF).contains(&dst[i - 1]) {
+        i -= 1;
     }
     dst[i] = 0;
 }

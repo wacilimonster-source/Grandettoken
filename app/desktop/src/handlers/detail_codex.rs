@@ -186,7 +186,7 @@ impl DesktopApp {
         };
         let rt = Arc::clone(&self.runtime);
         Task::perform(
-            async move { rt.codex_reset_advice(input).await },
+            async move { rt.codex_reset_advice(input).await.map(Box::new) },
             Msg::CodexAdviceLoaded,
         )
     }

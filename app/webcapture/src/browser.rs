@@ -191,7 +191,7 @@ fn prepare(mode: CaptureMode, request: &CaptureRequest) -> Result<(), String> {
             Event::MainEventsCleared => {
                 if Instant::now() >= deadline {
                     let mut state = lock(&shared);
-                    if state.result_url.is_none() && !state.cancelled {
+                    if state.result_url.is_none() && !state.cancelled && state.error.is_none() {
                         state.error = Some(format!(
                             "网页登录超时（{} 秒）",
                             timeout_sec

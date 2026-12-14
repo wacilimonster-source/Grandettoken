@@ -272,6 +272,16 @@ impl AppRuntime {
         let _ = self.events_tx.send(RuntimeEvent::SnapshotUpdated);
     }
 
+    /// 原子更新 `UiSnapshot` 的局部字段，避免并发调用方（服务状态 vs 视图推送）互相覆盖。
+    pub fn modify_snapshot(&self, mutate: impl FnOnce(&mut UiSnapshot)) {
+        self.snapshot_tx.send_modify(|cur| {
+            let mut next = (**cur).clone();
+            mutate(&mut next);
+            *cur = Arc::new(next);
+        });
+        let _ = self.events_tx.send(RuntimeEvent::SnapshotUpdated);
+    }
+
     pub fn emit(&self, event: RuntimeEvent) {
         let _ = self.events_tx.send(event);
     }
@@ -351,6 +361,7 @@ impl AppRuntime {
         .await
         .map_err(|e| format!("保存设置失败: {e}"))??;
         *lock_rw(&self.config) = next.clone();
+        tokenscope_core::minimax::set_writeback_enabled(next.minimax_writeback);
         Ok(next)
     }
 

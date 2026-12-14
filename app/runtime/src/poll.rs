@@ -9,7 +9,7 @@ use tokenscope_core::fetch::{local_tz_offset, now_ts, ChannelView};
 use tokenscope_core::view::{self, HomeView};
 
 use crate::checkin::checkin_inputs_of;
-use crate::{lock_rw, AppRuntime, UiSnapshot};
+use crate::{lock_rw, AppRuntime};
 
 /// 将当前取数结果算成首页统一视图（与 `src-tauri::home_view_of` 同口径）。
 pub fn home_view_of(cfg: &Config, views: &[ChannelView], now: i64, app_version: &str) -> HomeView {
@@ -83,11 +83,11 @@ impl AppRuntime {
                 }
             }
         }
-        let prev_services = self.subscribe_snapshot().borrow().services.clone();
-        self.publish_snapshot(UiSnapshot {
-            channels: Arc::from(views.to_vec()),
-            home: Some(Arc::new(home)),
-            services: prev_services,
+        let views_arc: Arc<[ChannelView]> = Arc::from(views.to_vec());
+        let home_arc = Arc::new(home);
+        self.modify_snapshot(|snap| {
+            snap.channels = views_arc;
+            snap.home = Some(home_arc);
         });
     }
 

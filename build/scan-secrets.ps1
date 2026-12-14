@@ -87,8 +87,11 @@ $patterns = @(
   # key, a JWT, an unquoted `password: P@ss1234`, or a base64 minisign private key
   # (the updater key starts with the base64 of "untrusted comment:").
   'ghp_[A-Za-z0-9]{36}',
+  'gh[os]_[A-Za-z0-9]{36}',
   'github_pat_[A-Za-z0-9_]{20,}',
   'AKIA[0-9A-Z]{16}',
+  'AIza[0-9A-Za-z_-]{35}',
+  '-----BEGIN\s+(?:[A-Z0-9]+\s+)*PRIVATE\s+KEY-----',
   'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}',
   # A bare minisign private-key marker: the words "secret" and "key" separated by
   # whitespace. Written as \s+ rather than a literal space on purpose - this file
@@ -186,6 +189,22 @@ if ($SelfTest) {
   if (Get-KeyNameReason 'scan-secrets.ps1' '/build/scan-secrets.ps1') {
     Write-Host 'FAIL self-test: POSIX relative path allowlist failed'
     exit 1
+  }
+  # Verify PEM private key, Google API key, and gho_ OAuth token are caught (R1-P3-02).
+  $extraSamples = @(
+    ('-----BEGIN ' + 'PRIVATE' + ' KEY-----'),
+    ('AIza' + '0123456789abcdefghijklmnopqrstuvwxyzABC'),
+    ('gho_' + '0123456789abcdefghijklmnopqrstuvwxyz')
+  )
+  foreach ($sample in $extraSamples) {
+    $hit = $false
+    foreach ($p in $patterns) {
+      if ([regex]::IsMatch($sample, $p)) { $hit = $true; break }
+    }
+    if (-not $hit) {
+      Write-Host "FAIL self-test: extra secret pattern missed sample"
+      exit 1
+    }
   }
   # Verify explicit UTF-8 file read catches an sk- token adjacent to multibyte CJK text (R1-P2-24).
   $tmpUtf8 = Join-Path ([System.IO.Path]::GetTempPath()) ("scan-secrets-utf8-{0}.txt" -f [guid]::NewGuid().ToString('N'))

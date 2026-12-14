@@ -18,13 +18,9 @@ use crate::DesktopApp;
 fn snapshot_stream(runtime: Arc<AppRuntime>) -> impl Stream<Item = Msg> + 'static {
     let rx = runtime.subscribe_snapshot();
     futures::stream::unfold(rx, |mut rx| async move {
-        loop {
-            if rx.changed().await.is_err() {
-                return None;
-            }
-            let snap = { rx.borrow_and_update().clone() };
-            return Some((Msg::Snapshot(snap), rx));
-        }
+        rx.changed().await.ok()?;
+        let snap = rx.borrow_and_update().clone();
+        Some((Msg::Snapshot(snap), rx))
     })
 }
 

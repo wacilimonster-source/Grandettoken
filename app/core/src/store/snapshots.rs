@@ -904,7 +904,7 @@ impl Store {
                                     remaining
                                FROM snapshots
                               WHERE ts < ?3 AND kind = 'amount' AND remaining IS NOT NULL
-                             WINDOW win AS (PARTITION BY provider_id, key_fp ORDER BY ts ASC)
+                             WINDOW win AS (PARTITION BY provider_id, key_fp ORDER BY ts ASC, remaining ASC, id ASC)
                            )
                           WHERE delta > 0 AND pts IS NOT NULL AND pts < ?1
                        )

@@ -75,8 +75,10 @@ impl DesktopApp {
                 )
             }
             Msg::UpdateChecked(st) => {
-                self.run.about_update_dismissed = false;
-                if st.checked_now {
+                if st.checked_now || st.available {
+                    self.run.about_update_dismissed = false;
+                }
+                if st.checked_now && st.error.is_none() {
                     self.cfg.last_check_at = Some(tokenscope_core::fetch::now_ts());
                 }
                 if st.available {

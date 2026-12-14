@@ -313,10 +313,17 @@ pub fn extract_opencode_go(body: &Value) -> FetchResult {
     }
 
     // 卡片主数值取三窗中最紧张的一个
-    let tightest = windows
+    let Some(tightest) = windows
         .iter()
         .max_by(|a, b| a.percent.partial_cmp(&b.percent).unwrap_or(std::cmp::Ordering::Equal))
-        .unwrap();
+    else {
+        return FetchResult {
+            valid: false,
+            kind: Kind::Percent,
+            error: Some("无可用配额窗口".into()),
+            ..Default::default()
+        };
+    };
 
     FetchResult {
         valid: true,

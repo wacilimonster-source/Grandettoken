@@ -432,8 +432,8 @@ pub fn unwrap_os_crypt_key(_b64: &str) -> Result<Vec<u8>, QoderErr> {
     Err(QoderErr::KeyUnavailable("DPAPI 只在 Windows 上存在".into()))
 }
 
-/// DPAPI 解密已统一到 `crate::backup_crypto::unprotect_raw` —— 全项目只留一处
-/// 直接调 Win32 加解密的实现(备份加密与 Electron safeStorage 共用,各自传不同的熵)。
+// DPAPI 解密已统一到 `crate::backup_crypto::unprotect_raw` —— 全项目只留一处
+// 直接调 Win32 加解密的实现(备份加密与 Electron safeStorage 共用,各自传不同的熵)。
 
 /// 解一个 `v10` 信封(AES-256-GCM,无 AAD —— 与 WorkBuddy 的带 AAD 信封不同)。
 ///

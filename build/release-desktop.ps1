@@ -46,6 +46,7 @@ function Invoke-Preflight {
   # Run all gates before loading GH_TOKEN so child processes do not inherit GitHub credentials (R1-P2-22).
   Write-Step 'gates'
   Invoke-Native 'run-gates' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run-gates.ps1') }
+  Invoke-Native 'verify-signature --self-test' { node (Join-Path $PSScriptRoot 'verify-signature.js') --self-test }
   Initialize-GitHubAuth
   $latest = Get-NativeText 'gh latest' { gh api "repos/$($script:Config.distribution)/releases/latest" --jq .tag_name }
   if ($latest -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt [version]$version) { throw "GitHub Latest $latest is newer than $version" }

@@ -335,6 +335,7 @@ impl Config {
                 let mut c: Self =
                     serde_json::from_str(&s).map_err(|e| format!("配置解析失败: {e}"))?;
                 c.sanitize();
+                crate::minimax::set_writeback_enabled(c.minimax_writeback);
                 Ok(c)
             }
         }
@@ -345,9 +346,6 @@ impl Config {
     /// 永远一个样、NaN 的额度会让百分比分母塌掉(报告 P3-15)。
     /// 只夹取值,不改用户的意图(开了的开关不会因此被关掉)。
     pub fn sanitize(&mut self) {
-        // MiniMax 托管开关随配置加载同步给凭据层(try_load 必经之路;旧配置缺字段
-        // 时 serde default 补 true,与出厂口径一致)
-        crate::minimax::set_writeback_enabled(self.minimax_writeback);
         self.active_interval_sec = self.active_interval_sec.clamp(15, 3600);
         self.idle_interval_sec = self.idle_interval_sec.clamp(30, 7200);
         self.backoff_interval_sec = self.backoff_interval_sec.clamp(60, 7200);

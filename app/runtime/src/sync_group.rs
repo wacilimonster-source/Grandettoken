@@ -153,15 +153,16 @@ impl AppRuntime {
         let cand_gist = parsed.gist_id_hex();
         let cfg = lock_rw(&self.config);
         let cur_gist = cfg.sync_relay_id.as_deref();
+        let prefix10 = |s: &str| -> String { s.chars().take(10).collect() };
         match cur_gist {
             None => Ok(format!(
                 "格式有效（中继 {}…），但本机当前未配置同步组；如需加入请点「加入同步组」。",
-                &cand_gist[..10.min(cand_gist.len())]
+                prefix10(&cand_gist)
             )),
             Some(cur) if cur != cand_gist => Ok(format!(
                 "不一致：待核对码的中继为 {}…，当前本机为 {}…（不同同步组）。",
-                &cand_gist[..10.min(cand_gist.len())],
-                &cur[..10.min(cur.len())]
+                prefix10(&cand_gist),
+                prefix10(cur)
             )),
             Some(cur) => {
                 let key_match = secrets::sync_get(&secrets::sync_key_account(cur))?
@@ -170,7 +171,7 @@ impl AppRuntime {
                 if key_match {
                     Ok(format!(
                         "✓ 完全一致：中继（{}…）与解密主密钥均与当前本机匹配。",
-                        &cur[..10.min(cur.len())]
+                        prefix10(cur)
                     ))
                 } else {
                     Ok("✗ 中继 ID 相同，但主密钥不一致（可能已轮换或损坏）。".into())

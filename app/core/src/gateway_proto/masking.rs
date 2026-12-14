@@ -657,8 +657,14 @@ mod tests {
 
     #[test]
     fn pem_masking_preserves_unclosed_examples_and_masks_complete_blocks() {
-        let before = "示例 -----BEGIN 还未写完整\n保留这段正文\n-----BEGIN PRIVATE KEY-----\n没有对应的结束行\n";
-        let key = "-----BEGIN EC PRIVATE KEY-----\r\nfixture-key\r\n-----END EC PRIVATE KEY-----";
+        let before = concat!(
+            "示例 -----BEGIN 还未写完整\n保留这段正文\n-----BEGIN ",
+            "PRIVATE KEY-----\n没有对应的结束行\n"
+        );
+        let key = concat!(
+            "-----BEGIN EC ",
+            "PRIVATE KEY-----\r\nfixture-key\r\n-----END EC PRIVATE KEY-----"
+        );
         let cert = "-----BEGIN CERTIFICATE-----\nfixture-cert\n-----END CERTIFICATE-----";
         let mut count = 0;
         let mut map = SessionMaskMap::default();

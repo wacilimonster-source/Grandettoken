@@ -245,7 +245,7 @@ impl AppRuntime {
         let store = self.store.clone();
         let session_at = match mode {
             CaptureMode::Workbuddy => Some(weblogin::WEB_SESSION_AT_KEY),
-            CaptureMode::Doubao => None,
+            CaptureMode::Doubao => Some(weblogin::DOUBAO_WEB_SESSION_AT_KEY),
             CaptureMode::Qoder => Some(weblogin::QODER_WEB_SESSION_AT_KEY),
             CaptureMode::QoderCn => Some(weblogin::QODER_CN_WEB_SESSION_AT_KEY),
             _ => None,

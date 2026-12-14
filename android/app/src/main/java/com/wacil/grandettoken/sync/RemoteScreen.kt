@@ -225,6 +225,7 @@ private fun RemoteLinkCard(
             )
 
             Spacer(Modifier.height(12.dp))
+            val canUse = !link.stale && link.enabled
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -232,6 +233,7 @@ private fun RemoteLinkCard(
             ) {
                 Button(
                     onClick = onOpenChooser,
+                    enabled = canUse,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
@@ -239,15 +241,17 @@ private fun RemoteLinkCard(
                 }
                 OutlinedButton(
                     onClick = onOpenDefault,
+                    enabled = canUse,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) {
-                    Text("默认打开", color = Tx, fontSize = 12.sp)
+                    Text("默认打开", color = if (canUse) Tx else Tx3, fontSize = 12.sp)
                 }
                 TextButton(
                     onClick = onCopy,
+                    enabled = canUse,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 ) {
-                    Text("复制", color = Tx2, fontSize = 12.sp)
+                    Text("复制", color = if (canUse) Tx2 else Tx3, fontSize = 12.sp)
                 }
             }
         }

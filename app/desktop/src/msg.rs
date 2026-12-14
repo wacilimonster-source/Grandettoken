@@ -224,7 +224,7 @@ pub enum Msg {
 
     // ── Codex 重置顾问 ──
     LoadCodexAdvice,
-    CodexAdviceLoaded(Result<Advice, String>),
+    CodexAdviceLoaded(Result<Box<Advice>, String>),
 
     // ── 签到 ──
     ToggleCheckinEnabled(String),

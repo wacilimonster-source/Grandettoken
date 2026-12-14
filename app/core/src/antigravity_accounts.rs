@@ -232,12 +232,15 @@ async fn observe(path: std::path::PathBuf, backoff: u64) -> Result<Observation, 
 }
 
 pub(crate) async fn probe_usage(cli_path: &str) -> antigravity::AgyOutcome {
-    let _gate = GATE
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
     let path = std::path::PathBuf::from(cli_path);
-    match observe(path.clone(), Config::default().backoff_interval_sec).await {
+    let observed = {
+        let _gate = GATE
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        observe(path.clone(), Config::default().backoff_interval_sec).await
+    };
+    match observed {
         Ok(observation) => antigravity::AgyOutcome {
             result: observation.result,
             fail_kind: None,
@@ -248,9 +251,15 @@ pub(crate) async fn probe_usage(cli_path: &str) -> antigravity::AgyOutcome {
         Err(error) => {
             // 只用于「测试连接」的诊断兜底:statusLine 失败时，官方 headless
             // `/usage` 仍能证明 CLI 是否登录。它没有账号邮箱，绝不能写进多账号账本。
-            let headless = antigravity::probe_headless_usage(&path);
-            if headless.result.valid || headless.fail_kind == Some("auth") {
-                return headless;
+            // 放到 blocking 线程池执行，避免阻塞 tokio worker 与全局 GATE（R2-P3-12）。
+            let probe_path = path.clone();
+            if let Ok(headless) =
+                tokio::task::spawn_blocking(move || antigravity::probe_headless_usage(&probe_path))
+                    .await
+            {
+                if headless.result.valid || headless.fail_kind == Some("auth") {
+                    return headless;
+                }
             }
             antigravity::AgyOutcome {
                 result: FetchResult {
@@ -383,10 +392,8 @@ pub(crate) fn expand(base: &ChannelView, store: &Store, cfg: &Config) -> Vec<Cha
             view.extra.push((
                 "采集时间".into(),
                 chrono::DateTime::from_timestamp(record.at, 0)
-                    .unwrap()
-                    .with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d %H:%M:%S")
-                    .to_string(),
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
+                    .unwrap_or_else(|| "-".into()),
             ));
             view
         })

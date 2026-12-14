@@ -33,14 +33,14 @@ impl LedgerCache {
     /// 修订号显式传入：并行测试里全局写入计数会被同模块其它用例推进，
     /// 直接用全局值会让「稳态不重读」的断言变成竞态。
     fn get_at(&mut self, store: &Store, now: std::time::Instant, revision: u64) -> &Result<Ledger, String> {
-        if self.cached.is_none() || self.revision != revision
-            || self.read_at.is_some_and(|at| now.duration_since(at).as_secs() >= 60)
-        {
-            self.cached = Some(load(store));
+        let stale = self.revision != revision
+            || self.read_at.is_some_and(|at| now.duration_since(at).as_secs() >= 60);
+        if stale || self.cached.is_none() {
             self.revision = revision;
             self.read_at = Some(now);
+            self.cached = Some(load(store));
         }
-        self.cached.as_ref().unwrap()
+        self.cached.get_or_insert_with(|| load(store))
     }
 }
 

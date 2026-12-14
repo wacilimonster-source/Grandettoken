@@ -263,28 +263,30 @@ pub(super) fn publish_form<'a>(
             );
     }
 
+    let mut flag_row = row![
+        chip(
+            t,
+            u,
+            if g.system_proxy { "系统代理:开" } else { "系统代理:关" },
+            g.system_proxy,
+            Msg::GatewayField(GatewayField::SystemProxy, (!g.system_proxy).to_string()),
+        ),
+        chip(
+            t,
+            u,
+            if g.no_key { "免上游密钥:开" } else { "免上游密钥:关" },
+            g.no_key,
+            Msg::GatewayField(GatewayField::NoKey, (!g.no_key).to_string()),
+        ),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    if g.editing.is_none() {
+        flag_row = flag_row.push(save_ep_btn);
+    }
+
     form = form
-        .push(
-            row![
-                chip(
-                    t,
-                    u,
-                    if g.system_proxy { "系统代理:开" } else { "系统代理:关" },
-                    g.system_proxy,
-                    Msg::GatewayField(GatewayField::SystemProxy, (!g.system_proxy).to_string()),
-                ),
-                chip(
-                    t,
-                    u,
-                    if g.no_key { "免上游密钥:开" } else { "免上游密钥:关" },
-                    g.no_key,
-                    Msg::GatewayField(GatewayField::NoKey, (!g.no_key).to_string()),
-                ),
-                save_ep_btn,
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        )
+        .push(flag_row)
         .push(
             row![
                 text("自定义头").size(body_px(10.5, u)).color(t.tx3),

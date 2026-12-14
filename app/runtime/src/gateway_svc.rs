@@ -130,12 +130,12 @@ impl AppRuntime {
                 (inner.settings.port, inner.startup_error.clone())
             })
             .unwrap_or((0, Some("本地网关未初始化".into())));
-        let rx = self.subscribe_snapshot();
-        let mut snap = (**rx.borrow()).clone();
-        snap.services.gateway_running = self.gateway_running();
-        snap.services.gateway_port = port;
-        snap.services.gateway_startup_error = err;
-        self.publish_snapshot(snap);
+        let running = self.gateway_running();
+        self.modify_snapshot(|snap| {
+            snap.services.gateway_running = running;
+            snap.services.gateway_port = port;
+            snap.services.gateway_startup_error = err;
+        });
     }
 
     pub fn gateway_status(&self) -> Result<GatewayStatus, String> {
@@ -192,9 +192,10 @@ impl AppRuntime {
 
     pub async fn gateway_stop(&self) -> Result<(), String> {
         let g = self.gateway()?;
-        g.stop().await?;
+        let res = g.stop().await;
+        // 监听任务已停止，无论账本落盘尾刷是否报错都要清掉运行态标记（R3-P3-07）。
         self.set_gateway_running(false);
-        Ok(())
+        res
     }
 
     pub async fn gateway_restart(&self, port: u16, lan: bool, auth: bool) -> Result<(), String> {
@@ -351,10 +352,12 @@ impl AppRuntime {
         days: i64,
     ) -> Result<tokenscope_core::store::gateway::GatewayUsageSummary, String> {
         let since = tokenscope_core::fetch::now_ts() - days.clamp(1, 90) * 86_400;
-        Self::with_store(self.read_store.clone(), move |s| {
+        let mut summary = Self::with_store(self.read_store.clone(), move |s| {
             s.gateway_usage_summary(since, 50).map_err(|e| e.to_string())
         })
-        .await
+        .await?;
+        summary.dropped_records = self.gateway().ok().map(|g| g.dropped_usage_records()).unwrap_or(0);
+        Ok(summary)
     }
 
     pub async fn gateway_toggle_channel_proxy(

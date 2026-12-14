@@ -154,7 +154,18 @@ impl DesktopApp {
             let _ = std::fs::create_dir_all(parent);
             tokenscope_core::diaglog::set_dir(parent.to_path_buf());
         }
-        let runtime = AppRuntime::open(&db_path).expect("无法打开本地数据库 tokenscope.db");
+        let runtime = match AppRuntime::open(&db_path) {
+            Ok(rt) => rt,
+            Err(e) => {
+                let msg = format!(
+                    "无法打开本地数据库 {}\n\n原因：{e}\n\n请检查磁盘空间、文件权限或是否被其他进程占用。",
+                    db_path.display()
+                );
+                tokenscope_core::diaglog::write_keyed("boot", "db-open-failed", &msg);
+                crate::notify::fatal_error_dialog("Grandettoken 启动失败", &msg);
+                std::process::exit(1);
+            }
+        };
         let cfg = runtime.get_config();
         tokenscope_core::diaglog::set_verbose(cfg.diag_verbose);
         let cfg_for_run = cfg.clone();
