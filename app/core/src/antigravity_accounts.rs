@@ -1,7 +1,10 @@
 //! 跟随官方当前会话，持久保存每个账号的最后成功配额。
 use crate::{
-    antigravity,
+    antigravity::{self, CliAuthDiagnosis, ResolveError},
+    antigravity_console::{CaptureFailure, CaptureFailureKind},
     config::Config,
+    diaglog,
+    errcodes,
     fetch::{self, ChannelView},
     providers::{self, FetchResult},
     store::Store,
@@ -27,11 +30,133 @@ pub fn account_id(id: &str) -> Option<&str> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ObserveErrKind {
+    Auth,
+    Timeout,
+    Process,
+    Parse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ObserveErr {
+    kind: ObserveErrKind,
+    message: String,
+}
+
+impl ObserveErr {
+    fn new(kind: ObserveErrKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    fn code(&self) -> &'static str {
+        match self.kind {
+            ObserveErrKind::Auth => errcodes::CRED_EXPIRED,
+            ObserveErrKind::Timeout => errcodes::TIMEOUT,
+            ObserveErrKind::Process => errcodes::BIZ_FAIL,
+            ObserveErrKind::Parse => errcodes::BODY_SHAPE,
+        }
+    }
+
+    fn fail_kind(&self) -> &'static str {
+        match self.kind {
+            ObserveErrKind::Auth => "auth",
+            ObserveErrKind::Timeout => "transport",
+            ObserveErrKind::Process | ObserveErrKind::Parse => "business",
+        }
+    }
+
+    fn reason_tag(&self) -> &'static str {
+        match self.kind {
+            ObserveErrKind::Auth => "auth",
+            ObserveErrKind::Timeout => "timeout",
+            ObserveErrKind::Process => "process",
+            ObserveErrKind::Parse => "parse",
+        }
+    }
+}
+
+fn classify_capture_failure(err: CaptureFailure, auth: CliAuthDiagnosis) -> ObserveErr {
+    match err.kind {
+        CaptureFailureKind::Timeout => match auth {
+            CliAuthDiagnosis::NotLoggedIn => {
+                ObserveErr::new(ObserveErrKind::Auth, antigravity::AUTH_REQUIRED_MSG)
+            }
+            CliAuthDiagnosis::SignedIn => ObserveErr::new(
+                ObserveErrKind::Timeout,
+                "agy CLI 已登录，但状态栏回调超时，请检查网络或代理后重试",
+            ),
+            CliAuthDiagnosis::Unknown => ObserveErr::new(ObserveErrKind::Timeout, err.message),
+        },
+        CaptureFailureKind::ExitedEarly => match auth {
+            CliAuthDiagnosis::NotLoggedIn => {
+                ObserveErr::new(ObserveErrKind::Auth, antigravity::AUTH_REQUIRED_MSG)
+            }
+            CliAuthDiagnosis::SignedIn => ObserveErr::new(
+                ObserveErrKind::Process,
+                "agy CLI 已登录，但临时会话提前退出，请稍后重试",
+            ),
+            CliAuthDiagnosis::Unknown => ObserveErr::new(ObserveErrKind::Process, err.message),
+        },
+        CaptureFailureKind::Overflow | CaptureFailureKind::Spawn => {
+            ObserveErr::new(ObserveErrKind::Process, err.message)
+        }
+    }
+}
+
+fn log_observe_outcome(result: &Result<Observation, ObserveErr>, cli_ver: &str, elapsed_ms: u64) {
+    let ms = elapsed_ms.to_string();
+    match result {
+        Ok(obs) => {
+            let fp8: String = obs.account.chars().take(8).collect();
+            let count = obs.result.windows.len().to_string();
+            diaglog::result(
+                "fetch",
+                Some("antigravity"),
+                "capture",
+                &[
+                    ("ms", &ms),
+                    ("count", &count),
+                    ("key_fp", &fp8),
+                    ("source", cli_ver),
+                ],
+            );
+            diaglog::write_keyed(
+                "antigravity",
+                "channel",
+                &format!("采集成功 · CLI {cli_ver} · 账号 fp={fp8} · 窗口 {count} 个"),
+            );
+        }
+        Err(err) => {
+            diaglog::wire(
+                "fetch",
+                Some("antigravity"),
+                "capture",
+                Some(err.code()),
+                &[
+                    ("ms", &ms),
+                    ("err_kind", err.fail_kind()),
+                    ("reason", err.reason_tag()),
+                    ("source", cli_ver),
+                ],
+            );
+            diaglog::write_keyed(
+                "antigravity",
+                "channel",
+                &format!("采集失败 [{}] · CLI {cli_ver} · {}", err.code(), err.message),
+            );
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Attempt {
     path: std::path::PathBuf,
     at: std::time::Instant,
-    result: Result<Observation, String>,
+    result: Result<Observation, ObserveErr>,
     failures: u32,
     cooldown: std::time::Duration,
 }
@@ -41,14 +166,17 @@ impl Attempt {
         &self,
         path: &std::path::Path,
         now: std::time::Instant,
-    ) -> Option<Result<Observation, String>> {
+    ) -> Option<Result<Observation, ObserveErr>> {
         if now.saturating_duration_since(self.at) >= self.cooldown {
             return None;
         }
         Some(if self.path == path {
             self.result.clone()
         } else {
-            Err("CLI 路径已变更，将在采集冷却结束后生效".into())
+            Err(ObserveErr::new(
+                ObserveErrKind::Process,
+                "CLI 路径已变更，将在采集冷却结束后生效",
+            ))
         })
     }
 }
@@ -188,7 +316,7 @@ fn parse(body: &Value, at: i64) -> Result<Observation, String> {
     })
 }
 
-async fn observe(path: std::path::PathBuf, backoff: u64) -> Result<Observation, String> {
+async fn observe(path: std::path::PathBuf, backoff: u64) -> Result<Observation, ObserveErr> {
     tokio::task::spawn_blocking(move || {
         // 锁覆盖阻塞任务生命周期，调用方取消 await 后仍保证单飞和冷却记账。
         let mut cache = CACHE
@@ -201,8 +329,25 @@ async fn observe(path: std::path::PathBuf, backoff: u64) -> Result<Observation, 
         {
             return result;
         }
-        let result = crate::antigravity_console::capture(&path)
-            .and_then(|body| parse(&body, fetch::now_ts()));
+        let started = std::time::Instant::now();
+        let cli_ver = antigravity::probe_cli_version(&path).unwrap_or_else(|| "unknown".into());
+        let result = match crate::antigravity_console::capture(&path) {
+            Ok(body) => parse(&body, fetch::now_ts())
+                .map_err(|msg| ObserveErr::new(ObserveErrKind::Parse, msg)),
+            Err(cap_err) => {
+                let auth = if matches!(
+                    cap_err.kind,
+                    CaptureFailureKind::Timeout | CaptureFailureKind::ExitedEarly
+                ) {
+                    antigravity::diagnose_cli_auth(&path)
+                } else {
+                    CliAuthDiagnosis::Unknown
+                };
+                Err(classify_capture_failure(cap_err, auth))
+            }
+        };
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        log_observe_outcome(&result, &cli_ver, elapsed_ms);
         let failures = if result.is_err() {
             cache
                 .as_ref()
@@ -227,7 +372,7 @@ async fn observe(path: std::path::PathBuf, backoff: u64) -> Result<Observation, 
         result
     })
     .await
-    .map_err(|_| "Antigravity 账号采集任务异常退出".to_string())
+    .map_err(|_| ObserveErr::new(ObserveErrKind::Process, "Antigravity 账号采集任务异常退出"))
     .and_then(|r| r)
 }
 
@@ -249,6 +394,20 @@ pub(crate) async fn probe_usage(cli_path: &str) -> antigravity::AgyOutcome {
             shape: "account,quota".into(),
         },
         Err(error) => {
+            if error.kind == ObserveErrKind::Auth {
+                return antigravity::AgyOutcome {
+                    result: FetchResult {
+                        error: Some(error.message),
+                        kind: providers::Kind::Percent,
+                        unit: "%".into(),
+                        ..Default::default()
+                    },
+                    fail_kind: Some("auth"),
+                    err_code: Some(errcodes::CRED_EXPIRED),
+                    bytes: 0,
+                    shape: "auth".into(),
+                };
+            }
             // 只用于「测试连接」的诊断兜底:statusLine 失败时，官方 headless
             // `/usage` 仍能证明 CLI 是否登录。它没有账号邮箱，绝不能写进多账号账本。
             // 放到 blocking 线程池执行，避免阻塞 tokio worker 与全局 GATE（R2-P3-12）。
@@ -261,17 +420,20 @@ pub(crate) async fn probe_usage(cli_path: &str) -> antigravity::AgyOutcome {
                     return headless;
                 }
             }
+            let fail_kind = error.fail_kind();
+            let err_code = error.code();
+            let shape = error.reason_tag().to_string();
             antigravity::AgyOutcome {
                 result: FetchResult {
-                    error: Some(error),
+                    error: Some(error.message),
                     kind: providers::Kind::Percent,
                     unit: "%".into(),
                     ..Default::default()
                 },
-                fail_kind: Some("business"),
-                err_code: Some(crate::errcodes::BODY_SHAPE),
+                fail_kind: Some(fail_kind),
+                err_code: Some(err_code),
                 bytes: 0,
-                shape: String::new(),
+                shape,
             }
         }
     }
@@ -285,16 +447,50 @@ pub(crate) async fn collect(store: &Arc<Mutex<Store>>, cfg: &Config) -> ChannelV
         .await;
     let def = providers::find("antigravity").expect("built-in Antigravity");
     let mut base = fetch::placeholder(def);
-    let path = antigravity::resolve_agy_path()
-        .map_err(|_| "未检测到 agy CLI，请安装并在官方客户端完成登录".to_string());
+    let path = antigravity::resolve_agy_path().map_err(|err| match err {
+        ResolveError::CustomMissing(raw) => {
+            format!("指定的 agy CLI 路径不存在: {raw} · 请检查路径或清空改用自动探测")
+        }
+        ResolveError::NotFound => "未检测到 agy CLI，请安装并在官方客户端完成登录".to_string(),
+    });
     base.has_key = path.is_ok();
     let observed = match path {
-        Ok(path) => observe(path, cfg.backoff_interval_sec).await,
-        Err(error) => Err(error),
+        Ok(path) => observe(path, cfg.backoff_interval_sec)
+            .await
+            .map_err(|e| e.message),
+        Err(error) => {
+            diaglog::wire(
+                "fetch",
+                Some("antigravity"),
+                "resolve",
+                Some(errcodes::NO_CRED),
+                &[("reason", "cli_missing")],
+            );
+            diaglog::write_keyed(
+                "antigravity",
+                "channel",
+                &format!("采集失败 [{}] · {error}", errcodes::NO_CRED),
+            );
+            Err(error)
+        }
     };
     let result = observed.and_then(|observation| {
         let store = store.lock().unwrap_or_else(|p| p.into_inner());
-        persist(&store, cfg, &observation)
+        persist(&store, cfg, &observation).map_err(|err| {
+            diaglog::wire(
+                "fetch",
+                Some("antigravity"),
+                "persist",
+                Some(errcodes::DB),
+                &[("reason", "db_write")],
+            );
+            diaglog::write_keyed(
+                "antigravity",
+                "channel",
+                &format!("落盘失败 [{}] · {err}", errcodes::DB),
+            );
+            err
+        })
     });
     base.valid = result.is_ok();
     base.error = result.err();
@@ -536,7 +732,7 @@ mod tests {
             .unwrap()
             .is_err());
         assert!(attempt.cached(&path, at + interval).is_none());
-        attempt.result = Err("读取失败".into());
+        attempt.result = Err(ObserveErr::new(ObserveErrKind::Process, "读取失败"));
         assert!(attempt.cached(&path, at + interval / 2).unwrap().is_err());
         assert!(attempt.cached(&path, at + interval).is_none());
         attempt.failures = 3;
@@ -673,5 +869,96 @@ mod tests {
         assert!(expand(&base, &store, &cfg)
             .iter()
             .all(|r| r.hidden && r.stale));
+    }
+
+    #[test]
+    fn capture_failure_diagnosis_distinguishes_auth_vs_signed_in_timeout_vs_unknown() {
+        let timeout_auth = classify_capture_failure(
+            CaptureFailure::new(CaptureFailureKind::Timeout, "原始超时"),
+            CliAuthDiagnosis::NotLoggedIn,
+        );
+        assert_eq!(timeout_auth.kind, ObserveErrKind::Auth);
+        assert_eq!(timeout_auth.code(), errcodes::CRED_EXPIRED);
+        assert_eq!(timeout_auth.fail_kind(), "auth");
+        assert!(timeout_auth.message.contains("agy login"));
+        assert!(timeout_auth.message.contains("agy update"));
+
+        let exited_auth = classify_capture_failure(
+            CaptureFailure::new(CaptureFailureKind::ExitedEarly, "提前退出"),
+            CliAuthDiagnosis::NotLoggedIn,
+        );
+        assert_eq!(exited_auth.kind, ObserveErrKind::Auth);
+        assert_eq!(exited_auth.code(), errcodes::CRED_EXPIRED);
+
+        let signed_in_timeout = classify_capture_failure(
+            CaptureFailure::new(CaptureFailureKind::Timeout, "原始超时"),
+            CliAuthDiagnosis::SignedIn,
+        );
+        assert_eq!(signed_in_timeout.kind, ObserveErrKind::Timeout);
+        assert_eq!(signed_in_timeout.code(), errcodes::TIMEOUT);
+        assert!(signed_in_timeout.message.contains("已登录"));
+        assert!(signed_in_timeout.message.contains("超时"));
+
+        let signed_in_exit = classify_capture_failure(
+            CaptureFailure::new(CaptureFailureKind::ExitedEarly, "提前退出"),
+            CliAuthDiagnosis::SignedIn,
+        );
+        assert_eq!(signed_in_exit.kind, ObserveErrKind::Process);
+        assert_eq!(signed_in_exit.code(), errcodes::BIZ_FAIL);
+        assert!(signed_in_exit.message.contains("已登录"));
+
+        let unknown_timeout = classify_capture_failure(
+            CaptureFailure::new(CaptureFailureKind::Timeout, "原始超时"),
+            CliAuthDiagnosis::Unknown,
+        );
+        assert_eq!(unknown_timeout.kind, ObserveErrKind::Timeout);
+        assert_eq!(unknown_timeout.message, "原始超时");
+
+        let overflow = classify_capture_failure(
+            CaptureFailure::new(CaptureFailureKind::Overflow, "超限"),
+            CliAuthDiagnosis::NotLoggedIn,
+        );
+        assert_eq!(overflow.kind, ObserveErrKind::Process);
+        assert_eq!(overflow.message, "超限");
+    }
+
+    #[test]
+    fn diaglog_records_sanitized_antigravity_failure_and_success_without_leaking_secrets() {
+        let _lock = diaglog::test_lock();
+        let mut random = [0u8; 8];
+        getrandom::getrandom(&mut random).unwrap();
+        let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("grandettoken-ag-diag-{suffix}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let _arm = diaglog::arm_test_dir(dir.clone());
+            log_observe_outcome(
+                &Err(ObserveErr::new(
+                    ObserveErrKind::Auth,
+                    antigravity::AUTH_REQUIRED_MSG,
+                )),
+                "1.5.9",
+                35_120,
+            );
+            log_observe_outcome(
+                &Ok(observed("aaaaaaaaaaaaaaaaaaaaaaaa", 58.7, 100)),
+                "1.5.31",
+                6_200,
+            );
+            let log = diaglog::read_log();
+            assert!(log.contains("E_CRED_EXPIRED"), "缺少未登录错误码: {log}");
+            assert!(log.contains("antigravity"), "缺少渠道标识: {log}");
+            assert!(log.contains("CLI 1.5.9"), "缺少失败时的 CLI 版本: {log}");
+            assert!(log.contains("err_kind=auth"), "缺少结构化失败分类: {log}");
+            assert!(log.contains("采集成功"), "缺少恢复后的成功日志: {log}");
+            assert!(log.contains("CLI 1.5.31"), "缺少恢复时的 CLI 版本: {log}");
+            assert!(log.contains("fp=aaaaaaaa"), "缺少截断账号指纹: {log}");
+            assert!(!log.contains('@'), "日志绝不能包含邮箱: {log}");
+            assert!(
+                !log.contains("aaaaaaaaaaaaaaaaaaaaaaaa"),
+                "日志只应记录前 8 位指纹，不写完整 24 位账号 ID: {log}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

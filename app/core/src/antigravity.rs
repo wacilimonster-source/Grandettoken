@@ -20,10 +20,28 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// `--version` 探测超时。
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// `agy login --status` 快速登录态诊断超时。
+const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+/// 旧版 CLI（无 `login --status`）的 headless 认证诊断超时。
+const AUTH_FALLBACK_TIMEOUT: Duration = Duration::from_secs(8);
 /// stdout / stderr 单流读取上限（1 MiB）。
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 /// CLI 启动最小冷却时间（秒），轮询、手动刷新和测试连接共用。
 pub const AUTO_COOLDOWN_SECS: i64 = 120;
+/// 未登录或登录失效时的统一用户可见提示（同时覆盖新版 `agy login` 与旧版 `agy update`）。
+pub(crate) const AUTH_REQUIRED_MSG: &str =
+    "Antigravity CLI 未登录或登录已过期 · 请在终端执行 agy login 登录（旧版 CLI 请先执行 agy update）";
+
+/// `antigravity_console` 采集失败后的只读登录态诊断结论。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CliAuthDiagnosis {
+    /// 明确确认 CLI 当前未登录或授权已失效。
+    NotLoggedIn,
+    /// 明确确认 CLI 当前已登录（问题不在登录态，而在回调或网络）。
+    SignedIn,
+    /// 无法判定（旧版不支持命令、探针超时或其它错误）。
+    Unknown,
+}
 
 static CUSTOM_CLI_PATH: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static VERSION_CACHE: OnceLock<Mutex<HashMap<(PathBuf, Option<u64>), Option<String>>>> =
@@ -173,9 +191,14 @@ struct StreamCapture {
 struct CappedReader {
     rx: std::sync::mpsc::Receiver<StreamCapture>,
     partial: std::sync::Arc<Mutex<Vec<u8>>>,
+    auth_prompt: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl CappedReader {
+    fn has_auth_prompt(&self) -> bool {
+        self.auth_prompt.load(Ordering::Relaxed)
+    }
+
     fn collect(self, budget: Duration) -> StreamCapture {
         match self.rx.recv_timeout(budget) {
             Ok(cap) => cap,
@@ -198,6 +221,8 @@ fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R, cap: usize) -> C
     let (tx, rx) = std::sync::mpsc::channel();
     let partial = std::sync::Arc::new(Mutex::new(Vec::new()));
     let partial_w = std::sync::Arc::clone(&partial);
+    let auth_prompt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let auth_prompt_w = std::sync::Arc::clone(&auth_prompt);
     std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
         let mut truncated = false;
@@ -211,13 +236,23 @@ fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R, cap: usize) -> C
                         break;
                     }
                     guard.extend_from_slice(&buf[..n]);
+                    if !auth_prompt_w.load(Ordering::Relaxed) {
+                        let sample = &guard[..guard.len().min(4096)];
+                        if looks_like_interactive_auth_prompt(&String::from_utf8_lossy(sample)) {
+                            auth_prompt_w.store(true, Ordering::Relaxed);
+                        }
+                    }
                 }
             }
         }
         let bytes = std::mem::take(&mut *partial_w.lock().unwrap_or_else(|p| p.into_inner()));
         let _ = tx.send(StreamCapture { bytes, truncated });
     });
-    CappedReader { rx, partial }
+    CappedReader {
+        rx,
+        partial,
+        auth_prompt,
+    }
 }
 
 #[cfg(windows)]
@@ -269,11 +304,20 @@ impl Drop for KillOnDropJob {
     }
 }
 
-fn run_command_capped(
+struct CommandRun {
+    exit_code: Option<i32>,
+    timed_out: bool,
+    aborted_for_auth: bool,
+    stdout: StreamCapture,
+    stderr: StreamCapture,
+}
+
+fn run_command_detailed(
     path: &Path,
     args: &[&str],
     timeout: Duration,
-) -> Result<(Option<i32>, StreamCapture, StreamCapture), String> {
+    abort_on_auth_prompt: bool,
+) -> Result<CommandRun, String> {
     let workdir = TempDirGuard::new("tokenscope-agy");
     let mut cmd = Command::new(path);
     cmd.args(args);
@@ -293,15 +337,29 @@ fn run_command_capped(
         .map(|r| spawn_capped_reader(r, MAX_OUTPUT_BYTES));
 
     let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let mut aborted_for_auth = false;
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st.code()),
             Ok(None) => {
+                if abort_on_auth_prompt
+                    && (stdout_h.as_ref().is_some_and(CappedReader::has_auth_prompt)
+                        || stderr_h.as_ref().is_some_and(CappedReader::has_auth_prompt))
+                {
+                    #[cfg(windows)]
+                    let _ = job.take();
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    aborted_for_auth = true;
+                    break None;
+                }
                 if Instant::now() >= deadline {
                     #[cfg(windows)]
                     let _ = job.take();
                     let _ = child.kill();
                     let _ = child.wait();
+                    timed_out = true;
                     break None;
                 }
                 std::thread::sleep(Duration::from_millis(40));
@@ -325,28 +383,43 @@ fn run_command_capped(
             Duration::from_millis(50)
         }
     };
-    let out = stdout_h
+    let stdout = stdout_h
         .map(|h| h.collect(reader_budget()))
         .unwrap_or(StreamCapture {
             bytes: Vec::new(),
             truncated: false,
         });
-    let err = stderr_h
+    let stderr = stderr_h
         .map(|h| h.collect(reader_budget()))
         .unwrap_or(StreamCapture {
             bytes: Vec::new(),
             truncated: false,
         });
-    match status {
-        Some(code) => Ok((code, out, err)),
-        None => Err(format!(
-            "agy CLI 执行超时（超过 {} 秒），已中止进程",
-            timeout.as_secs()
-        )),
-    }
+    Ok(CommandRun {
+        exit_code: status.flatten(),
+        timed_out,
+        aborted_for_auth,
+        stdout,
+        stderr,
+    })
 }
 
-fn probe_cli_version(path: &Path) -> Option<String> {
+fn run_command_capped(
+    path: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(Option<i32>, StreamCapture, StreamCapture), String> {
+    let run = run_command_detailed(path, args, timeout, false)?;
+    if run.timed_out {
+        return Err(format!(
+            "agy CLI 执行超时（超过 {} 秒），已中止进程",
+            timeout.as_secs()
+        ));
+    }
+    Ok((run.exit_code, run.stdout, run.stderr))
+}
+
+pub(crate) fn probe_cli_version(path: &Path) -> Option<String> {
     let key = (path.to_path_buf(), file_mtime_secs(path));
     let cache = VERSION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(hit) = cache.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
@@ -429,12 +502,12 @@ pub async fn fetch_usage(cli_path: &str) -> AgyOutcome {
 /// `num_turns` 必须为 0（或缺失）——否则说明 `/usage` 被当成普通提示词执行，
 /// 会消耗额度并产生会话，直接拒绝。
 pub(crate) fn probe_headless_usage(path: &Path) -> AgyOutcome {
-    match run_command_capped(
-        path,
-        &["-p", "/usage", "--output-format", "json"],
-        Duration::from_secs(35),
-    ) {
-        Ok((code, out, err)) => parse_cli_output(code, &out.bytes, &err.bytes),
+    probe_headless_usage_with_timeout(path, Duration::from_secs(35))
+}
+
+pub(crate) fn probe_headless_usage_with_timeout(path: &Path, timeout: Duration) -> AgyOutcome {
+    match run_command_detailed(path, &["-p", "/usage", "--output-format", "json"], timeout, true) {
+        Ok(run) => classify_headless_run(run, timeout),
         Err(error) => fail_outcome(
             &format!("agy headless /usage 执行失败: {error}"),
             "business",
@@ -442,6 +515,105 @@ pub(crate) fn probe_headless_usage(path: &Path) -> AgyOutcome {
             0,
             "headless".into(),
         ),
+    }
+}
+
+fn classify_headless_run(run: CommandRun, timeout: Duration) -> AgyOutcome {
+    if run.aborted_for_auth || run.timed_out {
+        let combined = format!(
+            "{} {}",
+            String::from_utf8_lossy(&run.stderr.bytes[..run.stderr.bytes.len().min(4096)]),
+            String::from_utf8_lossy(&run.stdout.bytes[..run.stdout.bytes.len().min(4096)])
+        );
+        if run.aborted_for_auth || looks_like_auth_error(&combined) {
+            return fail_outcome(
+                AUTH_REQUIRED_MSG,
+                "auth",
+                errcodes::CRED_EXPIRED,
+                run.stdout.bytes.len(),
+                "auth".into(),
+            );
+        }
+        return fail_outcome(
+            &format!(
+                "agy headless /usage 执行超时（超过 {} 秒），已中止进程",
+                timeout.as_secs()
+            ),
+            "transport",
+            errcodes::TIMEOUT,
+            run.stdout.bytes.len(),
+            "timeout".into(),
+        );
+    }
+    parse_cli_output(run.exit_code, &run.stdout.bytes, &run.stderr.bytes)
+}
+
+fn classify_login_status(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> CliAuthDiagnosis {
+    // 输出可能包含用户邮箱，只做内存判定，绝不回传或写入日志。
+    let combined = format!(
+        "{} {}",
+        String::from_utf8_lossy(&stderr[..stderr.len().min(2048)]),
+        String::from_utf8_lossy(&stdout[..stdout.len().min(2048)])
+    )
+    .to_ascii_lowercase();
+    if [
+        "unknown command",
+        "unknown subcommand",
+        "unrecognized",
+        "usage of",
+        "flag provided but not defined",
+        "invalid flag",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw))
+    {
+        return CliAuthDiagnosis::Unknown;
+    }
+    match exit_code {
+        Some(0) => {
+            if combined.contains("not signed in") || looks_like_auth_error(&combined) {
+                CliAuthDiagnosis::NotLoggedIn
+            } else if combined.contains("signed in")
+                || combined.contains("logged in")
+                || combined.contains("authenticated")
+            {
+                CliAuthDiagnosis::SignedIn
+            } else {
+                CliAuthDiagnosis::Unknown
+            }
+        }
+        Some(_) => {
+            if looks_like_auth_error(&combined)
+                || combined.contains("not authenticated")
+                || combined.contains("no active")
+            {
+                CliAuthDiagnosis::NotLoggedIn
+            } else {
+                CliAuthDiagnosis::Unknown
+            }
+        }
+        None => CliAuthDiagnosis::Unknown,
+    }
+}
+
+/// 仅在 `statusLine` 采集超时/提前退出后做只读登录态诊断，避免把「未登录」误报成「超时」。
+pub(crate) fn diagnose_cli_auth(path: &Path) -> CliAuthDiagnosis {
+    if let Ok(run) = run_command_detailed(path, &["login", "--status"], AUTH_STATUS_TIMEOUT, false)
+    {
+        if !run.timed_out {
+            let status = classify_login_status(run.exit_code, &run.stdout.bytes, &run.stderr.bytes);
+            if status != CliAuthDiagnosis::Unknown {
+                return status;
+            }
+        }
+    }
+    let headless = probe_headless_usage_with_timeout(path, AUTH_FALLBACK_TIMEOUT);
+    if headless.fail_kind == Some("auth") {
+        CliAuthDiagnosis::NotLoggedIn
+    } else if headless.result.valid {
+        CliAuthDiagnosis::SignedIn
+    } else {
+        CliAuthDiagnosis::Unknown
     }
 }
 
@@ -467,16 +639,38 @@ fn fail_outcome(
     }
 }
 
+fn looks_like_interactive_auth_prompt(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "waiting for authentication",
+        "please visit the url to log in",
+        "paste the authorization code",
+        "select login method",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+        || (lower.contains("authentication required")
+            && (lower.contains("http://")
+                || lower.contains("https://")
+                || lower.contains("log in")
+                || lower.contains("login")))
+}
+
 fn looks_like_auth_error(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     [
         "not logged in",
+        "not signed in",
         "select login method",
         "agy auth login",
+        "agy login",
+        "please visit the url to log in",
+        "waiting for authentication",
         "unauthenticated",
         "unauthorized",
         "authentication required",
         "login required",
+        "logged out",
         "invalid_grant",
         "token expired",
         "re-authenticate",
@@ -527,9 +721,9 @@ pub(crate) fn parse_cli_output(exit_code: Option<i32>, stdout: &[u8], stderr: &[
                     || looks_like_auth_error(&String::from_utf8_lossy(stderr))
                 {
                     return fail_outcome(
-                        "Antigravity 未登录或登录已过期 · 请在终端执行 agy auth login",
+                        AUTH_REQUIRED_MSG,
                         "auth",
-                        errcodes::BODY_SHAPE,
+                        errcodes::CRED_EXPIRED,
                         bytes,
                         shape,
                     );
@@ -564,9 +758,9 @@ pub(crate) fn parse_cli_output(exit_code: Option<i32>, stdout: &[u8], stderr: &[
             || looks_like_auth_error(&String::from_utf8_lossy(stderr))
         {
             return fail_outcome(
-                "Antigravity 未登录或登录已过期 · 请在终端执行 agy auth login",
+                AUTH_REQUIRED_MSG,
                 "auth",
-                errcodes::BODY_SHAPE,
+                errcodes::CRED_EXPIRED,
                 bytes,
                 shape,
             );
@@ -587,9 +781,9 @@ pub(crate) fn parse_cli_output(exit_code: Option<i32>, stdout: &[u8], stderr: &[
     );
     if looks_like_auth_error(&combined) {
         return fail_outcome(
-            "Antigravity 未登录或授权已过期 · 请在终端执行 agy auth login",
+            AUTH_REQUIRED_MSG,
             "auth",
-            errcodes::BODY_SHAPE,
+            errcodes::CRED_EXPIRED,
             bytes,
             "text".into(),
         );
@@ -1008,7 +1202,10 @@ mod tests {
         );
         assert!(!auth.result.valid);
         assert_eq!(auth.fail_kind, Some("auth"));
-        assert!(auth.result.error.as_deref().unwrap_or("").contains("agy auth login"));
+        assert_eq!(auth.err_code, Some(errcodes::CRED_EXPIRED));
+        let auth_msg = auth.result.error.as_deref().unwrap_or("");
+        assert!(auth_msg.contains("agy login"));
+        assert!(auth_msg.contains("agy update"));
 
         let wrong_cmd = parse_cli_output(
             Some(0),
@@ -1021,6 +1218,177 @@ mod tests {
         let non_json = parse_cli_output(Some(0), b"plain text failure", b"");
         assert!(!non_json.result.valid);
         assert_eq!(non_json.fail_kind, Some("server"));
+    }
+
+    #[test]
+    fn timeout_preserves_captured_auth_prompt_and_classifies_true_timeout() {
+        let auth_prompt = b"Authentication required. Please visit the URL to log in:\nhttps://accounts.google.com/o/oauth2/auth\nWaiting for authentication (timeout 60s)...\n";
+        let auth_on_timeout = classify_headless_run(
+            CommandRun {
+                exit_code: None,
+                timed_out: true,
+                aborted_for_auth: false,
+                stdout: StreamCapture {
+                    bytes: auth_prompt.to_vec(),
+                    truncated: true,
+                },
+                stderr: StreamCapture {
+                    bytes: Vec::new(),
+                    truncated: false,
+                },
+            },
+            Duration::from_secs(35),
+        );
+        assert!(!auth_on_timeout.result.valid);
+        assert_eq!(auth_on_timeout.fail_kind, Some("auth"));
+        assert_eq!(auth_on_timeout.err_code, Some(errcodes::CRED_EXPIRED));
+        assert_eq!(auth_on_timeout.result.error.as_deref(), Some(AUTH_REQUIRED_MSG));
+
+        let aborted = classify_headless_run(
+            CommandRun {
+                exit_code: None,
+                timed_out: false,
+                aborted_for_auth: true,
+                stdout: StreamCapture {
+                    bytes: Vec::new(),
+                    truncated: false,
+                },
+                stderr: StreamCapture {
+                    bytes: b"Waiting for authentication (timeout 60s)...".to_vec(),
+                    truncated: false,
+                },
+            },
+            Duration::from_secs(35),
+        );
+        assert_eq!(aborted.fail_kind, Some("auth"));
+        assert_eq!(aborted.err_code, Some(errcodes::CRED_EXPIRED));
+
+        let true_timeout = classify_headless_run(
+            CommandRun {
+                exit_code: None,
+                timed_out: true,
+                aborted_for_auth: false,
+                stdout: StreamCapture {
+                    bytes: b"connecting to backend...".to_vec(),
+                    truncated: true,
+                },
+                stderr: StreamCapture {
+                    bytes: Vec::new(),
+                    truncated: false,
+                },
+            },
+            Duration::from_secs(35),
+        );
+        assert!(!true_timeout.result.valid);
+        assert_eq!(true_timeout.fail_kind, Some("transport"));
+        assert_eq!(true_timeout.err_code, Some(errcodes::TIMEOUT));
+        assert!(true_timeout
+            .result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("超时"));
+    }
+
+    #[test]
+    fn classify_login_status_distinguishes_signed_in_signed_out_and_legacy_cli() {
+        assert_eq!(
+            classify_login_status(
+                Some(0),
+                b"Signed in as fixture@example.invalid (Google OAuth).\n",
+                b""
+            ),
+            CliAuthDiagnosis::SignedIn
+        );
+        assert_eq!(
+            classify_login_status(
+                Some(1),
+                b"",
+                b"Not signed in. Run `agy login` to authenticate.\n"
+            ),
+            CliAuthDiagnosis::NotLoggedIn
+        );
+        assert_eq!(
+            classify_login_status(Some(0), b"Not signed in.\n", b""),
+            CliAuthDiagnosis::NotLoggedIn
+        );
+        // 旧版 CLI（如 1.5.9）无 login 子命令时绝不能误判成未登录或已登录。
+        assert_eq!(
+            classify_login_status(Some(2), b"", b"Usage of agy.exe:\nunknown command \"login\"\n"),
+            CliAuthDiagnosis::Unknown
+        );
+        assert_eq!(
+            classify_login_status(Some(2), b"", b"flag provided but not defined: -status\n"),
+            CliAuthDiagnosis::Unknown
+        );
+        assert_eq!(
+            classify_login_status(None, b"Signed in as fixture@example.invalid", b""),
+            CliAuthDiagnosis::Unknown
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn headless_auth_prompt_aborts_before_timeout_and_diagnose_handles_legacy_cli() {
+        let tmp = TempDirGuard::new("tokenscope-agy-auth-diag");
+        let legacy = tmp.0.join("legacy-agy.cmd");
+        fs::write(
+            &legacy,
+            concat!(
+                "@echo off\r\n",
+                "if \"%~1\"==\"login\" (\r\n",
+                "  echo Usage of agy.exe: unknown command 1>&2\r\n",
+                "  exit /b 2\r\n",
+                ")\r\n",
+                "echo Authentication required. Please visit the URL to log in:\r\n",
+                "echo https://accounts.google.com/o/oauth2/auth\r\n",
+                "echo Waiting for authentication (timeout 60s)...\r\n",
+                "ping -n 15 127.0.0.1 >nul\r\n",
+            ),
+        )
+        .unwrap();
+
+        let started = Instant::now();
+        let outcome = probe_headless_usage_with_timeout(&legacy, Duration::from_secs(10));
+        let elapsed = started.elapsed();
+        assert!(!outcome.result.valid);
+        assert_eq!(outcome.fail_kind, Some("auth"));
+        assert_eq!(outcome.err_code, Some(errcodes::CRED_EXPIRED));
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "捕获交互登录提示后应提前中止，不应傻等完整超时，实际耗时 {elapsed:?}"
+        );
+        assert_eq!(diagnose_cli_auth(&legacy), CliAuthDiagnosis::NotLoggedIn);
+
+        let modern = tmp.0.join("modern-agy.cmd");
+        fs::write(
+            &modern,
+            concat!(
+                "@echo off\r\n",
+                "if \"%~1\"==\"login\" if \"%~2\"==\"--status\" (\r\n",
+                "  echo Signed in as fixture@example.invalid ^(Google OAuth^).\r\n",
+                "  exit /b 0\r\n",
+                ")\r\n",
+                "exit /b 1\r\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(diagnose_cli_auth(&modern), CliAuthDiagnosis::SignedIn);
+
+        let modern_out = tmp.0.join("modern-out-agy.cmd");
+        fs::write(
+            &modern_out,
+            concat!(
+                "@echo off\r\n",
+                "if \"%~1\"==\"login\" if \"%~2\"==\"--status\" (\r\n",
+                "  echo Not signed in. Run agy login to authenticate. 1>&2\r\n",
+                "  exit /b 1\r\n",
+                ")\r\n",
+                "exit /b 99\r\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(diagnose_cli_auth(&modern_out), CliAuthDiagnosis::NotLoggedIn);
     }
 
     #[test]

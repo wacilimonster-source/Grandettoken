@@ -1,13 +1,48 @@
 //! 官方 statusLine 回调提供同一会话的身份与额度，终端输出仅用于协议应答。
 use std::path::Path;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaptureFailureKind {
+    Timeout,
+    ExitedEarly,
+    Overflow,
+    Spawn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CaptureFailure {
+    pub kind: CaptureFailureKind,
+    pub message: String,
+}
+
+impl CaptureFailure {
+    pub(crate) fn new(kind: CaptureFailureKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn spawn(message: impl Into<String>) -> Self {
+        Self::new(CaptureFailureKind::Spawn, message)
+    }
+}
+
+impl std::fmt::Display for CaptureFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 #[cfg(not(windows))]
-pub(crate) fn capture(_cli: &Path) -> Result<serde_json::Value, String> {
-    Err("Antigravity 账号识别需要 Windows 官方 CLI 状态栏回调".into())
+pub(crate) fn capture(_cli: &Path) -> Result<serde_json::Value, CaptureFailure> {
+    Err(CaptureFailure::spawn(
+        "Antigravity 账号识别需要 Windows 官方 CLI 状态栏回调",
+    ))
 }
 
 #[cfg(windows)]
-pub(crate) fn capture(cli: &Path) -> Result<serde_json::Value, String> {
+pub(crate) fn capture(cli: &Path) -> Result<serde_json::Value, CaptureFailure> {
     windows::capture(cli)
 }
 
@@ -287,19 +322,22 @@ mod windows {
         include_str!("antigravity_capture.ps1")
     }
 
-    pub(super) fn capture(cli: &Path) -> Result<serde_json::Value, String> {
+    pub(super) fn capture(cli: &Path) -> Result<serde_json::Value, CaptureFailure> {
         let absolute_cli = if cli.is_absolute() {
             cli.to_path_buf()
         } else {
             std::env::current_dir()
-                .map_err(|_| "无法解析 CLI 相对路径")?
+                .map_err(|_| CaptureFailure::spawn("无法解析 CLI 相对路径"))?
                 .join(cli)
         };
         let normalized_cli: PathBuf = absolute_cli.components().collect();
         let cli = normalized_cli.as_path();
-        let folder = Folder::new()?;
-        let ps = PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法定位系统 PowerShell")?)
-            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let folder = Folder::new().map_err(CaptureFailure::spawn)?;
+        let ps = PathBuf::from(
+            std::env::var_os("SystemRoot")
+                .ok_or_else(|| CaptureFailure::spawn("无法定位系统 PowerShell"))?,
+        )
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
         // 编码参数避免 cmd /c 对多层引号的解释，也支持含空格/单引号的用户目录。
         let source = format!(
             "& {{ {} }} -CaptureDirectory '{}'",
@@ -312,9 +350,10 @@ mod windows {
             format!("powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}")}})
         .to_string();
         let settings_file = folder.0.join("settings.json");
-        fs::write(&settings_file, settings).map_err(|_| "无法准备单次 CLI 采集配置")?;
-        let (input_read, input_write) = pipe()?;
-        let (output_read, output_write) = pipe()?;
+        fs::write(&settings_file, settings)
+            .map_err(|_| CaptureFailure::spawn("无法准备单次 CLI 采集配置"))?;
+        let (input_read, input_write) = pipe().map_err(CaptureFailure::spawn)?;
+        let (output_read, output_write) = pipe().map_err(CaptureFailure::spawn)?;
         let mut console = 0;
         if unsafe {
             CreatePseudoConsole(
@@ -326,7 +365,7 @@ mod windows {
             )
         } < 0
         {
-            return Err("无法创建 Antigravity 临时终端".into());
+            return Err(CaptureFailure::spawn("无法创建 Antigravity 临时终端"));
         }
         let console = Console(console);
         drop(input_read);
@@ -335,7 +374,7 @@ mod windows {
         let reader = Reader::start(output_read, input_write);
         let console_handle = console.0;
         let terminal = Terminal { console: Some(console), reader };
-        let mut attrs = Attributes::new(console_handle)?;
+        let mut attrs = Attributes::new(console_handle).map_err(CaptureFailure::spawn)?;
         let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
         startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
         startup.lpAttributeList = attrs.storage.as_mut_ptr().cast();
@@ -344,10 +383,12 @@ mod windows {
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
         let (executable, arguments) = if batch {
-            let shell =
-                PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法定位系统命令处理器")?)
-                    .join("System32")
-                    .join("cmd.exe");
+            let shell = PathBuf::from(
+                std::env::var_os("SystemRoot")
+                    .ok_or_else(|| CaptureFailure::spawn("无法定位系统命令处理器"))?,
+            )
+            .join("System32")
+            .join("cmd.exe");
             // 通过环境变量单次展开路径，关闭 AutoRun 与延迟展开以保留路径中的特殊字符。
             let arguments = format!("{} /d /v:off /s /c \"\"%GRANDETTOKEN_AGY_CLI%\" --settings \"%GRANDETTOKEN_AGY_SETTINGS%\"\"", quote(&shell.to_string_lossy()));
             (shell, arguments)
@@ -364,10 +405,10 @@ mod windows {
         let exe = wide(executable);
         let mut command = wide(arguments);
         let directory = wide(&folder.0);
-        let env = environment(&ps, cli, &settings_file)?;
+        let env = environment(&ps, cli, &settings_file).map_err(CaptureFailure::spawn)?;
         let job = Handle(unsafe { CreateJobObjectW(null(), null()) });
         if job.0.is_null() {
-            return Err("无法创建 Antigravity 进程组".into());
+            return Err(CaptureFailure::spawn("无法创建 Antigravity 进程组"));
         }
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -380,7 +421,7 @@ mod windows {
             )
         } == 0
         {
-            return Err("无法设置 Antigravity 进程组清理".into());
+            return Err(CaptureFailure::spawn("无法设置 Antigravity 进程组清理"));
         }
         if unsafe {
             CreateProcessW(
@@ -397,7 +438,7 @@ mod windows {
             )
         } == 0
         {
-            return Err("无法启动官方 agy 账号采集".into());
+            return Err(CaptureFailure::spawn("无法启动官方 agy 账号采集"));
         }
         let process = Handle(info.hProcess);
         let thread = Handle(info.hThread);
@@ -405,20 +446,26 @@ mod windows {
             unsafe {
                 TerminateProcess(process.0, 1);
             }
-            return Err("无法将 agy 加入自动清理进程组".into());
+            return Err(CaptureFailure::spawn("无法将 agy 加入自动清理进程组"));
         }
         if unsafe { ResumeThread(thread.0) } == u32::MAX {
-            return Err("无法启动 agy 临时会话".into());
+            return Err(CaptureFailure::spawn("无法启动 agy 临时会话"));
         }
         let deadline = Instant::now() + Duration::from_secs(35);
         let output = folder.0.join("account.json");
         let result = loop {
             if terminal.reader.overflow.load(Ordering::Relaxed) {
-                break Err("agy 终端输出超过安全上限".into());
+                break Err(CaptureFailure::new(
+                    CaptureFailureKind::Overflow,
+                    "agy 终端输出超过安全上限",
+                ));
             }
             if let Ok(meta) = fs::metadata(&output) {
                 if meta.len() > 128 * 1024 {
-                    break Err("agy 状态栏数据超过安全上限".into());
+                    break Err(CaptureFailure::new(
+                        CaptureFailureKind::Overflow,
+                        "agy 状态栏数据超过安全上限",
+                    ));
                 }
                 if let Ok(bytes) = fs::read(&output) {
                     if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&bytes) {
@@ -427,10 +474,16 @@ mod windows {
                 }
             }
             if unsafe { WaitForSingleObject(process.0, 0) } == 0 {
-                break Err("agy 会话结束，账号与额度尚未就绪，请在官方客户端确认登录".into());
+                break Err(CaptureFailure::new(
+                    CaptureFailureKind::ExitedEarly,
+                    "agy 会话结束，账号与额度尚未就绪，请在官方客户端确认登录",
+                ));
             }
             if Instant::now() >= deadline {
-                break Err("账号与额度读取超时，请在官方客户端确认登录后重试".into());
+                break Err(CaptureFailure::new(
+                    CaptureFailureKind::Timeout,
+                    "账号与额度读取超时，请在官方客户端确认登录后重试",
+                ));
             }
             std::thread::sleep(Duration::from_millis(40));
         };

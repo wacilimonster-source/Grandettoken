@@ -1182,3 +1182,13 @@
 - 业务与交互缺陷修复：修复自动签到凭据失败双重记账与领取回查吞没 `AuthNeeded`/`Inactive`/`BadShape`；网页会话年龄时间戳按渠道独立隔离（新增 `doubao_web_session_at`）；统一十进制校验与解析口径、4SAPI 主机精确匹配与归档 `LAG()` 同秒确定性排序；移除 `Config::sanitize()` 全局副作用；修复更新失败误写 24h 节流戳、网关编辑态冗余「回写端点」按钮、单实例互斥体 `Local\` 会话作用域与 WebCapture 超时覆盖真实错误；Android（`android-v0.1.17`）远程卡片对过期/禁用链接置灰操作按钮。
 - 仓库卫生、文档与工程门禁升级：清理 `build/` 下 23 个旧版 Tauri/WebView2 废弃脚本并修正 `gen-icons.js` 输出路径；对齐 `app/README.md`、`RELEASE.md`、`acceptance-backlog.md` 与 `AGENTS.md`；将 `cargo clippy` 正确性/可疑性门禁同步接入 `run-gates.ps1` 与 `ci.yml`，CI 新增 `android-test` 作业，本地发版前检接入 `verify-signature.js --self-test`，`scan-secrets.ps1` 补齐 PEM 私钥/Google API Key/`gho_`/`ghs_` 扫描与自检；将桌面端 `Msg::CodexAdviceLoaded` 装箱并拆分 `diaglog` 与 `view` 测试模块。
 - 版本号同步至桌面 `0.4.11`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）、Android `0.1.17`。
+
+## 2026-12-15 v0.4.12 修复 Antigravity 未登录误报超时并补齐诊断日志
+
+- 修复 Antigravity 未登录时误报为「超时」的问题（`app/core/src/antigravity.rs`、`app/core/src/antigravity_console.rs`、`app/core/src/antigravity_accounts.rs`）：
+  - `antigravity_console::capture` 返回结构化失败类别（超时 / 提前退出 / 输出超限 / 启动失败）；当状态栏回调超时或提前退出时，自动执行只读登录态诊断——优先调用新版 `agy login --status`，旧版 CLI 无该子命令时回落至 headless `/usage` 探测；
+  - `run_command_detailed` 在检测到 `Authentication required` / `Please visit the URL to log in` / `Waiting for authentication` 等交互登录提示时立即中止子进程，且超时不再丢弃已捕获输出，直接以 `E_CRED_EXPIRED` 返回明确的登录与升级指引（提示 `agy login` 及旧版 CLI 先执行 `agy update`）；已登录但回调超时则区分提示检查网络或代理；
+  - 「测试连接」在采集已确认未登录时立即返回认证错误，避免重复阻塞；保留自定义 CLI 路径不存在的精确错误文案。
+- 补齐 Antigravity 脱敏诊断日志：采集成功/失败、CLI 路径缺失与账本落盘失败统一写入 `diag.log`（仅记录脱敏错误码 `E_CRED_EXPIRED`/`E_TIMEOUT`/`E_NO_CRED`/`E_DB`、CLI 版本、耗时、窗口数与 8 位截断指纹，绝不落盘邮箱、令牌或原始输出）。
+- 补充 Windows 夹具与纯逻辑单元测试，覆盖交互登录提前中止、超时保留输出、新旧 CLI 登录态分类、采集错误映射及 `diag.log` 脱敏与零泄露断言。
+- 版本号同步至桌面 `0.4.12`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
