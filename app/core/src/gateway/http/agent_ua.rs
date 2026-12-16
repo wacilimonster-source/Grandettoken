@@ -16,6 +16,7 @@ pub(crate) fn agent_of_ua(ua: &str) -> Option<&'static str> {
         ("trae", "trae"),
         ("workbuddy", "workbuddy"),
         ("zcode", "zcode"),
+        ("deepseek-harness", "dsh"),
         ("deepseek harness", "dsh"),
         ("dsh", "dsh"),
         ("pockettavern", "pockettavern"),
@@ -48,6 +49,10 @@ mod tests {
             Some("pockettavern")
         );
         assert_eq!(agent_of_ua("SillyTavern/1.12.6"), Some("sillytavern"));
+        assert_eq!(
+            agent_of_ua("deepseek-harness/1.7.36 (+https://github.com/deepseek-ai/deepseek-harness)"),
+            Some("dsh")
+        );
         assert_eq!(agent_of_ua("curl/8.7.1"), None);
     }
 }

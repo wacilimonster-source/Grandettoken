@@ -1192,3 +1192,13 @@
 - 补齐 Antigravity 脱敏诊断日志：采集成功/失败、CLI 路径缺失与账本落盘失败统一写入 `diag.log`（仅记录脱敏错误码 `E_CRED_EXPIRED`/`E_TIMEOUT`/`E_NO_CRED`/`E_DB`、CLI 版本、耗时、窗口数与 8 位截断指纹，绝不落盘邮箱、令牌或原始输出）。
 - 补充 Windows 夹具与纯逻辑单元测试，覆盖交互登录提前中止、超时保留输出、新旧 CLI 登录态分类、采集错误映射及 `diag.log` 脱敏与零泄露断言。
 - 版本号同步至桌面 `0.4.12`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-17 v0.4.13 本地模型网关兼容 DeepSeek Harness 末尾 model 轮次
+
+- 补齐 DeepSeek Harness 入站 `User-Agent` 归因（`app/core/src/gateway/http/agent_ua.rs`）：新增 `deepseek-harness` 前缀匹配为 `dsh`（对齐 `@deepseek-ai/dsh-llm` 实际发送的 `deepseek-harness/<version>` 标识），并补充单测。
+- 仅对 DeepSeek Harness 调用 Google 渠道（`AgentPlatform` / `GeminiAiStudio`）启用末尾 `model`/`assistant` 轮次自动兜底（`app/core/src/gateway/http/upstream.rs`）：
+  - Vertex 原生模式转换后若 `contents` 以 `role: "model"` 结尾（含原末尾存在空 `user` 消息被跳过的情况），在末尾追加极短 `user` 续写轮次（`"Continue."`），并在诊断 `transforms` 中记录 `append:user_turn(dsh-trailing-model)`；
+  - OpenAI 兼容模式若最后一条有效消息是无挂起 `tool_calls` 的 `assistant`，在 `messages` 末尾追加 `"Continue."` 用户轮次，记录 `append:user_turn(dsh-trailing-assistant)`；
+  - 不修改前序对话历史以保住上游前缀缓存命中率；其他客户端、非 Google 渠道及正常以 `user` 结尾的请求完全不触发。
+- 补充 6 项 `upstream` 单元测试覆盖正反例、空 `user` 末尾、挂起 `tool_calls` 与 `REQ_AGENT` task-local 链路。
+- 版本号同步至桌面 `0.4.13`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

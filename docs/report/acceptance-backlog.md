@@ -97,6 +97,7 @@
 | D10 | 网关 SSE 尾缓冲按候选/工具索引交付、PEM 同标签脱敏、Vertex 无参工具的空白参数与“原生模式仅文本”提示，在真实上游流式/工具调用下正常 | v0.3.86 | 真实上游 + 流式客户端 | 待验收(回环夹具与 magpie 测试已覆盖) |
 | D11 | 纯 Rust 原生桌面端 v0.4.0 从 v0.3.89 在线覆盖升级（`/P` 静默安装 + 自动拉起）、PocketTavern 长思考流/UA 归因/Vertex 拦截原因透传与安全过滤配置真机验证 | v0.4.0 | 已装 v0.3.89 的真机 + PocketTavern | 待覆盖升级验收 |
 | D12 | SillyTavern 开场/空对话全 `system` 消息请求经本地网关 Vertex 原生渠道转发正常响应，不再报 400 | v0.4.5 | 安装版 + SillyTavern + 真实 Vertex 渠道 | 待验收 |
+| D13 | DeepSeek Harness 调用本地模型网关 Google/Vertex 渠道遇到末尾 `assistant`/`model` 轮次时自动补短 `user` 续写轮次不再报 400、诊断日志归因 `dsh` 并记录 `append:user_turn(...)`，其他客户端不受影响，以及从 `v0.4.12` 在线覆盖升级 | v0.4.13 | 安装版真机（从 `v0.4.12` 覆盖升级）+ DeepSeek Harness + 真实 Google/Vertex 渠道 | 待覆盖升级验收 |
 
 ## E. Android
 
