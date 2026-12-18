@@ -143,6 +143,8 @@ class SyncStore(context: Context) {
             .remove(KEY_WATERMARKS)
             .remove(KEY_NEXT_ALLOWED)
             .remove(KEY_OPENED_REMOTE)
+            .remove(KEY_REMOTE_ALIASES)
+            .remove(KEY_REMOTE_PINNED)
             .apply()
     }
 
@@ -279,6 +281,44 @@ class SyncStore(context: Context) {
         }
     }
 
+    fun loadRemoteDeviceAliases(): Map<String, String> {
+        val raw = prefs.getString(KEY_REMOTE_ALIASES, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = mutableMapOf<String, String>()
+            for (k in obj.keys()) {
+                val clean = RemoteGrouping.sanitizeAlias(obj.optString(k, ""))
+                if (clean.isNotEmpty()) out[k] = clean
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveRemoteDeviceAlias(groupKey: String, alias: String) {
+        val map = loadRemoteDeviceAliases().toMutableMap()
+        val clean = RemoteGrouping.sanitizeAlias(alias)
+        if (clean.isEmpty()) map.remove(groupKey) else map[groupKey] = clean
+        prefs.edit().putString(KEY_REMOTE_ALIASES, JSONObject(map).toString()).apply()
+    }
+
+    fun loadPinnedRemoteDevices(): Set<String> =
+        prefs.getStringSet(KEY_REMOTE_PINNED, emptySet()).orEmpty().toSet()
+
+    fun setRemoteDevicePinned(groupKey: String, pinned: Boolean) {
+        val next = loadPinnedRemoteDevices().toMutableSet()
+        if (pinned) next.add(groupKey) else next.remove(groupKey)
+        prefs.edit().putStringSet(KEY_REMOTE_PINNED, next).apply()
+    }
+
+    fun loadRemotePreferChooser(): Boolean =
+        prefs.getBoolean(KEY_REMOTE_PREFER_CHOOSER, false)
+
+    fun saveRemotePreferChooser(preferChooser: Boolean) {
+        prefs.edit().putBoolean(KEY_REMOTE_PREFER_CHOOSER, preferChooser).apply()
+    }
+
     fun groupInfo(): GroupInfo? {
         val group = loadGroup() ?: return null
         return GroupInfo(
@@ -302,5 +342,8 @@ class SyncStore(context: Context) {
         private const val KEY_WATERMARKS = "watermarks"
         private const val KEY_NEXT_ALLOWED = "nextAllowed"
         private const val KEY_OPENED_REMOTE = "openedRemoteHashes"
+        private const val KEY_REMOTE_ALIASES = "remoteDeviceAliases"
+        private const val KEY_REMOTE_PINNED = "remotePinnedDevices"
+        private const val KEY_REMOTE_PREFER_CHOOSER = "remotePreferChooser"
     }
 }

@@ -47,6 +47,18 @@ class GroupRepository(context: Context) {
 
     fun markRemoteOpened(key: String, urlHash: String) = store.saveOpenedRemoteHash(key, urlHash)
 
+    fun remoteDeviceAliases(): Map<String, String> = store.loadRemoteDeviceAliases()
+
+    fun saveRemoteDeviceAlias(groupKey: String, alias: String) = store.saveRemoteDeviceAlias(groupKey, alias)
+
+    fun pinnedRemoteDevices(): Set<String> = store.loadPinnedRemoteDevices()
+
+    fun setRemoteDevicePinned(groupKey: String, pinned: Boolean) = store.setRemoteDevicePinned(groupKey, pinned)
+
+    fun remotePreferChooser(): Boolean = store.loadRemotePreferChooser()
+
+    fun saveRemotePreferChooser(preferChooser: Boolean) = store.saveRemotePreferChooser(preferChooser)
+
     /** 用登录 token 实际读取当前 Gist，确认零 scope 授权也能访问同步组。 */
     suspend fun verifyTokenRead(token: String): Unit = withContext(Dispatchers.IO) {
         val group = store.loadGroup()

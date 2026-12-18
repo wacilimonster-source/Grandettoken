@@ -26,6 +26,9 @@ data class SyncUiState(
     val loggedIn: Boolean = false,
     val backgroundMinutes: Int = 15,
     val openedRemoteHashes: Map<String, String> = emptyMap(),
+    val remoteDeviceAliases: Map<String, String> = emptyMap(),
+    val pinnedRemoteDevices: Set<String> = emptySet(),
+    val remotePreferChooser: Boolean = false,
 )
 
 class SyncViewModel(app: Application) : AndroidViewModel(app) {
@@ -43,6 +46,9 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
             loggedIn = info?.hasToken == true,
             backgroundMinutes = info?.backgroundMinutes ?: 15,
             openedRemoteHashes = repo.openedRemoteHashes(),
+            remoteDeviceAliases = repo.remoteDeviceAliases(),
+            pinnedRemoteDevices = repo.pinnedRemoteDevices(),
+            remotePreferChooser = repo.remotePreferChooser(),
         )
     }
 
@@ -169,7 +175,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     fun logout() {
         stopPolling()
         repo.logout()
-        _state.value = SyncUiState()
+        _state.value = SyncUiState(remotePreferChooser = repo.remotePreferChooser())
         WidgetSyncBridge.onGroupChanged(getApplication())
     }
 
@@ -187,6 +193,22 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     fun markRemoteOpened(key: String, urlHash: String) {
         repo.markRemoteOpened(key, urlHash)
         _state.update { it.copy(openedRemoteHashes = it.openedRemoteHashes + (key to urlHash)) }
+    }
+
+    fun setRemoteDeviceAlias(groupKey: String, alias: String) {
+        repo.saveRemoteDeviceAlias(groupKey, alias)
+        _state.update { it.copy(remoteDeviceAliases = repo.remoteDeviceAliases()) }
+    }
+
+    fun toggleRemoteDevicePinned(groupKey: String) {
+        val nextPinned = groupKey !in _state.value.pinnedRemoteDevices
+        repo.setRemoteDevicePinned(groupKey, nextPinned)
+        _state.update { it.copy(pinnedRemoteDevices = repo.pinnedRemoteDevices()) }
+    }
+
+    fun setRemotePreferChooser(preferChooser: Boolean) {
+        repo.saveRemotePreferChooser(preferChooser)
+        _state.update { it.copy(remotePreferChooser = preferChooser) }
     }
 
     fun startPolling() {
