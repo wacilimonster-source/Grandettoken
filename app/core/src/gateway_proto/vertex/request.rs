@@ -215,7 +215,11 @@ fn set_effort(cfg: &mut Map<String, Value>, model: &str, effort: &str) {
             _ => return,
         };
         cfg.insert("thinkingBudget".into(), json!(budget));
-    } else if model.starts_with("gemini-3") || model.starts_with("gemini-4") {
+    } else if model.starts_with("gemini-3")
+        || model.starts_with("gemini-4")
+        || model == "gemini-helium"
+        || model.starts_with("gemini-helium-")
+    {
         let supports_minimal = matches!(
             model,
             "gemini-3-flash-preview"
@@ -223,13 +227,16 @@ fn set_effort(cfg: &mut Map<String, Value>, model: &str, effort: &str) {
                 | "gemini-3.5-flash-lite"
                 | "gemini-3.5-flash"
                 | "gemini-3.6-flash"
+                | "gemini-helium"
         );
         let level = match effort {
             "none" | "minimal" if supports_minimal => "MINIMAL",
             "none" | "minimal" | "low" => "LOW",
             "medium" => "MEDIUM",
             "high" => "HIGH",
-            "xhigh" if matches!(model, "gemini-4-hydrogen" | "gemini-4-neon") => "XHIGH",
+            "xhigh" if matches!(model, "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-helium") => {
+                "XHIGH"
+            }
             _ => return,
         };
         cfg.insert("thinkingLevel".into(), json!(level));

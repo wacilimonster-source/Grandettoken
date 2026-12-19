@@ -315,3 +315,32 @@ fn system_only_messages_promote_last_part_to_user_content() {
         json!([{"role": "user", "parts": [{"text": "[Start a new Chat]"}]}])
     );
 }
+
+#[test]
+fn gemini_helium_maps_all_five_thinking_levels_in_vertex_native() {
+    for (effort, expected) in [
+        ("minimal", "MINIMAL"),
+        ("low", "LOW"),
+        ("medium", "MEDIUM"),
+        ("high", "HIGH"),
+        ("xhigh", "XHIGH"),
+    ] {
+        let mut req = json!({
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning_effort": effort
+        });
+        from_chat_request(
+            &mut req,
+            BASE,
+            "google/gemini-helium",
+            ThoughtRequestPolicy::FollowClient,
+            VertexSafetyPolicy::Default,
+        )
+        .unwrap();
+        assert_eq!(
+            req.pointer("/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&json!(expected)),
+            "reasoning_effort={effort}"
+        );
+    }
+}

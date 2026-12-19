@@ -1211,3 +1211,10 @@
   - 收拢入口操作为「一键打开 + `⋯` 更多菜单（另一种打开方式 / 复制链接 / 脱敏连接详情）」，顶栏可切换默认打开方式（直接默认浏览器 / 每次选择浏览器），明文会话参数绝不落屏，过期或未开启入口禁用操作并提示原因。
 - 补充 `RemoteGroupingTest` 单元测试，覆盖多 PC 分组、同机异名归并、同名消歧与筛选稳定性、别名与置顶排序、状态聚合与脱敏防泄露。
 - 版本号同步至 Android `0.1.18`。
+
+## 2026-12-19 v0.4.14 本地模型网关 Agent Platform 新增 Gemini Helium 支持
+
+- 在 `AGENT_PLATFORM_PRESET_MODELS`（`app/core/src/gateway_proto/sources.rs`）中加入 `google/gemini-helium`（保持前 5 项顺序不变），更新清单完整性单测；实测官方 Vertex 端点 API Key 认证下各 `models.list` 接口均返回 401/404、AI Studio 列表接口返回 403，保留 `:countTokens` 探测方案。
+- 在 OpenAI Chat Completions 兼容层（`app/core/src/gateway_proto/request.rs`）新增 `is_gemini_thinking_level_model`，覆盖 `gemini-3*`、`gemini-4*`、`gemini-helium` 及 `gemini-helium-*`，补齐采样参数清理、`supports_thinking` 以及 `minimal` / `low` / `medium` / `high` / `xhigh` / `none` 放行与单测（保持 `is_thinking_only` 仅限 `gemini-4-hydrogen`）。
+- 在 Vertex 原生请求转换（`app/core/src/gateway_proto/vertex/request.rs`）的 `set_effort` 中支持 `gemini-helium` 的 `MINIMAL` 与 `XHIGH` 等级映射，并补充五档单测（`app/core/src/gateway_proto/vertex/tests.rs`）。
+- 版本号同步至桌面 `0.4.14`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

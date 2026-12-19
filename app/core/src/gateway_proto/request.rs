@@ -148,8 +148,8 @@ fn sanitize_google_body(
         }
     }
 
-    // Gemini 3.x / 4.x 采样参数与惩罚项清理（对齐 eatgemini / gateway.rs 既定规则）
-    if bare_model.starts_with("gemini-3") || bare_model.starts_with("gemini-4") {
+    // Gemini 3.x / 4.x / Helium 采样参数与惩罚项清理（对齐 eatgemini / gateway.rs 既定规则）
+    if is_gemini_thinking_level_model(bare_model) {
         let keep_sampling_31_lite = is_vertex && model_lower == "google/gemini-3.1-flash-lite";
         if !keep_sampling_31_lite {
             for k in [
@@ -171,9 +171,8 @@ fn sanitize_google_body(
     }
 
     // 思考参数校验与 thinking_config 映射
-    let supports_thinking = bare_model.starts_with("gemini-2.5")
-        || bare_model.starts_with("gemini-3")
-        || bare_model.starts_with("gemini-4");
+    let supports_thinking =
+        bare_model.starts_with("gemini-2.5") || is_gemini_thinking_level_model(bare_model);
 
     if !supports_thinking {
         if obj.remove("reasoning_effort").is_some() {
@@ -183,10 +182,15 @@ fn sanitize_google_body(
     }
 
     // 校验 reasoning_effort 档位
-    let valid_efforts: &[&str] = if (bare_model.starts_with("gemini-3") || bare_model.starts_with("gemini-4"))
+    let valid_efforts: &[&str] = if is_gemini_thinking_level_model(bare_model)
         && bare_model.contains("flash-lite")
     {
         &["low", "high", "none"]
+    } else if matches!(
+        bare_model,
+        "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-helium"
+    ) {
+        &["minimal", "low", "medium", "high", "xhigh", "none"]
     } else {
         &["minimal", "low", "medium", "high", "none"]
     };
@@ -257,6 +261,13 @@ fn sanitize_google_body(
     } else if effort_opt.as_deref() == Some("none") && bare_model.starts_with("gemini-2.5") {
         // 保持或允许修复器回退
     }
+}
+
+fn is_gemini_thinking_level_model(bare_model: &str) -> bool {
+    bare_model.starts_with("gemini-3")
+        || bare_model.starts_with("gemini-4")
+        || bare_model == "gemini-helium"
+        || bare_model.starts_with("gemini-helium-")
 }
 
 fn apply_vertex_safety_off(obj: &mut serde_json::Map<String, Value>, out: &mut PreparedRequest) {
@@ -769,5 +780,36 @@ mod tests {
         );
         assert!(body_off.pointer("/extra_body/google/safety_settings").is_some());
         assert!(prep_off.transforms.iter().any(|t| t == "set:safety_settings(off)"));
+    }
+
+    #[test]
+    fn gemini_helium_strips_sampling_and_maps_minimal_and_xhigh_thinking() {
+        for level in ["minimal", "xhigh"] {
+            let mut body = json!({
+                "messages": [{"role": "user", "content": "hi"}],
+                "temperature": 0.7,
+                "presence_penalty": 0.2,
+                "reasoning_effort": level
+            });
+            let prep = prepare_upstream_body_with_safety(
+                GatewaySourceKind::AgentPlatform,
+                "https://aiplatform.googleapis.com",
+                "google/gemini-helium",
+                ThoughtRequestPolicy::FollowClient,
+                VertexSafetyPolicy::Default,
+                &mut body,
+            );
+            assert!(body.get("temperature").is_none());
+            assert!(body.get("presence_penalty").is_none());
+            assert!(body.get("reasoning_effort").is_none());
+            assert!(
+                !prep.transforms.iter().any(|t| t == "strip:reasoning_effort(unsupported-model)"),
+                "unexpected unsupported-model strip for {level}"
+            );
+            assert_eq!(
+                body.pointer("/extra_body/google/thinking_config"),
+                Some(&json!({"include_thoughts": true, "thinking_level": level}))
+            );
+        }
     }
 }

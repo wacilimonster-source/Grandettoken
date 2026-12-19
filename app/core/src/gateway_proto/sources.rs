@@ -35,7 +35,7 @@ pub(crate) fn vertex_models_root(base_url: &str) -> Option<String> {
     Some(format!("{}/{version}/projects/{project}/locations/{location}/publishers/google/models", url.origin().ascii_serialization()))
 }
 
-/// Agent Platform 内置 Gemini 对话模型清单（2026-11-28 官方目录）。
+/// Agent Platform 内置 Gemini 对话模型清单（2026-12-19 官方目录）。
 ///
 /// Vertex OpenAI 兼容端点不提供 `/models`；`publishers.google.models.list` 只接受 OAuth，
 /// API Key 会得到 401/404（见 `docs/report/agent-platform-models-2026-11-28.md`）。
@@ -49,6 +49,7 @@ pub const AGENT_PLATFORM_PRESET_MODELS: &[&str] = &[
     "google/gemini-4-hydrogen",
     "google/gemini-4-carbon",
     "google/gemini-4-neon",
+    "google/gemini-helium",
     "google/gemini-3.7-flash",
     "google/gemini-3.6-flash",
     "google/gemini-3.5-flash",
@@ -445,7 +446,7 @@ mod tests {
     #[test]
     fn agent_platform_catalog_covers_gemini_chat_models() {
         let models = AGENT_PLATFORM_PRESET_MODELS;
-        assert!(models.len() >= 16, "候选清单要覆盖全部 Gemini 对话模型");
+        assert!(models.len() >= 17, "候选清单要覆盖全部 Gemini 对话模型");
         assert!(models.iter().all(|m| m.starts_with("google/")), "统一使用 publisher/model 形式");
         let unique: std::collections::BTreeSet<_> = models.iter().collect();
         assert_eq!(unique.len(), models.len(), "内置清单不能有重复模型");
@@ -455,6 +456,7 @@ mod tests {
             "google/gemini-4-carbon",
             "google/gemini-4-neon",
             "google/gemini-4-hydrogen",
+            "google/gemini-helium",
             "google/gemini-3.7-flash",
             "google/gemini-3.6-flash",
             "google/gemini-3.5-flash",
