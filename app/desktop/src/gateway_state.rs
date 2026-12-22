@@ -61,6 +61,7 @@ pub struct GatewayState {
     pub thinking: String,
     pub thought: String,
     pub safety: String,
+    pub vertex_location: String,
     pub save_endpoint: bool,
     pub rotate_confirm: bool,
 }
@@ -119,6 +120,7 @@ impl Default for GatewayState {
             thinking: "auto".into(),
             thought: "follow_client".into(),
             safety: "default".into(),
+            vertex_location: String::new(),
             save_endpoint: false,
             rotate_confirm: false,
         }
@@ -246,6 +248,7 @@ pub enum GatewayField {
     Thinking,
     Thought,
     Safety,
+    VertexLocation,
     SaveEndpoint,
 }
 
@@ -281,6 +284,7 @@ impl GatewayState {
             GatewayField::Thinking => self.thinking = value,
             GatewayField::Thought => self.thought = value,
             GatewayField::Safety => self.safety = value,
+            GatewayField::VertexLocation => self.vertex_location = value,
             GatewayField::SaveEndpoint => self.save_endpoint = value == "true",
         }
     }

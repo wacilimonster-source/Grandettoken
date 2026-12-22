@@ -566,3 +566,390 @@ async fn stream_chunk_timeout_allows_active_long_stream_and_stops_silent_or_runa
     }
     assert!(hit_total, "runaway stream should hit max_total cap");
 }
+
+#[tokio::test]
+async fn vertex_regional_endpoint_uses_region_and_falls_back_to_global_on_404_with_cache() {
+    let calls: Requests = Requests::default();
+    let calls_ref = calls.clone();
+    let router = Router::new()
+        .route(
+            "/v1/projects/fixture/locations/{loc}/publishers/google/models/{model_method}",
+            post(
+                move |axum::extract::Path((loc, model_method)): axum::extract::Path<(String, String)>,
+                      Json(body): Json<Value>| {
+                    let calls = calls_ref.clone();
+                    async move {
+                        lock(&calls).push((format!("{loc}/{model_method}"), body));
+                        if loc == "us-central1" && model_method.starts_with("gemini-4-argon:") {
+                            return Json(json!({
+                                "responseId": "reg-ok",
+                                "candidates": [{"index": 0, "content": {"parts": [{"text": "regional-ok"}]}, "finishReason": "STOP"}],
+                                "usageMetadata": {"promptTokenCount": 3000, "cachedContentTokenCount": 2500, "candidatesTokenCount": 2}
+                            }))
+                            .into_response();
+                        }
+                        if loc == "global" && model_method.starts_with("gemini-4-neon:") {
+                            return Json(json!({
+                                "responseId": "global-ok",
+                                "candidates": [{"index": 0, "content": {"parts": [{"text": "global-fallback-ok"}]}, "finishReason": "STOP"}],
+                                "usageMetadata": {"promptTokenCount": 3000, "cachedContentTokenCount": 0, "candidatesTokenCount": 2}
+                            }))
+                            .into_response();
+                        }
+                        (
+                            StatusCode::NOT_FOUND,
+                            Json(json!({"error":{"code":404,"message":"Publisher Model not found in region"}})),
+                        )
+                            .into_response()
+                    }
+                },
+            ),
+        );
+    let up_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!(
+        "http://{}/v1/projects/fixture/locations/global/endpoints/openapi",
+        up_listener.local_addr().unwrap()
+    );
+    let up_task = tokio::spawn(async move { axum::serve(up_listener, router).await.unwrap() });
+
+    let store = Arc::new(Mutex::new(Store::open_memory().unwrap()));
+    lock(&store)
+        .vault_upsert(&VaultItem {
+            id: "v".into(),
+            platform: "gemini".into(),
+            label: "fixture".into(),
+            hint: "***".into(),
+            api_endpoint: base.clone(),
+            created_at: 1,
+            updated_at: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    let settings = json!({
+        "auth": false,
+        "lan": false,
+        "channels": [{
+            "channelId": "vertex-reg",
+            "vaultId": "v",
+            "alias": "agent",
+            "source": "agent_platform",
+            "baseUrl": base,
+            "vertexLocation": "us-central1",
+            "systemProxy": false,
+            "models": ["google/gemini-4-argon", "google/gemini-4-neon", "google/gemini-4-missing"]
+        }]
+    });
+    lock(&store)
+        .set_setting(crate::gateway::CONFIG_KEY, &settings.to_string())
+        .unwrap();
+    let g = Gateway::with_credentials(store, Arc::new(FixtureCredentials), Arc::new(FixtureAccess))
+        .unwrap();
+    let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gw_url = format!(
+        "http://{}/v1/chat/completions",
+        gw_listener.local_addr().unwrap()
+    );
+    let gw_task = tokio::spawn(async move {
+        axum::serve(
+            gw_listener,
+            build_router(g).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+
+    // 1. 区域可用模型（argon）直连 us-central1，不触发回落
+    let r1: Value = client
+        .post(&gw_url)
+        .json(&json!({"model":"agent/google/gemini-4-argon","messages":[{"role":"user","content":"hi"}]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r1["choices"][0]["message"]["content"], "regional-ok");
+
+    // 2. 仅 global 开放的模型（neon）首轮遇 us-central1 404，无感回落 global
+    let r2: Value = client
+        .post(&gw_url)
+        .json(&json!({"model":"agent/google/gemini-4-neon","messages":[{"role":"user","content":"hi"}]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r2["choices"][0]["message"]["content"], "global-fallback-ok");
+
+    // 3. neon 第二轮命中短期回落缓存，直接走 global，不再多打一次 us-central1 404
+    let r3: Value = client
+        .post(&gw_url)
+        .json(&json!({"model":"agent/google/gemini-4-neon","messages":[{"role":"user","content":"next"}]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r3["choices"][0]["message"]["content"], "global-fallback-ok");
+
+    // 4. 区域与 global 均 404 的不存在模型：正常返回 404，不死循环
+    let r4 = client
+        .post(&gw_url)
+        .json(&json!({"model":"agent/google/gemini-4-missing","messages":[{"role":"user","content":"hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r4.status(), StatusCode::NOT_FOUND);
+
+    let paths: Vec<String> = lock(&calls).iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "us-central1/gemini-4-argon:generateContent",
+            "us-central1/gemini-4-neon:generateContent",
+            "global/gemini-4-neon:generateContent",
+            "global/gemini-4-neon:generateContent",
+            "us-central1/gemini-4-missing:generateContent",
+            "global/gemini-4-missing:generateContent",
+        ]
+    );
+
+    // 5. 模型探测：区域 404 的模型会补查 global，确保两个模型都出现在清单并给出清晰说明
+    let ch = Published {
+        channel_id: "probe".into(),
+        vault_id: "v".into(),
+        no_upstream_key: false,
+        source: "agent_platform".into(),
+        wire: OpenAiWire::VertexNative,
+        template: String::new(),
+        base_url: base,
+        alias: "agent".into(),
+        host: "127.0.0.1".into(),
+        models: vec![],
+        manual_models: vec![],
+        updated_at: 1,
+        allowed_models: None,
+        system_proxy: false,
+        custom_headers: BTreeMap::new(),
+        thinking_mode: Default::default(),
+        thought_policy: Default::default(),
+        safety_policy: Default::default(),
+        vertex_location: "us-central1".into(),
+        last_status: "unknown".into(),
+        last_error: None,
+        last_checked_at: None,
+    };
+    let fetched = fetch_configured_models(&client, &ch, Some(UPSTREAM_KEY))
+        .await
+        .expect("regional probe");
+    assert!(fetched.fetched.contains(&"google/gemini-4-argon".to_string()));
+    assert!(fetched.fetched.contains(&"google/gemini-4-neon".to_string()));
+    let note = fetched.probe_note.as_deref().unwrap_or("");
+    assert!(note.contains("us-central1") && note.contains("回落 global"), "note={note}");
+
+    up_task.abort();
+    gw_task.abort();
+}
+
+#[tokio::test]
+async fn vertex_prefix_stability_and_cache_attribution_end_to_end() {
+    // 4 轮对话依次模拟：首轮 -> 纯追加且高命中 -> 纯追加但副本漂移未命中 -> 中段变动被破坏
+    let turn = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let turn_ref = turn.clone();
+    let router = Router::new().route(
+        JSON_PATH,
+        post(move || {
+            let turn = turn_ref.clone();
+            async move {
+                let n = turn.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let cached = match n {
+                    0 => 0u64,
+                    1 => 56000u64,
+                    2 => 0u64, // 模拟 Vertex global 副本漂移导致未命中
+                    _ => 664u64,
+                };
+                Json(json!({
+                    "responseId": format!("t-{n}"),
+                    "candidates": [{"index": 0, "content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}],
+                    "usageMetadata": {
+                        "promptTokenCount": 60000,
+                        "cachedContentTokenCount": cached,
+                        "candidatesTokenCount": 4
+                    }
+                }))
+            }
+        }),
+    );
+    let up_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!(
+        "http://{}/v1/projects/fixture/locations/global/endpoints/openapi",
+        up_listener.local_addr().unwrap()
+    );
+    let up_task = tokio::spawn(async move { axum::serve(up_listener, router).await.unwrap() });
+
+    let store = Arc::new(Mutex::new(Store::open_memory().unwrap()));
+    lock(&store)
+        .vault_upsert(&VaultItem {
+            id: "v".into(),
+            platform: "gemini".into(),
+            label: "fixture".into(),
+            hint: "***".into(),
+            api_endpoint: base.clone(),
+            created_at: 1,
+            updated_at: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    let settings = json!({
+        "auth": false, "lan": false,
+        "channels": [{"channelId":"vertex","vaultId":"v","alias":"agent","source":"agent_platform",
+            "baseUrl":base,"systemProxy":false,"models":["google/gemini-4-hydrogen"]}]
+    });
+    lock(&store)
+        .set_setting(crate::gateway::CONFIG_KEY, &settings.to_string())
+        .unwrap();
+    let g = Gateway::with_credentials(store, Arc::new(FixtureCredentials), Arc::new(FixtureAccess))
+        .unwrap();
+    let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gw_url = format!(
+        "http://{}/v1/chat/completions",
+        gw_listener.local_addr().unwrap()
+    );
+    let gw_task = tokio::spawn({
+        let g = g.clone();
+        async move {
+            axum::serve(
+                gw_listener,
+                build_router(g).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        }
+    });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+
+    let secret_story = "PRIVATE_STORY_SENTINEL_DO_NOT_LOG";
+    let long_ctx = format!("{secret_story} ").repeat(60);
+
+    // Turn 1 (首轮)
+    let _ = client
+        .post(&gw_url)
+        .json(&json!({
+            "model": MODEL,
+            "messages": [
+                {"role":"system","content":"固定角色卡"},
+                {"role":"user","content":long_ctx},
+                {"role":"assistant","content":"首轮回复"},
+                {"role":"user","content":"继续1"}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // Turn 2 (纯追加 + 高命中)
+    let _ = client
+        .post(&gw_url)
+        .json(&json!({
+            "model": MODEL,
+            "messages": [
+                {"role":"system","content":"固定角色卡"},
+                {"role":"user","content":long_ctx},
+                {"role":"assistant","content":"首轮回复"},
+                {"role":"user","content":"继续1"},
+                {"role":"assistant","content":"二轮回复"},
+                {"role":"user","content":"继续2"}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // Turn 3 (纯追加 + 上游副本漂移 0 命中)
+    let _ = client
+        .post(&gw_url)
+        .json(&json!({
+            "model": MODEL,
+            "messages": [
+                {"role":"system","content":"固定角色卡"},
+                {"role":"user","content":long_ctx},
+                {"role":"assistant","content":"首轮回复"},
+                {"role":"user","content":"继续1"},
+                {"role":"assistant","content":"二轮回复"},
+                {"role":"user","content":"继续2"},
+                {"role":"assistant","content":"三轮回复"},
+                {"role":"user","content":"继续3"}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // Turn 4 (客户端改写 contents[1] -> 精准归因 contents[1])
+    let _ = client
+        .post(&gw_url)
+        .json(&json!({
+            "model": MODEL,
+            "messages": [
+                {"role":"system","content":"固定角色卡"},
+                {"role":"user","content":long_ctx},
+                {"role":"assistant","content":"被客户端篡改的首轮回复"},
+                {"role":"user","content":"继续1"},
+                {"role":"assistant","content":"二轮回复"},
+                {"role":"user","content":"继续2"},
+                {"role":"assistant","content":"三轮回复"},
+                {"role":"user","content":"继续3"}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let diags: Vec<GatewayDiagEntry> = lock(&g.inner).diagnostics.iter().cloned().collect();
+    assert_eq!(diags.len(), 4);
+    assert_eq!(diags[0].prefix_stable_pct, None);
+    assert_eq!(diags[0].prefix_first_diff, None);
+
+    assert!(diags[1].prefix_stable_pct.unwrap() >= 80.0);
+    assert_eq!(diags[1].prefix_first_diff, None);
+    assert!(diags[1].cache_attribution.as_deref().unwrap_or("").contains("命中"));
+
+    assert!(diags[2].prefix_stable_pct.unwrap() >= 80.0);
+    assert_eq!(diags[2].prefix_first_diff, None);
+    assert!(diags[2].cache_attribution.as_deref().unwrap_or("").contains("副本漂移"));
+
+    assert_eq!(diags[3].prefix_first_diff.as_deref(), Some("contents[1]"));
+    assert!(diags[3].cache_attribution.as_deref().unwrap_or("").contains("contents[1]"));
+
+    // 严禁保存或泄露任何消息原文
+    let serialized = serde_json::to_string(&diags).unwrap();
+    assert!(!serialized.contains(secret_story));
+
+    up_task.abort();
+    gw_task.abort();
+}

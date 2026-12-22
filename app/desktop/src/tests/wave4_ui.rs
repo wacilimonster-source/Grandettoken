@@ -105,6 +105,7 @@ fn gateway_helpers_and_all_four_tabs_render_cleanly() {
         thinking_mode: Default::default(),
         thought_policy: Default::default(),
         safety_policy: Default::default(),
+        vertex_location: String::new(),
         last_status: "ok".into(),
         last_error: None,
         last_checked_at: None,
@@ -139,6 +140,9 @@ fn gateway_helpers_and_all_four_tabs_render_cleanly() {
         completion_tokens: Some(20),
         reasoning_tokens: None,
         estimated_cost_cny: Some(0.0123),
+        prefix_stable_pct: Some(96.0),
+        prefix_first_diff: None,
+        cache_attribution: Some("前缀稳定（96.0%），上游缓存命中".into()),
         diag_note: Some("diag-hint".into()),
         error: None,
         agent: Some("Codex".into()),
@@ -150,13 +154,30 @@ fn gateway_helpers_and_all_four_tabs_render_cleanly() {
     assert!(meta.contains("结束 stop"));
     assert!(meta.contains("tok 100/20"));
     assert!(meta.contains("缓存命中 50%"));
+    assert!(meta.contains("前缀稳 96%"));
     assert!(meta.contains("脱敏 2"));
+
+    // 长上下文 0 命中且中段变动时，明确显示 0% 与首个变化位置
+    let miss_diag = GatewayDiagEntry {
+        prompt_tokens: Some(60000),
+        cached_prompt_tokens: None,
+        prefix_stable_pct: Some(12.0),
+        prefix_first_diff: Some("contents[4]".into()),
+        cache_attribution: Some("客户端前缀被破坏（首个变化 contents[4]，稳定 12.0%）".into()),
+        ..diag.clone()
+    };
+    let miss_meta = format_diag_meta(&miss_diag);
+    assert!(miss_meta.contains("缓存命中 0%"));
+    assert!(miss_meta.contains("前缀稳 12% (首变 contents[4])"));
 
     let mut gw = GatewayState::default();
     gw.lan = true;
+    gw.source = "agent_platform".into();
+    gw.wire = "vertex_native".into();
+    gw.vertex_location = "asia-southeast1".into();
     gw.publish_form_open = true;
     gw.open_channels.insert("ch1".into());
-    gw.diag_entries = vec![diag];
+    gw.diag_entries = vec![diag, miss_diag];
     gw.usage_summary = Some(GatewayUsageSummary {
         since_ts: 1_700_000_000,
         dropped_records: 3,

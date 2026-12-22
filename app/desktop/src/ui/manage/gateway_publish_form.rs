@@ -3,7 +3,7 @@
 use iced::widget::{button, column, container, row, text_input, Space};
 use iced::{Alignment, Border, Element, Length};
 use tokenscope_core::gateway::all_channel_models;
-use tokenscope_core::gateway_proto::sources::OPENAI_PRESETS;
+use tokenscope_core::gateway_proto::sources::{OPENAI_PRESETS, VERTEX_LOCATION_PRESETS};
 use tokenscope_core::store::VaultItem;
 
 use crate::gateway_state::{GatewayField, GatewayState};
@@ -234,7 +234,43 @@ pub(super) fn publish_form<'a>(
         );
 
     if g.source == "agent_platform" || g.wire == "vertex_native" {
+        let cur_loc = g.vertex_location.trim();
+        let loc_col = column![
+            text("优先区域").size(body_px(10.5, u)).color(t.tx3),
+            pick_grid_2(t, u, VERTEX_LOCATION_PRESETS, |(loc_id, label)| {
+                let active = if loc_id.is_empty() {
+                    cur_loc.is_empty() || cur_loc.eq_ignore_ascii_case("global")
+                } else {
+                    cur_loc.eq_ignore_ascii_case(loc_id)
+                };
+                (
+                    (*label).to_string(),
+                    active,
+                    Msg::GatewayField(GatewayField::VertexLocation, (*loc_id).into()),
+                    None,
+                )
+            }),
+        ]
+        .spacing(4)
+        .width(Length::Fill);
         form = form
+            .push(loc_col)
+            .push(
+                row![
+                    text("自定义区域").size(body_px(10.0, u)).color(t.tx3),
+                    text_input("留空用 global，或填如 us-west1", &g.vertex_location)
+                        .on_input(|v| Msg::GatewayField(GatewayField::VertexLocation, v))
+                        .width(Length::Fill)
+                        .style(theme::input_style(t)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .push(
+                text("区域端点可提升隐式缓存副本局部性；仅在 global 开放的模型遇 404 会自动回落 global。")
+                    .size(body_px(9.5, u))
+                    .color(t.tx4),
+            )
             .push(
                 row![
                     text("安全过滤").size(body_px(10.5, u)).color(t.tx3),
@@ -257,9 +293,9 @@ pub(super) fn publish_form<'a>(
                 .align_y(Alignment::Center),
             )
             .push(
-                text("仅对 5 类可配置安全类别生效，不覆盖客户端显式传入；PROHIBITED_CONTENT 仍由上游决定。")
+                text("仅对 5 类可配置安全类别生效，不覆盖客户端显式传入；PROHIBITED_CONTENT 仍由上游决定。Vertex 原生渠道下若频繁触发 SAFETY 拦截，秒拒不会写热缓存并导致整段对话缓存断链；长剧情/创作对话可按需设为 OFF。")
                     .size(body_px(9.5, u))
-                    .color(t.tx4),
+                    .color(if g.safety != "off" { t.warn } else { t.tx4 }),
             );
     }
 

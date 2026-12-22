@@ -197,6 +197,9 @@ pub(super) fn channels_tab<'a>(
         head = head.push(text(status_text).size(body_px(11.0, u)).color(status_color));
 
         let mut meta = format!("别名 {} · {}", ch.alias, host_of(&ch.base_url));
+        if ch.source == "agent_platform" && !ch.vertex_location.trim().is_empty() {
+            meta.push_str(&format!(" · 优先区域 {}", ch.vertex_location.trim()));
+        }
         if ch.no_upstream_key {
             meta.push_str(" · 免上游密钥");
         } else if !platform.is_empty() {

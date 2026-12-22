@@ -156,6 +156,7 @@ impl DesktopApp {
                 thinking_mode: (!g.thinking.trim().is_empty()).then(|| g.thinking.trim().to_string()),
                 thought_policy: (!g.thought.trim().is_empty()).then(|| g.thought.trim().to_string()),
                 safety_policy: (!g.safety.trim().is_empty()).then(|| g.safety.trim().to_string()),
+                vertex_location: Some(g.vertex_location.trim().to_string()),
             };
             self.gateway.busy = BUSY_SAVE.into();
             let rt = Arc::clone(&self.runtime);
@@ -184,6 +185,8 @@ impl DesktopApp {
             thinking_mode: (!g.thinking.trim().is_empty()).then(|| g.thinking.trim().to_string()),
             thought_policy: (!g.thought.trim().is_empty()).then(|| g.thought.trim().to_string()),
             safety_policy: (!g.safety.trim().is_empty()).then(|| g.safety.trim().to_string()),
+            vertex_location: (!g.vertex_location.trim().is_empty())
+                .then(|| g.vertex_location.trim().to_string()),
         };
         self.gateway.busy = BUSY_PUBLISH.into();
         let rt = Arc::clone(&self.runtime);
@@ -225,6 +228,7 @@ impl DesktopApp {
             tokenscope_core::gateway_proto::VertexSafetyPolicy::Off => "off",
         }
         .into();
+        self.gateway.vertex_location = ch.vertex_location.clone();
         self.gateway.template = ch.template.clone();
         self.gateway.manual_models = ch.manual_models.join(", ");
         self.gateway.model_whitelist = ch.allowed_models.as_ref().map(|models| models.join(", "));
@@ -262,6 +266,7 @@ impl DesktopApp {
         g.thinking = "auto".into();
         g.thought = "follow_client".into();
         g.safety = "default".into();
+        g.vertex_location.clear();
         g.save_endpoint = false;
     }
 
@@ -353,6 +358,7 @@ impl DesktopApp {
             thinking_mode: None,
             thought_policy: None,
             safety_policy: None,
+            vertex_location: None,
         };
         Task::perform(
             async move {

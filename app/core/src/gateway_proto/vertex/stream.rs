@@ -109,13 +109,13 @@ impl VertexChatStream {
             self.error("上游 Vertex SSE 数据不是 JSON", "gateway_protocol", frames);
             return;
         };
+        if let Some(usage) = chat_usage(&response["usageMetadata"]) {
+            merge_usage(&mut self.usage, usage);
+        }
         if response.get("error").is_some_and(|value| !value.is_null()) {
             self.terminal = true;
             frames.push(response);
             return;
-        }
-        if let Some(usage) = chat_usage(&response["usageMetadata"]) {
-            self.usage.extend(usage);
         }
         self.id.get_or_insert_with(|| chat_id(&response));
         let mut choices = Vec::new();
@@ -163,5 +163,29 @@ impl VertexChatStream {
             Some(code),
             None,
         ));
+    }
+}
+
+/// 合并多帧 Vertex `usageMetadata`：保留非递减的最大值，确保前序帧已收到的
+/// `cachedContentTokenCount` 不会被后续不含该字段或返回 0 的帧（如 `content_filter`/断流尾帧）覆盖。
+fn merge_usage(target: &mut Map<String, Value>, incoming: Map<String, Value>) {
+    for (key, value) in incoming {
+        match (target.get_mut(&key), value) {
+            (Some(Value::Object(existing)), Value::Object(next_obj)) => {
+                merge_usage(existing, next_obj);
+            }
+            (Some(Value::Number(existing)), Value::Number(next_num)) => {
+                if let (Some(prev), Some(next)) = (existing.as_u64(), next_num.as_u64()) {
+                    if next > prev {
+                        *existing = next_num;
+                    }
+                } else {
+                    target.insert(key, Value::Number(next_num));
+                }
+            }
+            (_, next) => {
+                target.insert(key, next);
+            }
+        }
     }
 }

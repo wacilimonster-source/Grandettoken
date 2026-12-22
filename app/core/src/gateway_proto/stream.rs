@@ -48,6 +48,15 @@ pub struct UsageDetails {
     pub reasoning_tokens: Option<u64>,
 }
 
+fn merge_usage_opt(prev: Option<u64>, next: Option<u64>) -> Option<u64> {
+    match (prev, next) {
+        (Some(p), Some(n)) => Some(p.max(n)),
+        (None, Some(n)) => Some(n),
+        (Some(p), None) => Some(p),
+        (None, None) => None,
+    }
+}
+
 pub fn extract_usage_details(usage: &Value) -> UsageDetails {
     let Some(obj) = usage.as_object() else {
         return UsageDetails::default();
@@ -376,11 +385,15 @@ impl SseStreamNormalizer {
 
     pub(crate) fn observe_usage(&mut self, usage: &Value) {
         let usage = extract_usage_details(usage);
-        self.stats.prompt_tokens = usage.prompt_tokens.or(self.stats.prompt_tokens);
-        self.stats.cached_prompt_tokens = usage.cached_prompt_tokens.or(self.stats.cached_prompt_tokens);
-        self.stats.cache_creation_tokens = usage.cache_creation_tokens.or(self.stats.cache_creation_tokens);
-        self.stats.completion_tokens = usage.completion_tokens.or(self.stats.completion_tokens);
-        self.stats.reasoning_tokens = usage.reasoning_tokens.or(self.stats.reasoning_tokens);
+        self.stats.prompt_tokens = merge_usage_opt(self.stats.prompt_tokens, usage.prompt_tokens);
+        self.stats.cached_prompt_tokens =
+            merge_usage_opt(self.stats.cached_prompt_tokens, usage.cached_prompt_tokens);
+        self.stats.cache_creation_tokens =
+            merge_usage_opt(self.stats.cache_creation_tokens, usage.cache_creation_tokens);
+        self.stats.completion_tokens =
+            merge_usage_opt(self.stats.completion_tokens, usage.completion_tokens);
+        self.stats.reasoning_tokens =
+            merge_usage_opt(self.stats.reasoning_tokens, usage.reasoning_tokens);
     }
 
     /// 上游结束（EOF），刷新事件和增量缓冲，并在必要时补 `[DONE]` 或断流错误帧。
@@ -1009,5 +1022,38 @@ mod tests {
         assert_eq!(norm.stats.cache_creation_tokens, Some(50));
         assert_eq!(norm.stats.completion_tokens, Some(300));
         assert_eq!(norm.stats.reasoning_tokens, Some(180));
+    }
+
+    #[test]
+    fn observe_usage_never_clobbers_cached_tokens_with_missing_or_zero_frame() {
+        let mut norm = SseStreamNormalizer::new("m", ThinkingMode::Auto);
+        norm.observe_usage(&json!({
+            "prompt_tokens": 50000,
+            "prompt_tokens_details": { "cached_tokens": 45000 }
+        }));
+        // 后续帧不含 prompt_tokens_details
+        norm.observe_usage(&json!({
+            "prompt_tokens": 50000,
+            "completion_tokens": 120
+        }));
+        assert_eq!(norm.stats.cached_prompt_tokens, Some(45000));
+        assert_eq!(norm.stats.completion_tokens, Some(120));
+
+        // 后续 content_filter / 尾帧显式返回 cached_tokens=0：不能覆盖已收到的 45000
+        norm.observe_usage(&json!({
+            "prompt_tokens": 50000,
+            "prompt_tokens_details": { "cached_tokens": 0 },
+            "completion_tokens": 125
+        }));
+        assert_eq!(norm.stats.cached_prompt_tokens, Some(45000));
+        assert_eq!(norm.stats.completion_tokens, Some(125));
+
+        // 首帧即 0 时仍如实记录 Some(0)
+        let mut fresh = SseStreamNormalizer::new("m", ThinkingMode::Auto);
+        fresh.observe_usage(&json!({
+            "prompt_tokens": 50000,
+            "prompt_tokens_details": { "cached_tokens": 0 }
+        }));
+        assert_eq!(fresh.stats.cached_prompt_tokens, Some(0));
     }
 }

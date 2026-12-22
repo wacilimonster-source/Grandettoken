@@ -40,11 +40,18 @@ pub(crate) fn format_diag_meta(d: &GatewayDiagEntry) -> String {
             .unwrap_or_else(|| "?".into());
         parts.push(format!("tok {pin}/{pout}"));
     }
-    if let (Some(cached), Some(prompt)) = (d.cached_prompt_tokens, d.prompt_tokens) {
-        if cached > 0 && prompt > 0 {
+    if let Some(prompt) = d.prompt_tokens.filter(|&p| p > 0) {
+        let cached = d.cached_prompt_tokens.unwrap_or(0);
+        if cached > 0 || prompt >= 1024 {
             let denom = prompt.max(cached);
             let pct = ((cached as f64 / denom as f64) * 100.0).round() as u64;
             parts.push(format!("缓存命中 {pct}%"));
+        }
+    }
+    if let Some(stable) = d.prefix_stable_pct {
+        match d.prefix_first_diff.as_deref() {
+            Some(diff) => parts.push(format!("前缀稳 {stable:.0}% (首变 {diff})")),
+            None => parts.push(format!("前缀稳 {stable:.0}%")),
         }
     }
     if d.masked_count > 0 {
@@ -105,6 +112,14 @@ pub(super) fn diag_card<'a>(t: Tokens, u: f32, entries: &'a [GatewayDiagEntry]) 
                 .color(if ok { t.tx2 } else { t.bad }),
         ]
         .spacing(2);
+        if let Some(attr) = d.cache_attribution.as_deref().filter(|s| !s.is_empty()) {
+            let color = if attr.contains("被破坏") || attr.contains("未命中") || attr.contains("安全拦截") {
+                t.warn
+            } else {
+                t.tx3
+            };
+            line = line.push(text(attr).size(body_px(9.5, u)).color(color));
+        }
         if !d.transforms.is_empty() {
             line = line.push(
                 text(format!("转换：{}", d.transforms.join(", ")))

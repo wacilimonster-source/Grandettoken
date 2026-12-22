@@ -178,11 +178,12 @@ pub(super) async fn execute_dispatched(
     let mut guard = DiagnosticGuard::new(g, &channel, requested_model, stream, started);
     guard.set_context(&upstream_model, masked_count, protocol);
 
-    let (upstream, transforms, requested_stream, include_usage, expected_choices, sensitive) =
-        match send_upstream_with_repair(g, &channel, &upstream_model, data).await {
-            UpstreamReady::Ok { resp, transforms, requested_stream, include_usage, expected_choices, sensitive } =>
-                (resp, transforms, requested_stream, include_usage, expected_choices, sensitive),
-            UpstreamReady::Err { status, message, code, retry_after, transforms } => {
+    let (upstream, transforms, requested_stream, include_usage, expected_choices, sensitive, prefix_cmp) =
+        match send_upstream_with_repair(g, &channel, &upstream_model, data, true).await {
+            UpstreamReady::Ok { resp, transforms, requested_stream, include_usage, expected_choices, sensitive, prefix_cmp } =>
+                (resp, transforms, requested_stream, include_usage, expected_choices, sensitive, prefix_cmp),
+            UpstreamReady::Err { status, message, code, retry_after, transforms, prefix_cmp } => {
+                guard.set_prefix(&prefix_cmp);
                 guard.finish_error(status.as_u16(), transforms, &message);
                 let err_type = if matches!(code.as_deref(), Some("responses_conversion" | "vertex_conversion")) {
                     "invalid_request_error"
@@ -192,6 +193,7 @@ pub(super) async fn execute_dispatched(
                 return Err(DispatchError { status, message, code, err_type, param: None, retry_after });
             }
         };
+    guard.set_prefix(&prefix_cmp);
     let is_sse = responses::upstream_is_sse(upstream.headers(), requested_stream);
     guard.update(&transforms, is_sse || requested_stream);
     if is_sse {
@@ -278,6 +280,9 @@ pub(super) async fn execute_dispatched(
         completion_tokens: usage.completion_tokens,
         reasoning_tokens: usage.reasoning_tokens,
         estimated_cost_cny: None,
+        prefix_stable_pct: prefix_cmp.stable_pct,
+        prefix_first_diff: prefix_cmp.first_diff,
+        cache_attribution: None,
         diag_note,
         error: None,
     });

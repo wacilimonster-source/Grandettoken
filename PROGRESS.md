@@ -1218,3 +1218,11 @@
 - 在 OpenAI Chat Completions 兼容层（`app/core/src/gateway_proto/request.rs`）新增 `is_gemini_thinking_level_model`，覆盖 `gemini-3*`、`gemini-4*`、`gemini-helium` 及 `gemini-helium-*`，补齐采样参数清理、`supports_thinking` 以及 `minimal` / `low` / `medium` / `high` / `xhigh` / `none` 放行与单测（保持 `is_thinking_only` 仅限 `gemini-4-hydrogen`）。
 - 在 Vertex 原生请求转换（`app/core/src/gateway_proto/vertex/request.rs`）的 `set_effort` 中支持 `gemini-helium` 的 `MINIMAL` 与 `XHIGH` 等级映射，并补充五档单测（`app/core/src/gateway_proto/vertex/tests.rs`）。
 - 版本号同步至桌面 `0.4.14`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-22 v0.4.15 本地模型网关 Vertex 区域端点自动回落、前缀稳定度缓存归因与流式 usage 防覆盖
+
+- 【P0 实测】本机 Agent Platform 渠道（API Key 鉴权）实测 `gemini-4-hydrogen` / `gemini-4-neon` / `gemini-4-argon` / `gemini-3.1-pro-preview` / `gemini-3.8-flash` / `gemini-2.5-flash` 调用 Vertex 原生 `cachedContents` 接口（`global`/`us-central1`/`asia-southeast1`、`v1`/`v1beta1`、`x-goog-api-key`/`?key=`）一律返回 HTTP 401（要求 OAuth2 凭据），不引入无效 API Key 显式缓存开关，保留客户端 `cachedContent` 透传；实测报告归档至 `docs/report/vertex-cache-feasibility-2026-12-22.md`。
+- 【P1 区域端点与自动回落】Agent Platform 渠道新增 `vertexLocation` 优先区域配置（桌面表单提供两列常用区域预设芯片与自定义输入，卡片展示优先区域）：区域端点提升隐式缓存副本局部性，对仅在 `global` 开放的模型遇 404 自动单次无感回落 `global` 并按 `(channel_id, location, model)` 短期缓存 30 分钟（配置变更自动清空）；区域模型探测同步补查 `global` 并明示直连与回落数量。
+- 【P2 前缀稳定度与缓存归因】新增内存有界分段哈希追踪器（`app/core/src/gateway/http/prefix_cache_diag.rs`），按 `(channel_id, upstream_model)` 仅记录 `systemInstruction`/`tools`/`contents[0..k]` 的 SHA-256 与估算字节长度（严禁保存或记录任何消息原文），在诊断列表与 `diag.log` 中展示前缀稳定占比、首个变化段（如 `contents[4]`）、长上下文缓存命中率（含 0% 显式展示）及归因结论，一眼区分客户端前缀破坏、上游副本漂移与安全拦截断链。
+- 【核对项】升级 Agent Platform 安全过滤 UI 提示（说明频繁 `SAFETY` 秒拒会导致热缓存断链，可按需切至 `OFF`）；加固 `vertex/stream.rs` 与 `gateway_proto/stream.rs` 的 `usageMetadata` 多帧合并为字段级非递减最大值合并，确保前序帧已收到的 `cachedContentTokenCount` 不被后续 `content_filter` / 提前断流尾帧覆盖或丢失。
+- 补齐区域改写、404 自动回落与缓存、前缀稳定度与零原文泄露、多帧 usage 防覆盖与桌面 UI 回归测试，全量门禁与四 crate 单测零告警通过；版本号同步至桌面 `0.4.15`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。

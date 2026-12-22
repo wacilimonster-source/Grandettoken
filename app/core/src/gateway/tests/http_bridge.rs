@@ -82,6 +82,7 @@ async fn http_router_bridges_chat_clients_to_a_responses_only_upstream() {
             thinking_mode: ThinkingMode::Auto,
             thought_policy: ThoughtRequestPolicy::FollowClient,
             safety_policy: Default::default(),
+            vertex_location: String::new(),
             last_status: "ok".into(),
             last_error: None,
             last_checked_at: Some(1),

@@ -46,6 +46,8 @@ pub struct PublishInput {
     pub thought_policy: Option<String>,
     #[serde(default)]
     pub safety_policy: Option<String>,
+    #[serde(default)]
+    pub vertex_location: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -78,6 +80,8 @@ pub struct UpdateInput {
     pub thought_policy: Option<String>,
     #[serde(default)]
     pub safety_policy: Option<String>,
+    #[serde(default)]
+    pub vertex_location: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -380,6 +384,7 @@ impl AppRuntime {
             thinking_mode: None,
             thought_policy: None,
             safety_policy: None,
+            vertex_location: None,
         })
         .await?;
         self.gateway_status()

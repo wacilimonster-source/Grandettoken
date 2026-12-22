@@ -5,7 +5,10 @@
 //! 200 = 该密钥/项目可用，404 = 不存在或无权，其余按「未知」保留，避免瞬时故障误删模型。
 
 use super::*;
-use crate::gateway_proto::sources::{vertex_models_root, AGENT_PLATFORM_PRESET_MODELS};
+use crate::gateway_proto::sources::{
+    vertex_global_fallback_url, vertex_models_root, vertex_url_location,
+    AGENT_PLATFORM_PRESET_MODELS,
+};
 
 /// Agent Platform 用 `countTokens` 探测内置候选模型的可用性：
 /// 单请求 5s、并发 8、整轮 12s 封顶，网络异常时尽快退回内置全量清单。
@@ -106,7 +109,39 @@ pub(super) async fn fetch_agent_platform_models(
     };
 
     if let Some(root) = vertex_models_root(base_url) {
-        let states = probe_agent_platform_models(client, &root, &hdrs, AGENT_PLATFORM_PRESET_MODELS).await;
+        let mut states =
+            probe_agent_platform_models(client, &root, &hdrs, AGENT_PLATFORM_PRESET_MODELS).await;
+        let regional_available = states
+            .iter()
+            .filter(|(_, state)| *state == AgentProbeState::Available)
+            .count();
+        let mut fallback_available = 0usize;
+        if let Some(global_root) = vertex_global_fallback_url(base_url)
+            .as_deref()
+            .and_then(vertex_models_root)
+        {
+            let missing_models: Vec<&str> = states
+                .iter()
+                .filter(|(_, state)| *state == AgentProbeState::Missing)
+                .map(|(model, _)| model.as_str())
+                .collect();
+            if !missing_models.is_empty() {
+                let global_states =
+                    probe_agent_platform_models(client, &global_root, &hdrs, &missing_models).await;
+                let global_map: std::collections::HashMap<String, AgentProbeState> =
+                    global_states.into_iter().collect();
+                for (model, state) in &mut states {
+                    if *state == AgentProbeState::Missing {
+                        if let Some(&gstate) = global_map.get(model) {
+                            if gstate == AgentProbeState::Available {
+                                fallback_available += 1;
+                            }
+                            *state = gstate;
+                        }
+                    }
+                }
+            }
+        }
         let available = states
             .iter()
             .filter(|(_, state)| *state == AgentProbeState::Available)
@@ -126,12 +161,23 @@ pub(super) async fn fetch_agent_platform_models(
             .filter(|(_, state)| *state != AgentProbeState::Missing)
             .map(|(model, _)| model.to_string())
             .collect();
+        let mut notes = Vec::new();
+        if let Some(loc) = vertex_url_location(base_url).filter(|l| !l.eq_ignore_ascii_case("global")) {
+            if fallback_available > 0 {
+                notes.push(format!(
+                    "优先区域 {loc} 直连 {regional_available} 个模型，{fallback_available} 个全局/预览模型将自动回落 global"
+                ));
+            } else if regional_available > 0 {
+                notes.push(format!("优先区域 {loc} 已直连 {regional_available} 个模型"));
+            }
+        }
+        if unknown > 0 {
+            notes.push(format!("已按账号校验可用模型；{unknown} 个模型可用性未能确认，已一并保留"));
+        }
         return Ok(ModelFetchResult {
             fetched,
             host,
-            probe_note: (unknown > 0).then(|| {
-                format!("已按账号校验可用模型；{unknown} 个模型可用性未能确认，已一并保留")
-            }),
+            probe_note: (!notes.is_empty()).then(|| notes.join("；")),
         });
     }
 

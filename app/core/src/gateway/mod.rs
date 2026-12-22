@@ -61,6 +61,8 @@ pub struct Published {
     pub thought_policy: ThoughtRequestPolicy,
     #[serde(default)]
     pub safety_policy: VertexSafetyPolicy,
+    #[serde(default)]
+    pub vertex_location: String,
     #[serde(default = "default_last_status")]
     pub last_status: String,
     #[serde(default)]
@@ -131,6 +133,12 @@ impl Published {
         let h = host_of_url(&self.base_url);
         if !h.is_empty() && self.host != h {
             self.host = h;
+            changed = true;
+        }
+        let normalized_loc = crate::gateway_proto::sources::normalize_vertex_location(&self.vertex_location)
+            .unwrap_or_default();
+        if self.vertex_location != normalized_loc {
+            self.vertex_location = normalized_loc;
             changed = true;
         }
         changed
@@ -213,6 +221,8 @@ pub struct Inner {
     pub sync_tasks: BTreeMap<String, (u64, bool, Option<String>)>,
     pub next_sync_id: u64,
     pub mask_store: StickyMaskStore,
+    pub vertex_region_fallbacks: self::http::vertex_region::VertexRegionFallbackCache,
+    pub prefix_tracker: self::http::prefix_cache_diag::PrefixStabilityTracker,
 }
 
 #[derive(Clone)]
@@ -282,6 +292,8 @@ impl Gateway {
                 sync_tasks: BTreeMap::new(),
                 next_sync_id: 1,
                 mask_store: StickyMaskStore::default(),
+                vertex_region_fallbacks: Default::default(),
+                prefix_tracker: Default::default(),
             })),
             clients: Arc::new(clients),
             lifecycle: Arc::new(tokio::sync::Mutex::new(())),
@@ -313,6 +325,7 @@ impl Gateway {
         lock(&self.store).vault_metadata_and_setting(CONFIG_KEY, &serde_json::to_string(&next).map_err(|e| e.to_string())?, vault_version, endpoint)?;
         inner.config_revision = inner.config_revision.wrapping_add(1);
         inner.settings = next;
+        inner.vertex_region_fallbacks = Default::default();
         Ok(())
     }
 
@@ -320,6 +333,7 @@ impl Gateway {
         self.save(&next)?;
         inner.config_revision = inner.config_revision.wrapping_add(1);
         inner.settings = next;
+        inner.vertex_region_fallbacks = Default::default();
         Ok(())
     }
 
@@ -364,9 +378,27 @@ impl Gateway {
         if entry.agent.is_none() {
             entry.agent = self::http::REQ_AGENT.try_with(|a| *a).ok().flatten().map(String::from);
         }
+        if entry.cache_attribution.is_none() {
+            entry.cache_attribution = self::http::prefix_cache_diag::attribute_cache_outcome(
+                entry.status,
+                entry.finish_reason.as_deref(),
+                entry.prompt_tokens,
+                entry.cached_prompt_tokens,
+                entry.prefix_stable_pct,
+                entry.prefix_first_diff.as_deref(),
+            );
+        }
+        let log_cache_diag = self::http::prefix_cache_diag::should_log_cache_diag(
+            entry.status,
+            entry.prompt_tokens,
+            entry.cached_prompt_tokens,
+            entry.prefix_stable_pct,
+            entry.prefix_first_diff.as_deref(),
+        );
         let log_line = (entry.status >= 400
             || entry.error.is_some()
             || entry.diag_note.is_some()
+            || log_cache_diag
             || (entry.thinking_chars == 0
                 && entry.content_chars == 0
                 && entry.refusal_chars == 0
@@ -392,6 +424,19 @@ impl Gateway {
                 }
                 if let Some(ref fr) = entry.finish_reason {
                     parts.push(format!("finish={fr}"));
+                }
+                if let Some(prompt) = entry.prompt_tokens {
+                    let cached = entry.cached_prompt_tokens.unwrap_or(0);
+                    parts.push(format!("cached={cached}/{prompt}"));
+                }
+                if let Some(stable) = entry.prefix_stable_pct {
+                    match entry.prefix_first_diff.as_deref() {
+                        Some(diff) => parts.push(format!("prefix={stable:.1}% diff={diff}")),
+                        None => parts.push(format!("prefix={stable:.1}% diff=none")),
+                    }
+                }
+                if let Some(ref attr) = entry.cache_attribution {
+                    parts.push(format!("cache_attr={attr}"));
                 }
                 if let Some(ref note) = entry.diag_note {
                     parts.push(format!("note={note}"));

@@ -8,8 +8,48 @@ use std::collections::BTreeMap;
 pub const AGENT_PLATFORM_DEFAULT_BASE_URL: &str =
     "https://aiplatform.googleapis.com/v1/projects/project-11ce9e7c-f85d-4842-951/locations/global/endpoints/openapi";
 
-/// 官方 Vertex 兼容地址与原生模型方法共享项目、区域和 API 版本。
-pub(crate) fn vertex_models_root(base_url: &str) -> Option<String> {
+/// Agent Platform 常用 Vertex 优先区域预设（空/global 表示默认全球端点）。
+pub const VERTEX_LOCATION_PRESETS: &[(&str, &str)] = &[
+    ("", "global（默认）"),
+    ("us-central1", "us-central1"),
+    ("us-east4", "us-east4"),
+    ("europe-west4", "europe-west4"),
+    ("asia-northeast1", "asia-northeast1"),
+    ("asia-southeast1", "asia-southeast1"),
+];
+
+/// 校验并规范化 Vertex 优先区域：留空或 `global` 统一归一为空串（沿用默认/地址内区域）；
+/// 区域名仅允许小写 ASCII 字母、数字与连字符（1..=32 字，首尾为字母或数字）。
+pub fn normalize_vertex_location(raw: &str) -> Result<String, String> {
+    let loc = raw.trim().to_ascii_lowercase();
+    if loc.is_empty() || loc == "global" {
+        return Ok(String::new());
+    }
+    let valid = loc.len() <= 32
+        && loc
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && loc.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && loc.bytes().last().is_some_and(|b| b.is_ascii_alphanumeric());
+    if !valid {
+        return Err(
+            "Vertex 优先区域格式无效（请填写如 us-central1 / asia-southeast1 或留空使用 global）"
+                .into(),
+        );
+    }
+    Ok(loc)
+}
+
+struct VertexOpenApiParts {
+    origin: String,
+    version: String,
+    project: String,
+    location: String,
+    #[allow(dead_code)]
+    loopback_fixture: bool,
+}
+
+fn parse_vertex_openapi_url(base_url: &str) -> Option<VertexOpenApiParts> {
     let url = reqwest::Url::parse(base_url).ok()?;
     let segments: Vec<_> = url.path().trim_matches('/').split('/').collect();
     let [version, "projects", project, "locations", location, "endpoints", "openapi"] =
@@ -18,21 +58,93 @@ pub(crate) fn vertex_models_root(base_url: &str) -> Option<String> {
         return None;
     };
     let host = url.host_str()?;
-    let official = url.scheme() == "https" && url.port().is_none()
+    let official_https = url.scheme() == "https"
+        && url.port().is_none()
         && (host == "aiplatform.googleapis.com"
             || host.strip_suffix("-aiplatform.googleapis.com") == Some(*location));
     #[cfg(test)]
     // The wire integration fixture uses the real HTTP listener without a live Google key.
-    let official = official || (url.scheme() == "http" && host == "127.0.0.1");
-    let valid_segment = |value: &str| !value.is_empty()
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    if !official || !matches!(*version, "v1" | "v1beta1")
-        || !valid_segment(project) || !valid_segment(location)
-        || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+    let loopback_fixture = url.scheme() == "http" && host == "127.0.0.1";
+    #[cfg(not(test))]
+    let loopback_fixture = false;
+    let valid_segment = |value: &str| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    if !(official_https || loopback_fixture)
+        || !matches!(*version, "v1" | "v1beta1")
+        || !valid_segment(project)
+        || !valid_segment(location)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
     {
         return None;
     }
-    Some(format!("{}/{version}/projects/{project}/locations/{location}/publishers/google/models", url.origin().ascii_serialization()))
+    Some(VertexOpenApiParts {
+        origin: url.origin().ascii_serialization(),
+        version: (*version).to_string(),
+        project: (*project).to_string(),
+        location: (*location).to_string(),
+        loopback_fixture,
+    })
+}
+
+/// 官方 Vertex 兼容地址与原生模型方法共享项目、区域和 API 版本。
+pub(crate) fn vertex_models_root(base_url: &str) -> Option<String> {
+    let p = parse_vertex_openapi_url(base_url)?;
+    Some(format!(
+        "{}/{}/projects/{}/locations/{}/publishers/google/models",
+        p.origin, p.version, p.project, p.location
+    ))
+}
+
+/// 提取官方 Vertex 地址中的当前区域名（如 `global`、`us-central1`）。
+pub fn vertex_url_location(base_url: &str) -> Option<String> {
+    parse_vertex_openapi_url(base_url).map(|p| p.location)
+}
+
+/// 将官方 Vertex OpenAPI Base URL 改写到目标区域（同步调整主机名与 `/locations/<loc>/`）。
+pub fn vertex_base_url_for_location(base_url: &str, location: &str) -> Option<String> {
+    let p = parse_vertex_openapi_url(base_url)?;
+    let target = normalize_vertex_location(location).ok()?;
+    let loc = if target.is_empty() {
+        "global"
+    } else {
+        target.as_str()
+    };
+    let origin = if p.loopback_fixture {
+        p.origin
+    } else if loc == "global" {
+        "https://aiplatform.googleapis.com".to_string()
+    } else {
+        format!("https://{loc}-aiplatform.googleapis.com")
+    };
+    Some(format!(
+        "{origin}/{}/projects/{}/locations/{loc}/endpoints/openapi",
+        p.version, p.project
+    ))
+}
+
+/// 结合渠道配置的 `preferred_location` 计算实际发往 Vertex 的 Base URL。
+pub fn effective_vertex_base_url(base_url: &str, preferred_location: &str) -> String {
+    let loc = preferred_location.trim();
+    if loc.is_empty() {
+        return base_url.to_string();
+    }
+    vertex_base_url_for_location(base_url, loc).unwrap_or_else(|| base_url.to_string())
+}
+
+/// 若当前 Vertex Base URL 指向非 `global` 区域，返回其对应的 `global` 回落地址；否则返回 `None`。
+pub fn vertex_global_fallback_url(base_url: &str) -> Option<String> {
+    let p = parse_vertex_openapi_url(base_url)?;
+    if p.location.eq_ignore_ascii_case("global") {
+        return None;
+    }
+    vertex_base_url_for_location(base_url, "global")
 }
 
 /// Agent Platform 内置 Gemini 对话模型清单（2026-12-19 官方目录）。
@@ -486,5 +598,37 @@ mod tests {
         let (kind, _, url) = resolve_source_defaults("agent_platform", "", "").unwrap();
         assert_eq!(kind, GatewaySourceKind::AgentPlatform);
         assert_eq!(url, AGENT_PLATFORM_DEFAULT_BASE_URL);
+    }
+
+    #[test]
+    fn vertex_location_normalization_and_url_rewriting() {
+        assert_eq!(normalize_vertex_location("").unwrap(), "");
+        assert_eq!(normalize_vertex_location("  GLOBAL ").unwrap(), "");
+        assert_eq!(normalize_vertex_location(" US-Central1 ").unwrap(), "us-central1");
+        assert_eq!(normalize_vertex_location("asia-southeast1").unwrap(), "asia-southeast1");
+        for bad in ["-us", "us-", "us/central", "us..central", "us central", "a".repeat(33).as_str()] {
+            assert!(normalize_vertex_location(bad).is_err(), "should reject {bad}");
+        }
+
+        let global = AGENT_PLATFORM_DEFAULT_BASE_URL;
+        assert_eq!(vertex_url_location(global).as_deref(), Some("global"));
+        assert_eq!(vertex_global_fallback_url(global), None);
+
+        let regional = effective_vertex_base_url(global, "asia-southeast1");
+        assert_eq!(
+            regional,
+            "https://asia-southeast1-aiplatform.googleapis.com/v1/projects/project-11ce9e7c-f85d-4842-951/locations/asia-southeast1/endpoints/openapi"
+        );
+        assert_eq!(vertex_url_location(&regional).as_deref(), Some("asia-southeast1"));
+        assert_eq!(vertex_global_fallback_url(&regional).as_deref(), Some(global));
+        assert_eq!(
+            vertex_models_root(&regional).as_deref(),
+            Some("https://asia-southeast1-aiplatform.googleapis.com/v1/projects/project-11ce9e7c-f85d-4842-951/locations/asia-southeast1/publishers/google/models")
+        );
+
+        // 自定义非官方地址不被误改写
+        let custom = "https://proxy.example.com/v1";
+        assert_eq!(effective_vertex_base_url(custom, "us-central1"), custom);
+        assert_eq!(vertex_global_fallback_url(custom), None);
     }
 }

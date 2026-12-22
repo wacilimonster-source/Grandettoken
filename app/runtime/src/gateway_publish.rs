@@ -4,8 +4,9 @@
 use tokenscope_core::gateway::http::{dedupe_nonempty, fetch_configured_models, now_unix};
 use tokenscope_core::gateway::{all_channel_models, lock as gw_lock, Published};
 use tokenscope_core::gateway_proto::{
-    error::redact_secrets, sources::resolve_source_defaults, GatewaySourceKind, OpenAiWire,
-    ThinkingMode, ThoughtRequestPolicy, VertexSafetyPolicy,
+    error::redact_secrets,
+    sources::{normalize_vertex_location, resolve_source_defaults},
+    GatewaySourceKind, OpenAiWire, ThinkingMode, ThoughtRequestPolicy, VertexSafetyPolicy,
 };
 
 use crate::gateway_svc::{read_key, GatewayStatus, PublishInput, UpdateInput};
@@ -96,6 +97,17 @@ impl AppRuntime {
             .map(VertexSafetyPolicy::parse)
             .or_else(|| existing.as_ref().map(|c| c.safety_policy))
             .unwrap_or_default();
+        let vertex_location = if kind == GatewaySourceKind::AgentPlatform {
+            match input.vertex_location.as_deref() {
+                Some(raw) => normalize_vertex_location(raw)?,
+                None => existing
+                    .as_ref()
+                    .map(|c| c.vertex_location.clone())
+                    .unwrap_or_default(),
+            }
+        } else {
+            String::new()
+        };
         let custom_headers = input
             .custom_headers
             .or_else(|| existing.as_ref().map(|c| c.custom_headers.clone()))
@@ -156,6 +168,7 @@ impl AppRuntime {
             thinking_mode,
             thought_policy,
             safety_policy,
+            vertex_location,
             last_status: "ok".into(),
             last_error: None,
             last_checked_at: Some(now_unix()),
@@ -287,6 +300,13 @@ impl AppRuntime {
         }
         if let Some(policy) = input.safety_policy.as_deref() {
             channel.safety_policy = VertexSafetyPolicy::parse(policy);
+        }
+        if let Some(loc) = input.vertex_location.as_deref() {
+            channel.vertex_location = if channel.kind() == GatewaySourceKind::AgentPlatform {
+                normalize_vertex_location(loc)?
+            } else {
+                String::new()
+            };
         }
         validate_channel_form(
             channel.kind(),

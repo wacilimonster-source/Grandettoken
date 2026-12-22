@@ -328,6 +328,7 @@ fn publish_settings_failure_rolls_back_endpoint_and_retry_commits_only_metadata(
             thinking_mode: ThinkingMode::Auto,
             thought_policy: ThoughtRequestPolicy::FollowClient,
             safety_policy: Default::default(),
+            vertex_location: String::new(),
             last_status: "ok".into(),
             last_error: None,
             last_checked_at: Some(10),

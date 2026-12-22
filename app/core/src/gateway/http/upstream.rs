@@ -9,30 +9,42 @@ use serde_json::{json, Value};
 
 const DSH_CONTINUATION_PROMPT: &str = "Continue.";
 
+#[cfg(test)]
 pub(super) fn prepare_request(
     channel: &Published,
     model: &str,
     stream: bool,
     body: &mut Value,
 ) -> Result<(String, Vec<String>), String> {
+    prepare_request_with_base(channel, &channel.base_url, model, stream, body)
+}
+
+pub(super) fn prepare_request_with_base(
+    channel: &Published,
+    effective_base_url: &str,
+    model: &str,
+    stream: bool,
+    body: &mut Value,
+) -> Result<(String, Vec<String>), String> {
     let agent = super::REQ_AGENT.try_with(|a| *a).ok().flatten();
-    prepare_request_for_agent(channel, model, stream, body, agent)
+    prepare_request_for_agent(channel, effective_base_url, model, stream, body, agent)
 }
 
 fn prepare_request_for_agent(
     channel: &Published,
+    effective_base_url: &str,
     model: &str,
     stream: bool,
     body: &mut Value,
     agent: Option<&str>,
 ) -> Result<(String, Vec<String>), String> {
     let kind = channel.kind();
-    channel.wire.validate_channel(kind, &channel.base_url)?;
-    let url = channel.wire.request_url(&channel.base_url, model, stream)?;
+    channel.wire.validate_channel(kind, effective_base_url)?;
+    let url = channel.wire.request_url(effective_base_url, model, stream)?;
     let mut transforms = match channel.wire {
         OpenAiWire::ChatCompletions => prepare_upstream_body_with_safety(
             kind,
-            &channel.base_url,
+            effective_base_url,
             model,
             channel.thought_policy,
             channel.safety_policy,
@@ -46,7 +58,7 @@ fn prepare_request_for_agent(
         }
         OpenAiWire::VertexNative => vertex::from_chat_request(
             body,
-            &channel.base_url,
+            effective_base_url,
             model,
             channel.thought_policy,
             channel.safety_policy,
@@ -194,7 +206,7 @@ mod tests {
             ]
         });
         let (_, transforms) =
-            prepare_request_for_agent(&ch, "google/gemini-4-neon", false, &mut body, Some("dsh"))
+            prepare_request_for_agent(&ch, &ch.base_url, "google/gemini-4-neon", false, &mut body, Some("dsh"))
                 .expect("prepare succeeds");
         let contents = body["contents"].as_array().unwrap();
         assert_eq!(contents.len(), 3);
@@ -217,7 +229,7 @@ mod tests {
             ]
         });
         let (_, transforms) =
-            prepare_request_for_agent(&ch, "google/gemini-4-neon", false, &mut body, Some("dsh"))
+            prepare_request_for_agent(&ch, &ch.base_url, "google/gemini-4-neon", false, &mut body, Some("dsh"))
                 .expect("prepare succeeds");
         let contents = body["contents"].as_array().unwrap();
         assert_eq!(contents.last().unwrap()["role"], "user");
@@ -238,7 +250,7 @@ mod tests {
             ]
         });
         let (_, transforms) =
-            prepare_request_for_agent(&ch, "google/gemini-4-neon", false, &mut body, Some("dsh"))
+            prepare_request_for_agent(&ch, &ch.base_url, "google/gemini-4-neon", false, &mut body, Some("dsh"))
                 .expect("prepare succeeds");
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 3);
@@ -262,7 +274,7 @@ mod tests {
             ]
         });
         let (_, transforms) =
-            prepare_request_for_agent(&ch, "google/gemini-4-neon", false, &mut body, Some("dsh"))
+            prepare_request_for_agent(&ch, &ch.base_url, "google/gemini-4-neon", false, &mut body, Some("dsh"))
                 .expect("prepare succeeds");
         assert_eq!(body["messages"].as_array().unwrap().len(), 2);
         assert!(!transforms.iter().any(|t| t.starts_with("append:user_turn")));
@@ -280,7 +292,7 @@ mod tests {
                 ]
             });
             let (_, transforms) =
-                prepare_request_for_agent(&ch, "google/gemini-4-neon", false, &mut body, agent)
+                prepare_request_for_agent(&ch, &ch.base_url, "google/gemini-4-neon", false, &mut body, agent)
                     .expect("prepare succeeds");
             assert_eq!(body["contents"].as_array().unwrap().last().unwrap()["role"], "model");
             assert!(!transforms.iter().any(|t| t.starts_with("append:user_turn")));
@@ -295,7 +307,7 @@ mod tests {
             ]
         });
         let (_, transforms) =
-            prepare_request_for_agent(&compat, "deepseek-chat", false, &mut body, Some("dsh"))
+            prepare_request_for_agent(&compat, &compat.base_url, "deepseek-chat", false, &mut body, Some("dsh"))
                 .expect("prepare succeeds");
         assert_eq!(body["messages"].as_array().unwrap().len(), 2);
         assert!(!transforms.iter().any(|t| t.starts_with("append:user_turn")));
@@ -309,7 +321,7 @@ mod tests {
             ]
         });
         let (_, transforms) =
-            prepare_request_for_agent(&ch, "google/gemini-4-neon", false, &mut normal, Some("dsh"))
+            prepare_request_for_agent(&ch, &ch.base_url, "google/gemini-4-neon", false, &mut normal, Some("dsh"))
                 .expect("prepare succeeds");
         assert_eq!(normal["contents"].as_array().unwrap().len(), 3);
         assert!(!transforms.iter().any(|t| t.starts_with("append:user_turn")));

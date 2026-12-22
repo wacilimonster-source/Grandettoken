@@ -344,3 +344,63 @@ fn gemini_helium_maps_all_five_thinking_levels_in_vertex_native() {
         );
     }
 }
+
+#[test]
+fn vertex_stream_preserves_cached_tokens_across_content_filter_zero_and_early_eof() {
+    // 1. 前序帧含 cachedContentTokenCount，后续 SAFETY 拦截帧不含该字段：不能丢失
+    let mut s1 = VertexChatStream::new(MODEL, true);
+    let _ = s1.push_bytes(
+        concat!(
+            "data: {\"responseId\":\"u1\",\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"先想\",\"thought\":true}]}}],\"usageMetadata\":{\"promptTokenCount\":60000,\"cachedContentTokenCount\":54000,\"thoughtsTokenCount\":20}}\n\n",
+            "data: {\"candidates\":[{\"index\":0,\"finishReason\":\"SAFETY\"}],\"usageMetadata\":{\"promptTokenCount\":60000,\"candidatesTokenCount\":5,\"totalTokenCount\":60025}}\n\n"
+        )
+        .as_bytes(),
+    );
+    let tail1 = s1.finish();
+    let usage1 = s1.usage().expect("usage1");
+    assert_eq!(usage1.pointer("/prompt_tokens_details/cached_tokens"), Some(&json!(54000)));
+    assert_eq!(usage1["prompt_tokens"], json!(60000));
+    assert_eq!(usage1.pointer("/completion_tokens_details/reasoning_tokens"), Some(&json!(20)));
+    assert_eq!(
+        tail1.last().unwrap().pointer("/usage/prompt_tokens_details/cached_tokens"),
+        Some(&json!(54000))
+    );
+
+    // 2. 后续 content_filter 帧显式发送 cachedContentTokenCount=0：不能覆盖已收到的 54000
+    let mut s2 = VertexChatStream::new(MODEL, true);
+    let _ = s2.push_bytes(
+        concat!(
+            "data: {\"responseId\":\"u2\",\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"部分\"}]}}],\"usageMetadata\":{\"promptTokenCount\":60000,\"cachedContentTokenCount\":54000}}\n\n",
+            "data: {\"candidates\":[{\"index\":0,\"finishReason\":\"SAFETY\"}],\"usageMetadata\":{\"promptTokenCount\":60000,\"cachedContentTokenCount\":0,\"candidatesTokenCount\":3}}\n\n"
+        )
+        .as_bytes(),
+    );
+    let _ = s2.finish();
+    let usage2 = s2.usage().expect("usage2");
+    assert_eq!(usage2.pointer("/prompt_tokens_details/cached_tokens"), Some(&json!(54000)));
+
+    // 3. 提前断流（无 finishReason 直接 EOF）与中途上游 error 帧：均保留已收到的 cachedContentTokenCount
+    let mut s3 = VertexChatStream::new(MODEL, false);
+    let _ = s3.push_bytes(
+        b"data: {\"responseId\":\"u3\",\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"half\"}]}}],\"usageMetadata\":{\"promptTokenCount\":40000,\"cachedContentTokenCount\":36000}}\n\n",
+    );
+    let _ = s3.finish();
+    assert_eq!(
+        s3.usage().unwrap().pointer("/prompt_tokens_details/cached_tokens"),
+        Some(&json!(36000))
+    );
+
+    let mut s4 = VertexChatStream::new(MODEL, false);
+    let _ = s4.push_bytes(
+        concat!(
+            "data: {\"responseId\":\"u4\",\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"ok\"}]}}],\"usageMetadata\":{\"promptTokenCount\":40000,\"cachedContentTokenCount\":35000}}\n\n",
+            "data: {\"error\":{\"code\":500,\"message\":\"internal\"},\"usageMetadata\":{\"promptTokenCount\":40000,\"cachedContentTokenCount\":0}}\n\n"
+        )
+        .as_bytes(),
+    );
+    let _ = s4.finish();
+    assert_eq!(
+        s4.usage().unwrap().pointer("/prompt_tokens_details/cached_tokens"),
+        Some(&json!(35000))
+    );
+}

@@ -16,6 +16,8 @@ mod upstream;
 mod agent_ua;
 mod agent_models;
 mod model_catalog;
+pub(crate) mod prefix_cache_diag;
+pub(crate) mod vertex_region;
 #[cfg(test)]
 mod vertex_tests;
 use futures::StreamExt;
@@ -31,7 +33,8 @@ use crate::gateway_proto::{
     error::{openai_error_value, parse_upstream_error_summary, redact_known, redact_secrets},
     request::{apply_400_repairs, repairable_params_on_400},
     sources::{
-        build_upstream_headers, host_of_url, GEMINI_AISTUDIO_MODELS_URL,
+        build_upstream_headers, effective_vertex_base_url, host_of_url, vertex_global_fallback_url,
+        vertex_url_location, GEMINI_AISTUDIO_MODELS_URL,
     },
     stream::{extract_usage_details, StreamStats},
     thinking::{normalize_non_stream_response, summarize_non_stream_tools},
@@ -159,6 +162,12 @@ pub struct GatewayDiagEntry {
     pub reasoning_tokens: Option<u64>,
     #[serde(default)]
     pub estimated_cost_cny: Option<f64>,
+    #[serde(default)]
+    pub prefix_stable_pct: Option<f64>,
+    #[serde(default)]
+    pub prefix_first_diff: Option<String>,
+    #[serde(default)]
+    pub cache_attribution: Option<String>,
     #[serde(default)]
     pub diag_note: Option<String>,
     pub error: Option<String>,
@@ -330,6 +339,7 @@ enum UpstreamReady {
         include_usage: bool,
         expected_choices: Option<u64>,
         sensitive: Vec<String>,
+        prefix_cmp: prefix_cache_diag::PrefixComparison,
     },
     Err {
         status: StatusCode,
@@ -337,6 +347,7 @@ enum UpstreamReady {
         code: Option<String>,
         retry_after: Option<HeaderValue>,
         transforms: Vec<String>,
+        prefix_cmp: prefix_cache_diag::PrefixComparison,
     },
 }
 
@@ -345,6 +356,7 @@ async fn send_upstream_with_repair(
     channel: &Published,
     upstream_model: &str,
     mut data: Value,
+    track_prefix: bool,
 ) -> UpstreamReady {
     let kind = channel.kind();
     let api_key = match load_upstream_key(g, channel).await {
@@ -356,6 +368,7 @@ async fn send_upstream_with_repair(
                 code: Some("missing_upstream_key".into()),
                 retry_after: None,
                 transforms: vec![],
+                prefix_cmp: Default::default(),
             };
         }
     };
@@ -369,6 +382,7 @@ async fn send_upstream_with_repair(
                 code: Some("invalid_upstream_header".into()),
                 retry_after: None,
                 transforms: vec![],
+                prefix_cmp: Default::default(),
             };
         }
     };
@@ -381,6 +395,7 @@ async fn send_upstream_with_repair(
                 code: Some("proxy_init_failed".into()),
                 retry_after: None,
                 transforms: vec![],
+                prefix_cmp: Default::default(),
             };
         }
     };
@@ -390,7 +405,45 @@ async fn send_upstream_with_repair(
     let include_usage = data.pointer("/stream_options/include_usage") == Some(&Value::Bool(true));
     let mut expected_choices = data.get("n").and_then(Value::as_u64);
     let wire = channel.wire;
-    let (url, mut transforms) = match upstream::prepare_request(channel, upstream_model, requested_stream, &mut data) {
+
+    let preferred_base = if kind == GatewaySourceKind::AgentPlatform {
+        effective_vertex_base_url(&channel.base_url, &channel.vertex_location)
+    } else {
+        channel.base_url.clone()
+    };
+    let mut region_note: Option<String> = None;
+    let mut fallback_global: Option<(String, String)> = None;
+    let active_base = if kind == GatewaySourceKind::AgentPlatform {
+        if let (Some(loc), Some(global_base)) = (
+            vertex_url_location(&preferred_base),
+            vertex_global_fallback_url(&preferred_base),
+        ) {
+            let now = now_unix();
+            let cached_global_only = lock(&g.inner)
+                .vertex_region_fallbacks
+                .is_global_only(&channel.channel_id, &loc, upstream_model, now);
+            if cached_global_only {
+                region_note = Some(format!("region:global(fallback-from-{loc})"));
+                global_base
+            } else {
+                region_note = Some(format!("region:{loc}"));
+                fallback_global = Some((loc, global_base));
+                preferred_base
+            }
+        } else {
+            preferred_base
+        }
+    } else {
+        preferred_base
+    };
+
+    let (mut url, mut transforms) = match upstream::prepare_request_with_base(
+        channel,
+        &active_base,
+        upstream_model,
+        requested_stream,
+        &mut data,
+    ) {
         Ok(prepared) => prepared,
         Err(message) => return UpstreamReady::Err {
             status: StatusCode::BAD_REQUEST,
@@ -398,11 +451,22 @@ async fn send_upstream_with_repair(
             code: Some(if wire == OpenAiWire::VertexNative { "vertex_conversion" } else { "responses_conversion" }.into()),
             retry_after: None,
             transforms: vec![],
+            prefix_cmp: Default::default(),
         },
     };
+    if let Some(note) = region_note {
+        transforms.push(note);
+    }
     if transforms.iter().any(|t| t == "strip:n") {
         expected_choices = None;
     }
+    let prefix_cmp = if track_prefix {
+        lock(&g.inner)
+            .prefix_tracker
+            .observe(&channel.channel_id, upstream_model, wire, &data, now_unix())
+    } else {
+        Default::default()
+    };
 
     let mut repairs = 0u8;
     loop {
@@ -421,6 +485,7 @@ async fn send_upstream_with_repair(
                     code: Some("invalid_upstream_header".into()),
                     retry_after: None,
                     transforms,
+                    prefix_cmp,
                 };
             }
         };
@@ -442,6 +507,7 @@ async fn send_upstream_with_repair(
                     code: Some(code.into()),
                     retry_after: None,
                     transforms,
+                    prefix_cmp,
                 };
             }
         };
@@ -454,7 +520,24 @@ async fn send_upstream_with_repair(
                 include_usage,
                 expected_choices,
                 sensitive,
+                prefix_cmp,
             };
+        }
+
+        if status == StatusCode::NOT_FOUND {
+            if let Some((from_loc, global_base)) = fallback_global.take() {
+                if let Ok(global_url) = wire.request_url(&global_base, upstream_model, requested_stream) {
+                    lock(&g.inner).vertex_region_fallbacks.mark_global_only(
+                        &channel.channel_id,
+                        &from_loc,
+                        upstream_model,
+                        now_unix(),
+                    );
+                    transforms.push(format!("fallback:location({from_loc}->global)"));
+                    url = global_url;
+                    continue;
+                }
+            }
         }
 
         let retry_after = upstream.headers().get(header::RETRY_AFTER).cloned()
@@ -468,7 +551,7 @@ async fn send_upstream_with_repair(
             Ok(Ok(body)) => body,
             Ok(Err(message)) => return UpstreamReady::Err {
                 status: StatusCode::BAD_GATEWAY, message,
-                code: Some("gateway_protocol".into()), retry_after: None, transforms,
+                code: Some("gateway_protocol".into()), retry_after: None, transforms, prefix_cmp,
             },
             Err(_) => return UpstreamReady::Err {
                 status: StatusCode::GATEWAY_TIMEOUT,
@@ -476,6 +559,7 @@ async fn send_upstream_with_repair(
                 code: Some("upstream_timeout".into()),
                 retry_after: None,
                 transforms,
+                prefix_cmp,
             },
         };
         if status == StatusCode::BAD_REQUEST && repairs < 1 {
@@ -498,6 +582,7 @@ async fn send_upstream_with_repair(
             code,
             retry_after,
             transforms,
+            prefix_cmp,
         };
     }
 }
@@ -548,6 +633,8 @@ fn record_error_diag(
     started: Instant,
     first_byte_ms: Option<u64>,
     transforms: Vec<String>,
+    prefix_stable_pct: Option<f64>,
+    prefix_first_diff: Option<String>,
     message: &str,
 ) {
     g.record_diag(GatewayDiagEntry {
@@ -579,6 +666,9 @@ fn record_error_diag(
         completion_tokens: None,
         reasoning_tokens: None,
         estimated_cost_cny: None,
+        prefix_stable_pct,
+        prefix_first_diff,
+        cache_attribution: None,
         diag_note: None,
         error: Some(redact_secrets(message)),
     });
@@ -595,6 +685,8 @@ pub(super) fn record_stream_diag_with_ctx(
     transforms: &[String],
     started: Instant,
     first_byte_ms: Option<u64>,
+    prefix_stable_pct: Option<f64>,
+    prefix_first_diff: Option<String>,
     stats: &StreamStats,
     err_note: Option<String>,
 ) {
@@ -640,6 +732,9 @@ pub(super) fn record_stream_diag_with_ctx(
         completion_tokens: stats.completion_tokens,
         reasoning_tokens: stats.reasoning_tokens,
         estimated_cost_cny: None,
+        prefix_stable_pct,
+        prefix_first_diff,
+        cache_attribution: None,
         diag_note,
         error,
     });
@@ -670,7 +765,7 @@ pub async fn run_test_chat(
         body["stream_options"] = json!({"include_usage":true});
     }
 
-    match send_upstream_with_repair(g, &channel, &upstream_model, body).await {
+    match send_upstream_with_repair(g, &channel, &upstream_model, body, false).await {
         UpstreamReady::Err {
             status,
             message,
@@ -706,6 +801,7 @@ pub async fn run_test_chat(
             include_usage,
             expected_choices,
             sensitive,
+            ..
         } => {
             let status = resp.status().as_u16();
             let is_sse = responses::upstream_is_sse(resp.headers(), requested_stream);
@@ -964,7 +1060,12 @@ pub async fn fetch_configured_models(
             probe_note: Some("使用手动模型，请通过「测连通」验证 Responses 接口".into()),
         });
     }
-    fetch_channel_models(client, kind, &channel.base_url, api_key, &channel.custom_headers).await
+    let effective_base = if kind == GatewaySourceKind::AgentPlatform {
+        effective_vertex_base_url(&channel.base_url, &channel.vertex_location)
+    } else {
+        channel.base_url.clone()
+    };
+    fetch_channel_models(client, kind, &effective_base, api_key, &channel.custom_headers).await
 }
 
 pub async fn fetch_channel_models(

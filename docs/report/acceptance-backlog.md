@@ -99,6 +99,7 @@
 | D12 | SillyTavern 开场/空对话全 `system` 消息请求经本地网关 Vertex 原生渠道转发正常响应，不再报 400 | v0.4.5 | 安装版 + SillyTavern + 真实 Vertex 渠道 | 待验收 |
 | D13 | DeepSeek Harness 调用本地模型网关 Google/Vertex 渠道遇到末尾 `assistant`/`model` 轮次时自动补短 `user` 续写轮次不再报 400、诊断日志归因 `dsh` 并记录 `append:user_turn(...)`，其他客户端不受影响，以及从 `v0.4.12` 在线覆盖升级 | v0.4.13 | 安装版真机（从 `v0.4.12` 覆盖升级）+ DeepSeek Harness + 真实 Google/Vertex 渠道 | 待覆盖升级验收 |
 | D14 | Agent Platform 渠道刷新探测出 `google/gemini-helium`，勾选白名单后在 Vertex 原生与 Chat 兼容模式下支持 `minimal`/`low`/`medium`/`high`/`xhigh` 五档思考，以及从 `v0.4.13` 在线覆盖升级 | v0.4.14 | 安装版真机（从 `v0.4.13` 覆盖升级）+ 真实 Agent Platform 账号 | 待覆盖升级验收 |
+| D15 | Agent Platform 渠道配置优先区域（如 `asia-southeast1` / `asia-northeast1`）后区域可用模型直连、仅 `global` 开放模型遇 404 自动回落 `global` 并缓存；诊断页与 `diag.log` 正确展示前缀稳定度、首个变化段与缓存归因（零原文泄露）；安全过滤提示与流式 `cachedContentTokenCount` 防覆盖正常；以及从 `v0.4.14` 在线覆盖升级 | v0.4.15 | 安装版真机（从 `v0.4.14` 覆盖升级）+ 真实 Agent Platform 渠道 + PocketTavern / DSH 长对话 | 待覆盖升级验收 |
 
 ## E. Android
 

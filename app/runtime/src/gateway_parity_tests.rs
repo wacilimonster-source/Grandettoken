@@ -259,10 +259,12 @@ mod tests {
         assert_eq!(snake.allowed_models, Some(Some(vec!["b".into()])));
         let clear: UpdateInput = serde_json::from_value(json!({
             "channelId": "ch_1",
-            "allowedModels": null
+            "allowedModels": null,
+            "vertexLocation": "asia-southeast1"
         }))
         .unwrap();
         assert_eq!(clear.allowed_models, Some(None));
+        assert_eq!(clear.vertex_location.as_deref(), Some("asia-southeast1"));
     }
 
     #[test]

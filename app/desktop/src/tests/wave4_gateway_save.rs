@@ -115,6 +115,7 @@ fn gateway_overhaul_tabs_inline_edit_model_probe_and_usage_filter() {
         thinking_mode: Default::default(),
         thought_policy: Default::default(),
         safety_policy: Default::default(),
+        vertex_location: String::new(),
         last_status: "ok".into(),
         last_error: None,
         last_checked_at: None,

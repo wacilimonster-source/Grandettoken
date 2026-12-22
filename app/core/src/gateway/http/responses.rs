@@ -104,6 +104,8 @@ pub(super) struct DiagnosticGuard {
     started: Instant,
     transforms: Vec<String>,
     pub first_byte_ms: Option<u64>,
+    prefix_stable_pct: Option<f64>,
+    prefix_first_diff: Option<String>,
     stats: StreamStats,
     recorded: bool,
 }
@@ -115,7 +117,12 @@ impl DiagnosticGuard {
             channel, model: model.into(), upstream_model: None,
             masked_count: 0, protocol: "openai_chat".into(),
             stream, started, transforms: vec![], first_byte_ms: None,
+            prefix_stable_pct: None, prefix_first_diff: None,
             stats: StreamStats::default(), recorded: false }
+    }
+    pub fn set_prefix(&mut self, cmp: &super::prefix_cache_diag::PrefixComparison) {
+        self.prefix_stable_pct = cmp.stable_pct;
+        self.prefix_first_diff = cmp.first_diff.clone();
     }
     pub fn set_context(
         &mut self,
@@ -142,7 +149,8 @@ impl DiagnosticGuard {
     pub fn finish_error(&mut self, status: u16, transforms: Vec<String>, message: &str) {
         super::record_error_diag(
             &self.g, &self.channel, &self.model, self.upstream_model.clone(), self.masked_count,
-            &self.protocol, self.stream, status, self.started, self.first_byte_ms, transforms, message,
+            &self.protocol, self.stream, status, self.started, self.first_byte_ms, transforms,
+            self.prefix_stable_pct, self.prefix_first_diff.clone(), message,
         );
         self.disarm();
     }
@@ -151,7 +159,8 @@ impl DiagnosticGuard {
         super::record_stream_diag_with_ctx(
             &self.g, self.agent.clone(), &self.channel, &self.model, self.upstream_model.clone(),
             self.masked_count, &self.protocol,
-            &self.transforms, self.started, self.first_byte_ms, stats, error,
+            &self.transforms, self.started, self.first_byte_ms,
+            self.prefix_stable_pct, self.prefix_first_diff.clone(), stats, error,
         );
         self.disarm();
     }
@@ -176,6 +185,9 @@ impl Drop for DiagnosticGuard {
             cached_prompt_tokens: stats.cached_prompt_tokens, cache_creation_tokens: stats.cache_creation_tokens,
             completion_tokens: stats.completion_tokens, reasoning_tokens: stats.reasoning_tokens,
             estimated_cost_cny: None,
+            prefix_stable_pct: self.prefix_stable_pct,
+            prefix_first_diff: self.prefix_first_diff.clone(),
+            cache_attribution: None,
             diag_note: None, error: Some("请求已取消或客户端已断开".into()),
         });
     }
