@@ -11,6 +11,7 @@ import com.wacil.grandettoken.sync.sync.MergedSnapshot
 import com.wacil.grandettoken.sync.sync.SyncMerge
 import com.wacil.grandettoken.sync.sync.SyncSnapshot
 import com.wacil.grandettoken.sync.sync.TotalsSnapshot
+import com.wacil.grandettoken.sync.sync.WindowSnapshot
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -230,5 +231,48 @@ class MergeTest {
         // 没有来源失败/被跳过时调用方不传 previous：桌面真正删除的渠道应当消失。
         val next = MergedSnapshot(channels = listOf(channel("deepseek", 200, "20")))
         assertEquals(1, SyncMerge.retainMissing(next, null).channels.size)
+    }
+
+    @Test
+    fun two_pcs_antigravity_accounts_merge_both_fresh_quotas() {
+        val accW = "antigravity:aaaaaaaaaaaaaaaaaaaaaaaa"
+        val accM = "antigravity:bbbbbbbbbbbbbbbbbbbbbbbb"
+        fun ag(id: String, name: String, pct: String, at: Long, stale: Boolean) = ChannelSnapshot(
+            platformId = id,
+            id = id,
+            name = name,
+            kind = ChannelKind.Quota,
+            unit = "%",
+            percent = pct,
+            windows = listOf(
+                WindowSnapshot(key = "gemini-weekly", label = "Gemini 周", remainPercent = pct, main = true),
+                WindowSnapshot(key = "gemini-5h", label = "Gemini 5h", remainPercent = "80"),
+            ),
+            stale = stale,
+            updatedAt = at,
+        )
+        val pcA = snap(
+            "s_00000000000000000000000000000001",
+            1,
+            listOf(
+                ag(accW, "Antigravity · w", "74.2", 2000, stale = false),
+                ag(accM, "Antigravity · m", "14.2", 2000, stale = true),
+            ),
+        )
+        val pcB = snap(
+            "s_00000000000000000000000000000002",
+            1,
+            listOf(
+                ag(accM, "Antigravity · m", "78.3", 2000, stale = false),
+            ),
+        )
+        val merged = SyncMerge.merge(listOf(pcA, pcB))
+        assertEquals(2, merged.channels.size)
+        val w = merged.channels.first { it.platformId == accW }
+        val m = merged.channels.first { it.platformId == accM }
+        assertEquals("74.2", w.percent)
+        assertEquals(false, w.stale)
+        assertEquals("78.3", m.percent)
+        assertEquals(false, m.stale)
     }
 }

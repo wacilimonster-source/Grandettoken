@@ -64,7 +64,14 @@ pub fn merge_snapshots(
                     channels.insert(ch.platform_id.clone(), candidate);
                 }
                 Some(cur) => {
-                    if wins(candidate.channel.updated_at, candidate.source, cur.channel.updated_at, cur.source) {
+                    if wins(
+                        candidate.channel.updated_at,
+                        candidate.channel.stale,
+                        candidate.source,
+                        cur.channel.updated_at,
+                        cur.channel.stale,
+                        cur.source,
+                    ) {
                         channels.insert(ch.platform_id.clone(), candidate);
                     }
                 }
@@ -191,8 +198,17 @@ pub fn retain_missing_remote_links(
     next
 }
 
-fn wins(cand_at: i64, cand_src: &str, cur_at: i64, cur_src: &str) -> bool {
-    cand_at > cur_at || (cand_at == cur_at && cand_src < cur_src)
+fn wins(
+    cand_at: i64,
+    cand_stale: bool,
+    cand_src: &str,
+    cur_at: i64,
+    cur_stale: bool,
+    cur_src: &str,
+) -> bool {
+    cand_at > cur_at
+        || (cand_at == cur_at
+            && ((!cand_stale && cur_stale) || (cand_stale == cur_stale && cand_src < cur_src)))
 }
 
 fn dedupe_by_source<'a>(snapshots: &'a [SyncSnapshot]) -> Result<Vec<&'a SyncSnapshot>, SyncError> {

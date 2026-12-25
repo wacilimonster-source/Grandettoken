@@ -47,13 +47,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wacil.grandettoken.sync.sync.ChannelOrdering
 import com.wacil.grandettoken.sync.sync.ChannelSort
-import com.wacil.grandettoken.sync.sync.CheckinSnapshot
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 
@@ -268,7 +268,6 @@ internal fun DashboardScreen(
                     SummaryBand(
                         expiry = expirySummary,
                         expiryOnly = expiryOnly,
-                        checkin = merged?.checkin,
                         channelCount = channels.size,
                         onToggleExpiry = {
                             if (expirySummary.hasConfirmed || expiryOnly) {
@@ -364,25 +363,31 @@ internal fun DashboardScreen(
 private fun SummaryBand(
     expiry: ExpirySummary,
     expiryOnly: Boolean,
-    checkin: CheckinSnapshot?,
     channelCount: Int,
     onToggleExpiry: () -> Unit,
 ) {
-    Row(
+    val interactive = expiry.hasConfirmed || expiryOnly
+    val expiryBorder = if (expiryOnly) BorderStroke(1.5.dp, Accent) else CardBorder
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Surface1),
+        border = expiryBorder,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val expiryBorder = if (expiryOnly) BorderStroke(1.5.dp, Accent) else CardBorder
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Surface1),
-            border = expiryBorder,
-            shape = RoundedCornerShape(12.dp),
+        Row(
             modifier = Modifier
-                .weight(1.35f)
-                .clickable(enabled = expiry.hasConfirmed || expiryOnly, onClick = onToggleExpiry),
+                .fillMaxWidth()
+                .clickable(
+                    enabled = interactive,
+                    role = Role.Button,
+                    onClickLabel = if (expiryOnly) "取消筛选临期渠道" else "筛选临期渠道",
+                    onClick = onToggleExpiry,
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
@@ -407,71 +412,34 @@ private fun SummaryBand(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = when {
-                        expiryOnly -> "${expiry.channelCount} 个渠道 · 点击取消筛选"
-                        expiry.hasConfirmed -> "${expiry.channelCount} 个渠道 · 点击筛选"
-                        channelCount > 0 -> "7 天内暂无到期"
-                        else -> "等待数据"
-                    },
-                    color = if (expiryOnly) Accent else Tx3,
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
-        }
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Surface1),
-            border = CardBorder,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(0.95f),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("每日签到", color = Tx3, fontSize = 11.sp)
-                val done = checkin?.done ?: 0
-                val total = checkin?.total ?: 0
-                val complete = total > 0 && done >= total
-                Row(verticalAlignment = Alignment.Bottom) {
+            Spacer(Modifier.width(12.dp))
+            if (interactive) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (expiryOnly) Accent.copy(alpha = 0.16f) else Surface2)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
                     Text(
-                        text = if (total > 0) "${if (complete) "✓ " else ""}$done" else "——",
-                        color = if (complete) Ok else if (total > 0) Tx else Tx3,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = TabularNumStyle,
+                        text = if (expiryOnly) {
+                            "${expiry.channelCount} 个渠道 · 取消筛选"
+                        } else {
+                            "${expiry.channelCount} 个渠道 · 筛选"
+                        },
+                        color = if (expiryOnly) Accent else Tx2,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
-                    if (total > 0) {
-                        Text(
-                            text = " /$total",
-                            color = Tx3,
-                            fontSize = 12.sp,
-                            style = TabularNumStyle,
-                            modifier = Modifier.padding(bottom = 2.dp),
-                        )
-                    }
                 }
-                if (total > 0) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    ) {
-                        val n = total.coerceAtMost(8)
-                        for (i in 0 until n) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (i < done) Ok else Surface3),
-                            )
-                        }
-                    }
-                } else {
-                    Text("未启用", color = Tx3, fontSize = 10.5.sp)
-                }
+            } else {
+                Text(
+                    text = if (channelCount > 0) "7 天内暂无到期" else "等待数据",
+                    color = Tx3,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
             }
         }
     }

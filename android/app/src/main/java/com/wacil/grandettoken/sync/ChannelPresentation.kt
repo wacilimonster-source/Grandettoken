@@ -35,6 +35,7 @@ import com.wacil.grandettoken.sync.sync.ChannelKind
 import com.wacil.grandettoken.sync.sync.ChannelSnapshot
 import com.wacil.grandettoken.sync.sync.Decimal
 import com.wacil.grandettoken.sync.sync.ExpiringSnapshot
+import java.time.OffsetDateTime
 
 @Composable
 internal fun ChannelCard(
@@ -121,7 +122,14 @@ internal fun ChannelCard(
                                 }
                             } else if (ch.kind == ChannelKind.Quota) {
                                 val mainWin = ch.windows.firstOrNull { it.main } ?: ch.windows.firstOrNull()
-                                mainWin?.resetText?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                mainWin?.resetText?.takeIf { it.isNotBlank() }?.let {
+                                    add(formatQuotaResetText(it, now))
+                                }
+                                if (ch.platformId.substringBefore(':') == "antigravity") {
+                                    ch.windows.firstOrNull { it.key == "gemini-5h" }?.remainPercent?.let {
+                                        add("G5h剩 ${Decimal.display(it, "%")}")
+                                    }
+                                }
                             }
                         }
                         Text(
@@ -171,6 +179,12 @@ internal fun ChannelCard(
 
 private fun nearestFutureExpiry(ch: ChannelSnapshot, now: Long): ExpiringSnapshot? =
     ch.expiring.filter { it.at > now }.minByOrNull { it.at } ?: ch.expiring.minByOrNull { it.at }
+
+private fun formatQuotaResetText(raw: String, now: Long): String {
+    val ts = runCatching { OffsetDateTime.parse(raw.trim()).toEpochSecond() }.getOrNull()
+        ?: return raw
+    return if (ts <= now) "待刷新" else "${SemanticDate.label(ts, now)}重置"
+}
 
 @Composable
 internal fun ChannelProgress(fraction: Float, color: Color) {

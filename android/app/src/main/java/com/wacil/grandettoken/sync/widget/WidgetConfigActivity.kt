@@ -332,7 +332,7 @@ private fun WidgetConfigScreen(
                 groups.entries.forEach { (platformId, group) ->
                     val title = group.first().entry.name
                     val type = when {
-                        platformId == "codex" || platformId == "antigravity" -> "配额型 · 可多选窗口"
+                        platformId == "codex" || platformId.substringBefore(':') == "antigravity" -> "配额型 · 可多选窗口"
                         platformId == "opencode-go" -> "配额型 · 月额度"
                         group.first().channel?.kind == ChannelKind.Quota -> "配额型"
                         group.first().channel?.kind == ChannelKind.Points -> "积分型"

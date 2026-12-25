@@ -101,6 +101,7 @@
 | D13 | DeepSeek Harness 调用本地模型网关 Google/Vertex 渠道遇到末尾 `assistant`/`model` 轮次时自动补短 `user` 续写轮次不再报 400、诊断日志归因 `dsh` 并记录 `append:user_turn(...)`，其他客户端不受影响，以及从 `v0.4.12` 在线覆盖升级 | v0.4.13 | 安装版真机（从 `v0.4.12` 覆盖升级）+ DeepSeek Harness + 真实 Google/Vertex 渠道 | 待覆盖升级验收 |
 | D14 | Agent Platform 渠道刷新探测出 `google/gemini-helium`，勾选白名单后在 Vertex 原生与 Chat 兼容模式下支持 `minimal`/`low`/`medium`/`high`/`xhigh` 五档思考，以及从 `v0.4.13` 在线覆盖升级 | v0.4.14 | 安装版真机（从 `v0.4.13` 覆盖升级）+ 真实 Agent Platform 账号 | 待覆盖升级验收 |
 | D15 | Agent Platform 渠道配置优先区域（如 `asia-southeast1` / `asia-northeast1`）后区域可用模型直连、仅 `global` 开放模型遇 404 自动回落 `global` 并缓存；诊断页与 `diag.log` 正确展示前缀稳定度、首个变化段与缓存归因（零原文泄露）；安全过滤提示与流式 `cachedContentTokenCount` 防覆盖正常；以及从 `v0.4.14` 在线覆盖升级 | v0.4.15 | 安装版真机（从 `v0.4.14` 覆盖升级）+ 真实 Agent Platform 渠道 + PocketTavern / DSH 长对话 | 待覆盖升级验收 |
+| D16 | 同同步组两台电脑分别登录不同 Antigravity 账号时，A 电脑已退出账号自动同步 B 电脑最新进度并显示「远程同步」，不覆盖本机当前账号，以及从 `v0.4.16` 在线覆盖升级 | v0.4.17 | 两台安装版真机（同一同步组）+ 两个 Antigravity 账号 | 待覆盖升级验收 |
 
 ## E. Android
 
@@ -114,3 +115,4 @@
 | E6 | Android `v0.1.16` 覆盖升级与远程链接容错（未知枚举/坏链接跳过、失败与水位跳过源保留、Keystore 失效可恢复） | 0.1.16 | 已装 `0.1.15` 的真机 + PC 同步组 | 待覆盖升级验收 |
 | E7 | Android `v0.1.17` 覆盖升级与远程链接禁用态（过期或已关闭的远程链接卡片按钮置灰不可点击） | 0.1.17 | 已装 `0.1.16` 的真机 + PC 同步组 | 待覆盖升级验收 |
 | E8 | Android `v0.1.19` 首次 R8 裁剪 Release 真机验收：冷启动深色占位无白屏、配对与同步组数据（含未知未来枚举降级）、首页/详情/远程页、4×1 与 4×2 小组件（Logo/低配额着色/配置异步保存）、应用内有效签名更新校验与从 `v0.1.18` 覆盖升级 | 0.1.19 | Android 13+ 真机（HyperOS 优先）+ PC 同步组/GitHub 账号 | 待覆盖升级验收 |
+| E9 | Android `v0.1.20` 真机验收：首页通栏 7 日临期卡片（无每日签到卡片）与筛选交互、双机同步的 2 个 Antigravity 账号剩余额度与 G5h/语义重置日期显示、小组件多账号选择与从 `v0.1.19` 覆盖升级 | 0.1.20 | Android 13+ 真机 + 两台 PC 同步组 | 待覆盖升级验收 |

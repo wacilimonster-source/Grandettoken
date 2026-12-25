@@ -150,6 +150,29 @@ impl AppRuntime {
                 ..
             } => {
                 let snaps: Vec<_> = sources.into_iter().map(|s| s.snapshot).collect();
+                let ag_updated = {
+                    let store = lock_rw(&self.store);
+                    match tokenscope_core::antigravity_accounts::merge_remote_snapshots(
+                        &store,
+                        &cfg,
+                        cfg.sync_source.as_deref(),
+                        &snaps,
+                    ) {
+                        Ok(true) => self.fetcher.refresh_antigravity_views(&store, &cfg),
+                        Ok(false) => None,
+                        Err(e) => {
+                            tokenscope_core::diaglog::write_keyed(
+                                "antigravity",
+                                "sync",
+                                &format!("远程同步合并失败 · {e}"),
+                            );
+                            None
+                        }
+                    }
+                };
+                if let Some(views) = ag_updated {
+                    self.push_views(&views, env!("CARGO_PKG_VERSION"));
+                }
                 let merged = sync::merge_snapshots(&snaps, failed_sources.clone())
                     .map_err(|e| format!("{}: {}", e.code, e.message))?;
                 let links = retain_missing_remote_links(

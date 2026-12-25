@@ -716,6 +716,24 @@ impl Fetcher {
         crate::lockx::lock(&self.last_run).as_ref().map(|(_, views)| views.clone())
     }
 
+    /// 远程同步更新 Antigravity 账本后，立即重展内存缓存里的 Antigravity 卡片供界面刷新。
+    pub fn refresh_antigravity_views(&self, store: &Store, cfg: &Config) -> Option<Vec<ChannelView>> {
+        let mut guard = crate::lockx::lock(&self.last_run);
+        let (_, views) = guard.as_mut()?;
+        let base = crate::antigravity_accounts::previous_view(views, "antigravity")?;
+        let expanded = crate::antigravity_accounts::expand(&base, store, cfg);
+        let Some(first_pos) = views
+            .iter()
+            .position(|v| crate::antigravity_accounts::is_channel(&v.id))
+        else {
+            return None;
+        };
+        views.retain(|v| !crate::antigravity_accounts::is_channel(&v.id));
+        let insert_at = first_pos.min(views.len());
+        views.splice(insert_at..insert_at, expanded);
+        Some(views.clone())
+    }
+
     /// 读取指定渠道最近一次写入 `snapshots` 表使用的 `key_fp`（供签到到账核对按账号隔离，R1-P2-10）。
     /// 无指纹（空串）的渠道返回 `None`，由调用方回退为整渠道最新快照。
     pub fn current_scope(&self, id: &str) -> Option<String> {

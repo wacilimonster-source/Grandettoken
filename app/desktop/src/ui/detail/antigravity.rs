@@ -272,7 +272,14 @@ pub(crate) fn snapshot_notice_text(c: &ChannelView, now: i64) -> Option<String> 
     } else {
         "时间未知".into()
     };
-    let status = if c.stale { "上次记录" } else { "当前账号" };
+    let remote = c.auth_label == tokenscope_core::antigravity_accounts::REMOTE_SYNC_LABEL;
+    let status = if remote {
+        tokenscope_core::antigravity_accounts::REMOTE_SYNC_LABEL
+    } else if c.stale {
+        "上次记录"
+    } else {
+        "当前账号"
+    };
     let mut out = format!("{status} · {at}");
     if let Some(err) = c.error.as_deref().filter(|s| !s.is_empty()) {
         out.push_str(" · ");
@@ -286,7 +293,11 @@ pub(crate) fn snapshot_notice_text(c: &ChannelView, now: i64) -> Option<String> 
         out.push_str(" · 重置已到，待刷新");
     }
     if c.stale {
-        out.push_str(" · 切回此账号后刷新可更新记录");
+        out.push_str(if remote {
+            " · 等待远程电脑刷新或切回此账号"
+        } else {
+            " · 切回此账号后刷新可更新记录"
+        });
     }
     Some(out)
 }

@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 const KEY: &str = "antigravity_accounts_v1";
 pub const PREFIX: &str = "antigravity:";
+pub const REMOTE_SYNC_LABEL: &str = "远程同步";
+const REMOTE_FRESH_SECS: i64 = 3600;
 static GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static CACHE: OnceLock<Mutex<Option<Attempt>>> = OnceLock::new();
 
@@ -199,6 +201,8 @@ struct Record {
     account: String,
     at: i64,
     result: FetchResult,
+    #[serde(default)]
+    synced_remote: bool,
 }
 
 impl Ledger {
@@ -226,7 +230,11 @@ impl Ledger {
     }
 
     fn accept(&mut self, observation: &Observation) {
-        if self.records.iter().any(|r| r.at > observation.at) {
+        if self
+            .records
+            .iter()
+            .any(|r| !r.synced_remote && r.at > observation.at)
+        {
             return;
         }
         if let Some(record) = self
@@ -237,12 +245,14 @@ impl Ledger {
             if observation.at >= record.at {
                 record.at = observation.at;
                 record.result = observation.result.clone();
+                record.synced_remote = false;
             }
         } else {
             self.records.push(Record {
                 account: observation.account.clone(),
                 at: observation.at,
                 result: observation.result.clone(),
+                synced_remote: false,
             });
         }
         self.current = Some(observation.account.clone());
@@ -511,7 +521,188 @@ fn persist(store: &Store, cfg: &Config, observation: &Observation) -> Result<(),
         .map_err(|_| "账号记录保存失败，本轮数据未持久化".into())
 }
 
+fn remote_window_reset(w: &crate::sync::model::WindowSnapshot) -> Option<String> {
+    if let Some(ts) = w.reset_at {
+        if let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) {
+            return Some(dt.to_rfc3339());
+        }
+    }
+    w.reset_text
+        .as_deref()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
+        .map(|dt| dt.to_rfc3339())
+}
+
+fn remote_channel_to_result(ch: &crate::sync::model::ChannelSnapshot) -> Option<FetchResult> {
+    if ch.kind != crate::sync::model::ChannelKind::Quota || ch.windows.is_empty() {
+        return None;
+    }
+    let mut windows = Vec::with_capacity(ch.windows.len());
+    for w in &ch.windows {
+        let Some(raw) = w.remain_percent.as_deref() else {
+            continue;
+        };
+        let Ok(parsed) = raw.trim().parse::<f64>() else {
+            continue;
+        };
+        if !parsed.is_finite() {
+            continue;
+        }
+        let remain_pct = providers::round1(parsed.clamp(0.0, 100.0));
+        let used_pct = providers::round1(100.0 - remain_pct);
+        let status = if remain_pct <= 0.0 {
+            "rate-limited".to_string()
+        } else {
+            "ok".to_string()
+        };
+        windows.push(providers::Window {
+            key: w.key.clone(),
+            label: w.label.clone(),
+            percent: used_pct,
+            remain_percent: remain_pct,
+            status,
+            resets_at: remote_window_reset(w),
+            main: w.main,
+        });
+    }
+    if windows.is_empty() {
+        return None;
+    }
+    if !windows.iter().any(|w| w.main) {
+        let main_idx = windows
+            .iter()
+            .position(|w| w.key == "gemini-weekly")
+            .or_else(|| windows.iter().position(|w| w.key == "gemini-5h"))
+            .unwrap_or(0);
+        windows[main_idx].main = true;
+    }
+    let main_win = windows
+        .iter()
+        .find(|w| w.main)
+        .unwrap_or(&windows[0])
+        .clone();
+    // AGENTS.md §8.5: 限流状态只看 Gemini 池，不混入 Claude/GPT。
+    let limited = windows
+        .iter()
+        .filter(|w| matches!(w.key.as_str(), "gemini-weekly" | "gemini-5h"))
+        .any(|w| w.status == "rate-limited");
+    Some(FetchResult {
+        valid: true,
+        kind: providers::Kind::Percent,
+        remaining: Some(main_win.remain_percent),
+        used: Some(main_win.percent),
+        total: Some(100.0),
+        unit: "%".into(),
+        windows,
+        limited,
+        ..Default::default()
+    })
+}
+
+fn main_reset_passed(result: &FetchResult, now: i64) -> bool {
+    let win = result
+        .windows
+        .iter()
+        .find(|w| w.key == "gemini-weekly")
+        .or_else(|| result.windows.iter().find(|w| w.main))
+        .or_else(|| result.windows.first());
+    win.and_then(|w| w.resets_at.as_deref())
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
+        .is_some_and(|dt| dt.timestamp() <= now)
+}
+
+/// 用同同步组其它电脑的新鲜快照更新本机账本中**已有**的同指纹 Antigravity 账号。
+/// 严格按 24 位账号指纹匹配（禁止按备注/名称猜账号），不新增本机从未登录过的账号，
+/// 不修改 `ledger.current`，也不接收其它电脑的陈旧/报错记录。
+pub fn merge_remote_snapshots(
+    store: &Store,
+    cfg: &Config,
+    local_source: Option<&str>,
+    snapshots: &[crate::sync::model::SyncSnapshot],
+) -> Result<bool, String> {
+    let mut ledger = Ledger::load(store)?;
+    if ledger.records.is_empty() {
+        return Ok(false);
+    }
+    let mut best: std::collections::BTreeMap<String, (&str, i64, FetchResult)> =
+        std::collections::BTreeMap::new();
+    for snap in snapshots {
+        if local_source.is_some_and(|s| s == snap.source) {
+            continue;
+        }
+        for ch in &snap.channels {
+            let Some(account) = account_id(&ch.platform_id) else {
+                continue;
+            };
+            if ch.stale
+                || ch.error_code.is_some()
+                || ch.updated_at <= 0
+                || chrono::DateTime::from_timestamp(ch.updated_at, 0).is_none()
+            {
+                continue;
+            }
+            if cfg.hidden_channels.contains(&ch.platform_id) {
+                continue;
+            }
+            if !ledger.records.iter().any(|r| r.account == account) {
+                continue;
+            }
+            let Some(result) = remote_channel_to_result(ch) else {
+                continue;
+            };
+            match best.get(account) {
+                Some((cur_src, cur_at, _))
+                    if ch.updated_at < *cur_at
+                        || (ch.updated_at == *cur_at && snap.source.as_str() >= *cur_src) => {}
+                _ => {
+                    best.insert(
+                        account.to_string(),
+                        (snap.source.as_str(), ch.updated_at, result),
+                    );
+                }
+            }
+        }
+    }
+    let mut updated_fps = Vec::new();
+    for record in &mut ledger.records {
+        if let Some((_, at, result)) = best.remove(&record.account) {
+            if at > record.at {
+                record.at = at;
+                record.result = result;
+                record.synced_remote = true;
+                updated_fps.push(record.account.chars().take(8).collect::<String>());
+            }
+        }
+    }
+    if updated_fps.is_empty() {
+        return Ok(false);
+    }
+    let raw = serde_json::to_string(&ledger).map_err(|_| "账号记录序列化失败")?;
+    store
+        .set_setting(KEY, &raw)
+        .map_err(|_| "账号记录保存失败，本轮远程同步未持久化")?;
+    diaglog::write_keyed(
+        "antigravity",
+        "sync",
+        &format!(
+            "远程同步更新 {} 个账号 · fp={}",
+            updated_fps.len(),
+            updated_fps.join(",")
+        ),
+    );
+    Ok(true)
+}
+
 pub(crate) fn expand(base: &ChannelView, store: &Store, cfg: &Config) -> Vec<ChannelView> {
+    expand_at(base, store, cfg, fetch::now_ts())
+}
+
+pub(crate) fn expand_at(
+    base: &ChannelView,
+    store: &Store,
+    cfg: &Config,
+    now: i64,
+) -> Vec<ChannelView> {
     let ledger = match Ledger::load(store) {
         Ok(ledger) => ledger,
         Err(error) => {
@@ -550,12 +741,19 @@ pub(crate) fn expand(base: &ChannelView, store: &Store, cfg: &Config) -> Vec<Cha
         .enumerate()
         .map(|(index, record)| {
             let id = format!("{PREFIX}{}", record.account);
-            let current =
-                base.valid && !base.hidden && ledger.current.as_deref() == Some(&record.account);
+            let current = base.valid
+                && !base.hidden
+                && !record.synced_remote
+                && ledger.current.as_deref() == Some(&record.account);
+            let remote_fresh = record.synced_remote
+                && !base.hidden
+                && now.saturating_sub(record.at) <= REMOTE_FRESH_SECS
+                && !main_reset_passed(&record.result, now);
+            let stale = !current && !remote_fresh;
             let mut view = fetch::build_view(
                 providers::find("antigravity").unwrap(),
                 record.result.clone(),
-                !current,
+                stale,
                 record.at,
                 store,
                 cfg,
@@ -577,11 +775,17 @@ pub(crate) fn expand(base: &ChannelView, store: &Store, cfg: &Config) -> Vec<Cha
             );
             view.auth_label = if current {
                 "当前账号"
+            } else if record.synced_remote {
+                REMOTE_SYNC_LABEL
             } else {
                 "上次记录"
             }
             .into();
-            view.error = base.error.clone();
+            view.error = if remote_fresh {
+                None
+            } else {
+                base.error.clone()
+            };
             view.hidden = base.hidden || cfg.hidden_channels.contains(&id);
             view.extra
                 .push(("账号状态".into(), view.auth_label.clone()));
@@ -618,9 +822,12 @@ pub(crate) fn previous_view(rows: &[ChannelView], id: &str) -> Option<ChannelVie
     let first = rows.iter().find(|view| account_id(&view.id).is_some())?;
     let mut base = fetch::placeholder(providers::find("antigravity").unwrap());
     base.has_key = true;
-    base.valid = rows
-        .iter()
-        .any(|view| account_id(&view.id).is_some() && view.valid && !view.stale);
+    base.valid = rows.iter().any(|view| {
+        account_id(&view.id).is_some()
+            && view.valid
+            && !view.stale
+            && view.auth_label != REMOTE_SYNC_LABEL
+    });
     base.error = first.error.clone();
     Some(base)
 }
@@ -960,5 +1167,141 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn remote_snap(
+        source: &str,
+        account: &str,
+        percent: &str,
+        at: i64,
+        stale: bool,
+        reset_text: Option<&str>,
+    ) -> crate::sync::model::SyncSnapshot {
+        use crate::sync::model::{ChannelKind, ChannelSnapshot, SyncSnapshot, WindowSnapshot};
+        let pid = format!("{PREFIX}{account}");
+        SyncSnapshot {
+            v: 1,
+            source: source.into(),
+            seq: 1,
+            at,
+            app: "test".into(),
+            channels: vec![ChannelSnapshot {
+                platform_id: pid.clone(),
+                id: pid,
+                name: "Antigravity · m1".into(),
+                kind: ChannelKind::Quota,
+                unit: "%".into(),
+                remaining: None,
+                total: None,
+                percent: Some(percent.into()),
+                windows: vec![
+                    WindowSnapshot {
+                        key: "gemini-weekly".into(),
+                        label: "Gemini 周".into(),
+                        remain_percent: Some(percent.into()),
+                        reset_at: None,
+                        reset_text: reset_text.map(str::to_string),
+                        main: true,
+                    },
+                    WindowSnapshot {
+                        key: "gemini-5h".into(),
+                        label: "Gemini 5h".into(),
+                        remain_percent: Some("74.0".into()),
+                        reset_at: None,
+                        reset_text: None,
+                        main: false,
+                    },
+                ],
+                expiring: vec![],
+                day: None,
+                week: None,
+                month: None,
+                estimated: false,
+                stale,
+                error_code: None,
+                updated_at: at,
+                history: vec![],
+            }],
+            checkin: None,
+            totals: Default::default(),
+            remote_links: vec![],
+        }
+    }
+
+    #[test]
+    fn remote_sync_updates_matching_logged_out_account_without_hijacking_current_or_echoing() {
+        let store = Store::open_memory().unwrap();
+        let cfg = Config::default();
+        let a = "aaaaaaaaaaaaaaaaaaaaaaaa";
+        let b = "bbbbbbbbbbbbbbbbbbbbbbbb";
+        let c = "cccccccccccccccccccccccc";
+        // 本机曾登录 A（后切到 B，A 变成上次记录）
+        persist(&store, &cfg, &observed(a, 14.2, 1000)).unwrap();
+        persist(&store, &cfg, &observed(b, 74.2, 2000)).unwrap();
+
+        let local_src = "s_00000000000000000000000000000001";
+        let peer_src = "s_00000000000000000000000000000002";
+        let snaps = vec![
+            // 本机自身快照应被忽略
+            remote_snap(local_src, a, "99.0", 9000, false, None),
+            // 远端陈旧记录应被忽略
+            remote_snap(peer_src, b, "10.0", 3000, true, None),
+            // 本机从未登录过的账号 C 不应被新增进来
+            remote_snap(peer_src, c, "88.0", 2500, false, None),
+            // 远端新鲜记录更新本机已退出的账号 A
+            remote_snap(
+                peer_src,
+                a,
+                "78.3",
+                2500,
+                false,
+                Some("2026-12-29T10:00:00+00:00"),
+            ),
+        ];
+        assert!(merge_remote_snapshots(&store, &cfg, Some(local_src), &snaps).unwrap());
+        // 重复拉取同一快照不应再次落盘
+        assert!(!merge_remote_snapshots(&store, &cfg, Some(local_src), &snaps).unwrap());
+
+        let ledger = Ledger::load(&store).unwrap();
+        assert_eq!(ledger.records.len(), 2, "不应引入未登录过的账号 C");
+        assert_eq!(ledger.current.as_deref(), Some(b), "不应改写本机当前账号 B");
+        assert!(ledger.records[0].synced_remote);
+        assert_eq!(ledger.records[0].at, 2500);
+        assert_eq!(ledger.records[0].result.remaining, Some(78.3));
+        assert_eq!(ledger.records[1].result.remaining, Some(74.2));
+
+        let mut base = fetch::placeholder(providers::find("antigravity").unwrap());
+        base.valid = true;
+        // 远端更新在新鲜窗内：显示「远程同步」且不标陈旧
+        let rows = expand_at(&base, &store, &cfg, 2600);
+        assert_eq!(rows[0].auth_label, REMOTE_SYNC_LABEL);
+        assert!(!rows[0].stale);
+        assert_eq!(rows[0].remaining, Some(78.3));
+        assert_eq!(rows[1].auth_label, "当前账号");
+        assert!(!rows[1].stale);
+
+        // 超过新鲜窗后标陈旧，仍保留「远程同步」来源标记
+        let aged = expand_at(&base, &store, &cfg, 2500 + REMOTE_FRESH_SECS + 1);
+        assert_eq!(aged[0].auth_label, REMOTE_SYNC_LABEL);
+        assert!(aged[0].stale);
+
+        // 远端时钟略快于本机时，本机继续采集当前账号 B 不应被远端记录阻塞
+        persist(&store, &cfg, &observed(b, 70.0, 2400)).unwrap();
+        let after_local = Ledger::load(&store).unwrap();
+        assert_eq!(after_local.records[1].result.remaining, Some(70.0));
+        assert!(!after_local.records[1].synced_remote);
+
+        // 同步发布时不应回传「远程同步」的账号 A，只发布本机当前账号 B
+        let built = crate::sync::builder::build_preview(
+            &cfg,
+            &rows,
+            &store,
+            local_src,
+            2600,
+            "test",
+        )
+        .unwrap();
+        assert_eq!(built.channels.len(), 1);
+        assert_eq!(built.channels[0].platform_id, format!("{PREFIX}{b}"));
     }
 }

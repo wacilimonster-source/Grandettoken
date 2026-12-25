@@ -14,7 +14,13 @@ use crate::ui::widgets::{dot, switch, DotKind};
 use crate::Msg;
 
 fn ag_account_status_line(c: &ChannelView, now: i64) -> String {
-    let status = if c.stale { "上次记录" } else { "当前账号" };
+    let status = if c.auth_label == tokenscope_core::antigravity_accounts::REMOTE_SYNC_LABEL {
+        tokenscope_core::antigravity_accounts::REMOTE_SYNC_LABEL
+    } else if c.stale {
+        "上次记录"
+    } else {
+        "当前账号"
+    };
     let at = if c.updated_at > 0 {
         let same_day = crate::ui::fmt::local_ymd(c.updated_at) == crate::ui::fmt::local_ymd(now);
         let hhmm = crate::ui::fmt::local_hhmm(c.updated_at);

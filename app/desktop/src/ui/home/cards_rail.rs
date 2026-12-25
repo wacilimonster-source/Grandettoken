@@ -79,7 +79,13 @@ pub fn weekly_reset_thumb(c: &ChannelView, now: i64) -> Option<String> {
 
 /// Antigravity 账号副标题与缩略右段（对齐 `antigravity.js:31-40`）。
 pub fn ag_account_status(c: &ChannelView, now: i64, compact: bool) -> String {
-    let status = if c.stale { "上次记录" } else { "当前账号" };
+    let status = if c.auth_label == tokenscope_core::antigravity_accounts::REMOTE_SYNC_LABEL {
+        tokenscope_core::antigravity_accounts::REMOTE_SYNC_LABEL
+    } else if c.stale {
+        "上次记录"
+    } else {
+        "当前账号"
+    };
     let same_day = c.updated_at > 0 && fmt::day_index(c.updated_at, now) == 0;
     if compact {
         let time = if c.updated_at <= 0 {

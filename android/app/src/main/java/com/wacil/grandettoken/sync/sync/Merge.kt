@@ -137,10 +137,13 @@ object SyncMerge {
         for (snap in bySource.values) {
             for (ch in snap.channels) {
                 val cur = picked[ch.platformId]
-                if (cur == null ||
+                val wins = cur == null ||
                     ch.updatedAt > cur.second.updatedAt ||
-                    (ch.updatedAt == cur.second.updatedAt && snap.source < cur.first)
-                ) {
+                    (ch.updatedAt == cur.second.updatedAt && (
+                        (!ch.stale && cur.second.stale) ||
+                            (ch.stale == cur.second.stale && snap.source < cur.first)
+                    ))
+                if (wins) {
                     picked[ch.platformId] = snap.source to ch
                 }
             }

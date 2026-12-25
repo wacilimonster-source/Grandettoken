@@ -52,6 +52,11 @@ pub fn build_snapshot(input: BuildInput<'_>) -> Result<SyncSnapshot, SyncError> 
         .iter()
         // 过滤未配置凭据的渠道，避免以 SYNC_UPSTREAM / updatedAt=1 发布导致手机永久标旧（R3-P2-06）。
         .filter(|v| v.has_key && !v.hidden && !v.auto_hidden)
+        // 远程同步来的 Antigravity 账号由登录该账号的权威设备发布，本机不再回传，避免覆盖与回声。
+        .filter(|v| {
+            !(crate::antigravity_accounts::is_channel(&v.id)
+                && v.auth_label == crate::antigravity_accounts::REMOTE_SYNC_LABEL)
+        })
         .filter(|v| {
             input.cfg.sync_channels.is_empty() || input.cfg.sync_channels.iter().any(|id| id == &v.id
                 || id == "antigravity" && crate::antigravity_accounts::is_channel(&v.id))
