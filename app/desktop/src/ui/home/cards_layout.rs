@@ -42,8 +42,13 @@ fn name_line<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: &FormRow) -> Element<
     let t = ctx.t;
     let u = ctx.u;
     let font = px(theme::size::NAME, u);
+    let max_cols = match ctx.layout {
+        crate::window_form::PanelLayout::Double => 24,
+        _ => 22,
+    };
+    let name = crate::ui::fmt::ellipsis_cols(&c.name, max_cols);
     row![
-        container(semibold(&c.name, font).color(t.tx))
+        container(semibold(name, font).color(t.tx))
             .height(Length::Fixed(line_height(font)))
             .clip(true),
         dot(t, dot_kind(c, r), u),
@@ -58,12 +63,18 @@ fn name_line<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: &FormRow) -> Element<
 fn head_col<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: &FormRow) -> Element<'a, Msg> {
     let sub = secondary_of(c, r, ctx.now);
     let sub_font = body_px(theme::size::SUB, ctx.u);
+    let max_cols = match ctx.layout {
+        crate::window_form::PanelLayout::Double => 32,
+        _ => 28,
+    };
     let mut col = column![name_line(ctx, c, r)]
         .spacing(px(1.0, ctx.u))
         .width(Length::Fill);
     if !sub.is_empty() {
         col = col.push(single_line(
-            text(sub).size(sub_font).color(ctx.t.tx3),
+            text(crate::ui::fmt::ellipsis_cols(&sub, max_cols))
+                .size(sub_font)
+                .color(ctx.t.tx3),
             sub_font,
         ));
     }
@@ -92,8 +103,9 @@ fn rail_line<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: &FormRow) -> Element<
         if left.is_empty() {
             line = line.push(Space::with_width(Length::Fill));
         } else {
+            let rail_cols = if right.is_empty() { 42 } else { 30 };
             line = line.push(single_line(
-                text(left)
+                text(crate::ui::fmt::ellipsis_cols(&left, rail_cols))
                     .size(font)
                     .color(if warn { t.warn } else { t.tx2 }),
                 font,

@@ -27,7 +27,7 @@
                 android:gravity="center"
                 android:includeFontPadding="false"
                 android:text="G"
-                android:textColor="#A6EDC9"
+                android:textColor="#D3E6A3"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -38,7 +38,7 @@
                 android:layout_marginStart="7dp"
                 android:includeFontPadding="false"
                 android:text="@string/widget_card_title"
-                android:textColor="#F0F2F4"
+                android:textColor="#F0F2ED"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -50,7 +50,7 @@
                 android:gravity="center"
                 android:includeFontPadding="false"
                 android:text="↻"
-                android:textColor="#C9D9D3"
+                android:textColor="#AFB8BB"
                 android:textSize="17sp" />
         </LinearLayout>
 
@@ -73,16 +73,30 @@
                 android:minHeight="40dp"
                 android:paddingEnd="4dp">
 
-                <TextView
-                    android:id="@+id/card_icon_0"
+                <FrameLayout
                     android:layout_width="24dp"
                     android:layout_height="24dp"
-                    android:background="@drawable/widget_icon_bg"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:textColor="#B8E9D4"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    android:background="@drawable/widget_icon_bg">
+
+                    <TextView
+                        android:id="@+id/card_icon_0"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:textColor="#D3E6A3"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/card_logo_0"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:visibility="gone" />
+                </FrameLayout>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -167,16 +181,30 @@
                 android:minHeight="40dp"
                 android:paddingStart="4dp">
 
-                <TextView
-                    android:id="@+id/card_icon_1"
+                <FrameLayout
                     android:layout_width="24dp"
                     android:layout_height="24dp"
-                    android:background="@drawable/widget_icon_bg"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:textColor="#B8E9D4"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    android:background="@drawable/widget_icon_bg">
+
+                    <TextView
+                        android:id="@+id/card_icon_1"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:textColor="#D3E6A3"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/card_logo_1"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:visibility="gone" />
+                </FrameLayout>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -271,16 +299,30 @@
                 android:minHeight="40dp"
                 android:paddingEnd="4dp">
 
-                <TextView
-                    android:id="@+id/card_icon_2"
+                <FrameLayout
                     android:layout_width="24dp"
                     android:layout_height="24dp"
-                    android:background="@drawable/widget_icon_bg"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:textColor="#B8E9D4"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    android:background="@drawable/widget_icon_bg">
+
+                    <TextView
+                        android:id="@+id/card_icon_2"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:textColor="#D3E6A3"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/card_logo_2"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:visibility="gone" />
+                </FrameLayout>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -365,16 +407,30 @@
                 android:minHeight="40dp"
                 android:paddingStart="4dp">
 
-                <TextView
-                    android:id="@+id/card_icon_3"
+                <FrameLayout
                     android:layout_width="24dp"
                     android:layout_height="24dp"
-                    android:background="@drawable/widget_icon_bg"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:textColor="#B8E9D4"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    android:background="@drawable/widget_icon_bg">
+
+                    <TextView
+                        android:id="@+id/card_icon_3"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:textColor="#D3E6A3"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/card_logo_3"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:visibility="gone" />
+                </FrameLayout>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -492,7 +548,7 @@
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="G"
-            android:textColor="#A6EDC9"
+            android:textColor="#D3E6A3"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -510,7 +566,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:textColor="#F0F2F4"
+                android:textColor="#F0F2ED"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -521,7 +577,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="2"
-                android:textColor="#A8B5AE"
+                android:textColor="#97A2A7"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -535,7 +591,7 @@
             android:paddingEnd="9dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:textColor="#C5F3D8"
+            android:textColor="#D3E6A3"
             android:textSize="12sp" />
     </LinearLayout>
 </FrameLayout>

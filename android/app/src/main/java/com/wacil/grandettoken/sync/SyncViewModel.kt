@@ -10,14 +10,17 @@ import com.wacil.grandettoken.sync.sync.MergedSnapshot
 import com.wacil.grandettoken.sync.sync.RefreshResult
 import com.wacil.grandettoken.sync.sync.SyncScheduler
 import com.wacil.grandettoken.sync.widget.WidgetSyncBridge
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SyncUiState(
+    val initialized: Boolean = false,
     val group: GroupInfo? = null,
     val merged: MergedSnapshot? = null,
     val loading: Boolean = false,
@@ -33,13 +36,30 @@ data class SyncUiState(
 
 class SyncViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = GroupRepository(app)
-    private val _state = MutableStateFlow(initialState())
+    private val _state = MutableStateFlow(SyncUiState())
     val state = _state.asStateFlow()
     private var pollJob: Job? = null
+    private var wantsPolling = false
+    private var pendingRefresh = false
 
-    private fun initialState(): SyncUiState {
+    init {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { loadInitialState() }
+            _state.value = loaded
+            if (wantsPolling && loaded.group != null) {
+                startPolling()
+            }
+            if (pendingRefresh && loaded.group != null) {
+                pendingRefresh = false
+                refresh(manual = false)
+            }
+        }
+    }
+
+    private fun loadInitialState(): SyncUiState {
         val info = repo.info()
         return SyncUiState(
+            initialized = true,
             group = info,
             merged = repo.cached(),
             lastRefresh = info?.lastRefresh ?: 0,
@@ -61,9 +81,10 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(loading = true, error = null) }
             when (val r = repo.join(code)) {
                 is JoinResult.Success -> {
-                    val info = repo.info()
+                    val info = withContext(Dispatchers.IO) { repo.info() }
                     _state.update {
                         it.copy(
+                            initialized = true,
                             group = info,
                             merged = r.merged,
                             loading = false,
@@ -80,7 +101,6 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                     onSuccess()
                 }
                 is JoinResult.Error -> _state.update {
-                    // 错误码对用户隐藏(SYNC_* 前缀),码本身在「设置 → 诊断」里仍有展示位
                     it.copy(loading = false, error = r.message)
                 }
             }
@@ -88,31 +108,37 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh(manual: Boolean = false) {
+        if (!_state.value.initialized) {
+            pendingRefresh = true
+            return
+        }
         if (_state.value.group == null) return
         viewModelScope.launch {
             _state.update { it.copy(loading = true) }
             when (val r = repo.refresh(force = manual)) {
                 is RefreshResult.Loaded -> {
+                    val hasTok = withContext(Dispatchers.IO) { repo.hasToken() }
                     _state.update {
                         it.copy(
                             merged = r.merged,
                             loading = false,
                             error = null,
                             lastRefresh = System.currentTimeMillis() / 1000,
-                            loggedIn = repo.hasToken(),
+                            loggedIn = hasTok,
                         )
                     }
                     NotificationHelper.onRefreshResult(getApplication(), r, r.merged)
                     WidgetSyncBridge.onRefreshResult(getApplication(), r)
                 }
                 is RefreshResult.NotModified -> {
+                    val hasTok = withContext(Dispatchers.IO) { repo.hasToken() }
                     _state.update {
                         it.copy(
                             merged = r.merged ?: it.merged,
                             loading = false,
                             error = null,
                             lastRefresh = System.currentTimeMillis() / 1000,
-                            loggedIn = repo.hasToken(),
+                            loggedIn = hasTok,
                         )
                     }
                     NotificationHelper.onRefreshResult(
@@ -136,12 +162,12 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                     WidgetSyncBridge.onRefreshResult(getApplication(), r)
                 }
                 is RefreshResult.Error -> {
+                    val hasTok = if (r.code == "SYNC_AUTH") false else withContext(Dispatchers.IO) { repo.hasToken() }
                     _state.update {
                         it.copy(
                             loading = false,
-                            // 错误码对用户隐藏(同上),r.code 仍用于下面 SYNC_AUTH 的判定与诊断卡
                             error = r.message,
-                            loggedIn = if (r.code == "SYNC_AUTH") false else repo.hasToken(),
+                            loggedIn = hasTok,
                         )
                     }
                     NotificationHelper.onRefreshResult(getApplication(), r, _state.value.merged)
@@ -175,7 +201,10 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     fun logout() {
         stopPolling()
         repo.logout()
-        _state.value = SyncUiState(remotePreferChooser = repo.remotePreferChooser())
+        _state.value = SyncUiState(
+            initialized = true,
+            remotePreferChooser = repo.remotePreferChooser(),
+        )
         WidgetSyncBridge.onGroupChanged(getApplication())
     }
 
@@ -212,6 +241,8 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startPolling() {
+        wantsPolling = true
+        if (!_state.value.initialized || _state.value.group == null) return
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             while (true) {
@@ -222,6 +253,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopPolling() {
+        wantsPolling = false
         pollJob?.cancel()
         pollJob = null
     }

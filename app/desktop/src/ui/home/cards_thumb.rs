@@ -283,7 +283,7 @@ pub(super) fn thumbnail<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: FormRow) -
     let short_name = if view_c.id == "google-cloud" {
         "Gemini · GCP".to_string()
     } else {
-        view_c.name.clone()
+        fmt::ellipsis_cols(&view_c.name, 16)
     };
 
     let top_row = row![
@@ -399,8 +399,9 @@ pub(super) fn thumbnail<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: FormRow) -
     } else {
         t.tx3
     };
+    let st_left_cols = if st_right.is_empty() { 22 } else { 14 };
     let mut bottom_row = row![container(
-        text(st_left)
+        text(fmt::ellipsis_cols(&st_left, st_left_cols))
             .size(body_px(10.0, u))
             .color(bottom_color)
             .wrapping(iced::widget::text::Wrapping::None),

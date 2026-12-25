@@ -321,7 +321,7 @@ impl DesktopApp {
                     Err(e) => {
                         if let Some(prev) = self.detail.plan_prev_settings.take() {
                             self.detail.plan_settings = prev.clone();
-                            self.plan_settings = prev;
+                            self.set_plan_settings(prev);
                         }
                         self.detail.plan_dirty = true;
                         self.toast(format!("计划设置保存失败，可保留输入后重试：{e}"), true);

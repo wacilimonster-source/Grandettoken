@@ -2,8 +2,6 @@ package com.wacil.grandettoken.sync.update
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
-import org.bouncycastle.crypto.signers.Ed25519Signer
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 
@@ -53,7 +51,7 @@ object SignedUpdateManifestVerifier {
         require(rawManifest.isNotEmpty() && rawManifest.size <= MAX_MANIFEST_BYTES) {
             "UPDATE_MANIFEST_SIZE"
         }
-        require(publicKey.size == Ed25519PublicKeyParameters.KEY_SIZE) { "UPDATE_KEY_INVALID" }
+        require(Ed25519Verify.isValidPublicKey(publicKey)) { "UPDATE_KEY_INVALID" }
         val envelope = runCatching {
             json.decodeFromString<SignedUpdateManifest>(
                 StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(rawManifest)).toString()
@@ -68,13 +66,10 @@ object SignedUpdateManifestVerifier {
         require(payloadBytes.isNotEmpty() && payloadBytes.size <= MAX_PAYLOAD_BYTES) {
             "UPDATE_PAYLOAD_SIZE"
         }
-        require(signature.size == 64) { "UPDATE_SIGNATURE_INVALID" }
-
-        val verifier = Ed25519Signer().apply {
-            init(false, Ed25519PublicKeyParameters(publicKey, 0))
-            update(payloadBytes, 0, payloadBytes.size)
+        require(signature.size == Ed25519Verify.SIGNATURE_BYTES) { "UPDATE_SIGNATURE_INVALID" }
+        require(Ed25519Verify.verify(publicKey, payloadBytes, signature)) {
+            "UPDATE_SIGNATURE_INVALID"
         }
-        require(verifier.verifySignature(signature)) { "UPDATE_SIGNATURE_INVALID" }
 
         val payload = runCatching {
             json.decodeFromString<UpdatePayload>(

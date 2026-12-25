@@ -249,7 +249,7 @@
                 android:gravity="center"
                 android:includeFontPadding="false"
                 android:text="↻"
-                android:textColor="#C9D9D3"
+                android:textColor="#AFB8BB"
                 android:textSize="17sp" />
 
             <TextView
@@ -286,7 +286,7 @@
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="G"
-            android:textColor="#A6EDC9"
+            android:textColor="#D3E6A3"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -304,7 +304,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:textColor="#F0F2F4"
+                android:textColor="#F0F2ED"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -315,7 +315,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:textColor="#A8B5AE"
+                android:textColor="#97A2A7"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -329,7 +329,7 @@
             android:paddingEnd="9dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:textColor="#C5F3D8"
+            android:textColor="#D3E6A3"
             android:textSize="12sp" />
     </LinearLayout>
 </FrameLayout>

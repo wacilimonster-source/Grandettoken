@@ -330,7 +330,11 @@ impl DesktopApp {
     /// 设置索引 → 关闭设置 → 吸附收回 → 形态退回。
     fn escape(&mut self) -> Task<Msg> {
         if self.show_remote {
-            self.show_remote = false;
+            if self.remote.renaming.is_some() {
+                self.remote.renaming = None;
+            } else {
+                self.show_remote = false;
+            }
             return Task::none();
         }
         if self.show_promo {
@@ -478,7 +482,7 @@ impl DesktopApp {
                 );
             }
             RuntimeEvent::RemoteLinksUpdated => {
-                self.remote_links = self.runtime.cached_remote_links();
+                self.remote.links = self.runtime.cached_remote_links();
             }
             RuntimeEvent::ServiceStatusChanged | RuntimeEvent::SnapshotUpdated => {}
         }

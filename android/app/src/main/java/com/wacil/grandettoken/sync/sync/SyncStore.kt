@@ -106,9 +106,11 @@ data class GroupInfo(
 )
 
 class SyncStore(context: Context) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences("grandettoken_sync", Context.MODE_PRIVATE)
-    private val box = KeystoreBox()
+    private val appContext = context.applicationContext
+    private val prefs by lazy {
+        appContext.getSharedPreferences("grandettoken_sync", Context.MODE_PRIVATE)
+    }
+    private val box: KeystoreBox by lazy { KeystoreBox() }
 
     fun hasGroup(): Boolean = prefs.contains(KEY_GROUP)
 

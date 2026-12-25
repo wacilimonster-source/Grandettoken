@@ -398,6 +398,29 @@ pub fn ellipsis(s: &str, max_chars: usize) -> String {
     s.to_string()
 }
 
+/// 按显示列宽（CJK 计 2 列、ASCII 计 1 列）截断并补 `…`，避免硬裁半个汉字。
+pub fn ellipsis_cols(s: &str, max_cols: usize) -> String {
+    if max_cols == 0 {
+        return String::new();
+    }
+    if display_width(s) <= max_cols {
+        return s.to_string();
+    }
+    let budget = max_cols.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in s.chars() {
+        let w = if ('\u{2e80}'..='\u{ffef}').contains(&ch) { 2 } else { 1 };
+        if used + w > budget {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +473,18 @@ mod tests {
         let far = date_label(now + 25 * 86_400, now);
         assert!(far.contains("周"), "far date should include weekday: {far}");
         assert!(far.contains('-'), "far date should include MM-DD: {far}");
+    }
+
+    #[test]
+    fn ellipsis_cols_respects_cjk_width_and_preserves_short_text() {
+        assert_eq!(ellipsis_cols("Codex", 8), "Codex");
+        assert_eq!(ellipsis_cols("Codex", 5), "Codex");
+        assert_eq!(ellipsis_cols("渠道名称非常长测试", 10), "渠道名称…");
+        assert_eq!(ellipsis_cols("渠道名称", 0), "");
+        assert_eq!(ellipsis_cols("渠道名称", 1), "…");
+        assert_eq!(ellipsis_cols("渠道名称", 2), "…");
+        assert_eq!(ellipsis_cols("ab测试", 3), "ab…");
+        assert_eq!(ellipsis_cols("🚀测试名称", 5), "🚀测…");
+        assert!(display_width(&ellipsis_cols("Antigravity · 团队账号", 14)) <= 14);
     }
 }

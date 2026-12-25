@@ -159,35 +159,35 @@ fn promo_background_fetch_keeps_unread_and_failure_retains_snapshot() {
             url: "https://www.aipromonow.com/promos/b".into(),
         },
     ];
-    app.promo_refreshing = true;
+    app.promo.refreshing = true;
     let _ = app.update(Msg::PromoItemsLoaded(Ok(items)));
-    assert!(!app.promo_refreshing);
-    assert!(!app.promo_failed);
+    assert!(!app.promo.refreshing);
+    assert!(!app.promo.failed);
     assert_eq!(app.promo_new(), 2, "后台静默刷新不得自动标已读");
 
-    // 拉取失败保留旧快照并标 promo_failed。
-    app.promo_refreshing = true;
+    // 拉取失败保留旧快照并标 promo.failed。
+    app.promo.refreshing = true;
     let _ = app.update(Msg::PromoItemsLoaded(Err("HTTP 500".into())));
-    assert!(!app.promo_refreshing);
-    assert!(app.promo_failed);
-    assert_eq!(app.promo_items.len(), 2, "失败时须保留上次快照");
+    assert!(!app.promo.refreshing);
+    assert!(app.promo.failed);
+    assert_eq!(app.promo.items.len(), 2, "失败时须保留上次快照");
 
     // 重试不沿用上一轮的失败徽标，也不清空缓存或自动标已读。
     let _ = app.update(Msg::FetchPromo);
-    assert!(app.promo_refreshing);
-    assert!(!app.promo_failed);
+    assert!(app.promo.refreshing);
+    assert!(!app.promo.failed);
     assert_eq!(app.promo_new(), 2);
 
     // 搜索、分页与展开状态正常切换。
     let _ = app.update(Msg::PromoLoadMore);
-    assert_eq!(app.promo_shown, 48);
+    assert_eq!(app.promo.shown, 48);
     let _ = app.update(Msg::PromoQuery("Deal A".into()));
-    assert_eq!(app.promo_query, "Deal A");
-    assert_eq!(app.promo_shown, 24);
+    assert_eq!(app.promo.query, "Deal A");
+    assert_eq!(app.promo.shown, 24);
     let _ = app.update(Msg::PromoToggleExpand("https://www.aipromonow.com/promos/a".into()));
-    assert!(app.promo_expanded.contains("https://www.aipromonow.com/promos/a"));
+    assert!(app.promo.expanded.contains("https://www.aipromonow.com/promos/a"));
     let _ = app.update(Msg::PromoToggleExpand("https://www.aipromonow.com/promos/a".into()));
-    assert!(!app.promo_expanded.contains("https://www.aipromonow.com/promos/a"));
+    assert!(!app.promo.expanded.contains("https://www.aipromonow.com/promos/a"));
 }
 
 #[test]

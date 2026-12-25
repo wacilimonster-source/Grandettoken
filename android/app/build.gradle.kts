@@ -44,7 +44,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("release")
             // 正式发布构建强制关闭测试更新开关与明文 HTTP，防止继承本机环境变量或 Gradle daemon 残留。
             buildConfigField("boolean", "ALLOW_TEST_UPDATE_URL", "false")
@@ -105,12 +110,13 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
-    implementation(libs.bcprov)
     implementation(libs.zxing.embedded)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(kotlin("test"))
+    // 仅单测保留 BouncyCastle 生成随机 Ed25519 签名，与零依赖验签器交叉校验；不打入 APK。
+    testImplementation(libs.bcprov)
 }
 
 // 两端共用 contract/fixtures；复制到单元测试资源目录，避免手工维护第二份。

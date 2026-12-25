@@ -60,6 +60,7 @@ fn test_app(name: &str) -> DesktopApp {
     DesktopApp {
         runtime,
         snapshot,
+        snapshot_rev: 0,
         cfg,
         cfg_gen: 0,
         win: WindowMachine::default(),
@@ -69,6 +70,7 @@ fn test_app(name: &str) -> DesktopApp {
         codex_status: String::new(),
         codex_profile: tokenscope_core::codex_reset::Profile::default(),
         codex_subs: Default::default(),
+        codex_subs_rev: 0,
         ledger_cache: Default::default(),
         detail: crate::detail_state::DetailState::default(),
         manage_tab: ManageTab::Index,
@@ -90,16 +92,10 @@ fn test_app(name: &str) -> DesktopApp {
         commander,
         commander_snap,
         sync_brief,
-        promo_text: String::new(),
-        promo_items: Vec::new(),
+        promo: crate::overlay_state::PromoUiState::default(),
         plan_settings: Default::default(),
-        promo_read: Default::default(),
-        promo_refreshing: false,
-        promo_failed: false,
-        promo_query: String::new(),
-        promo_shown: crate::overlay_state::PROMO_PAGE_SIZE,
-        promo_expanded: Default::default(),
-        promo_updated_at: 0,
+        plan_settings_rev: 0,
+        plan_events_cache: std::cell::RefCell::new(crate::app::PlanEventsCache::default()),
         checkin_days: Vec::new(),
         checkin_history: Vec::new(),
         checkin_first_ts: Default::default(),
@@ -123,10 +119,7 @@ fn test_app(name: &str) -> DesktopApp {
         manage_focus: None,
         show_promo: false,
         show_remote: false,
-        remote_links: tokenscope_runtime::sync_flow::RemoteLinksSnapshot::default(),
-        remote_pulling: false,
-        remote_filter: 0,
-        remote_show_self: false,
+        remote: crate::remote_state::RemoteUiState::default(),
         show_update_card: false,
         folded: Vec::new(),
         fold_open: false,
@@ -412,7 +405,7 @@ fn gateway_wire_strings_map_to_protocols() {
 #[test]
 fn promo_unread_is_per_url() {
     let mut app = test_app("promo-unread");
-    app.promo_items = vec![
+    app.promo.items = vec![
         tokenscope_runtime::promo::PromoItem {
             title: "A".into(),
             summary: String::new(),
@@ -425,8 +418,38 @@ fn promo_unread_is_per_url() {
         },
     ];
     assert_eq!(app.promo_new(), 2);
-    app.promo_read.insert("https://a".into());
+    app.promo.read.insert("https://a".into());
     assert_eq!(app.promo_new(), 1);
-    app.promo_read.insert("https://b".into());
+    app.promo.read.insert("https://b".into());
     assert_eq!(app.promo_new(), 0);
+}
+
+#[test]
+fn quota_plan_events_reuses_cache_across_frames_and_invalidates_on_change() {
+    let mut app = test_app("plan-cache");
+    let t0 = 1_764_720_000;
+    let _ = app.quota_plan_events_at(t0);
+    let _ = app.quota_plan_events_at(t0 + 15);
+    assert_eq!(app.plan_events_cache.borrow().computes, 1, "同快照同分钟重复重绘不得重算");
+
+    // 1. 跨分钟槽失效
+    let _ = app.quota_plan_events_at(t0 + 60);
+    assert_eq!(app.plan_events_cache.borrow().computes, 2);
+    // 2. 新快照代际失效
+    let next_snap = std::sync::Arc::clone(&app.snapshot);
+    let _ = app.update(Msg::Snapshot(next_snap));
+    let _ = app.quota_plan_events_at(t0 + 60);
+    assert_eq!(app.plan_events_cache.borrow().computes, 3);
+    // 3. 套餐设置变更失效
+    app.set_plan_settings(Default::default());
+    let _ = app.quota_plan_events_at(t0 + 60);
+    assert_eq!(app.plan_events_cache.borrow().computes, 4);
+    // 4. Codex 订阅截止日变更失效
+    app.codex_subs_rev = app.codex_subs_rev.wrapping_add(1);
+    let _ = app.quota_plan_events_at(t0 + 60);
+    assert_eq!(app.plan_events_cache.borrow().computes, 5);
+    // 5. stale_after_sec 变更失效
+    app.cfg.stale_after_sec = app.cfg.stale_after_sec.saturating_add(60);
+    let _ = app.quota_plan_events_at(t0 + 60);
+    assert_eq!(app.plan_events_cache.borrow().computes, 6);
 }

@@ -16,6 +16,7 @@ impl DesktopApp {
             // ── 订阅：快照 ──
             Msg::Snapshot(snap) => {
                 self.snapshot = snap;
+                self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
                 self.cfg.checkin = self.runtime.get_config().checkin;
                 self.refresh_codex_subs();
                 if self.expiry_only {
@@ -29,11 +30,8 @@ impl DesktopApp {
                 }
                 self.commander_snap = self.commander.status();
                 if let Some(tray) = self.tray.as_mut() {
-                    tray.sync_from_snapshot(
-                        &self.snapshot.channels,
-                        self.snapshot.home.as_deref(),
-                        &self.cfg,
-                    );
+                    let busy = (!self.gateway.busy.is_empty(), self.run.commander_busy.is_some());
+                    tray.sync_from_snapshot(&self.snapshot.channels, self.snapshot.home.as_deref(), &self.cfg, &self.snapshot.services, &self.commander_snap, self.win.form, busy);
                 }
                 // 胶囊/紧凑条的宽度取决于当前文本（100.0% vs 9.5%），刷新后要重新 fit。
                 let detail_task = self.on_snapshot_detail();
@@ -73,7 +71,40 @@ impl DesktopApp {
                     }
                 }
                 TrayAction::ShowWindow => self.show_window(),
+                TrayAction::ToggleForm => {
+                    let next = if self.win.form == WindowForm::Pill {
+                        WindowForm::Panel
+                    } else {
+                        WindowForm::Pill
+                    };
+                    let sw = self.update(Msg::SwitchForm(next));
+                    if self.win.visible {
+                        sw
+                    } else {
+                        Task::batch([self.show_window(), sw])
+                    }
+                }
                 TrayAction::Refresh => self.update(Msg::RefreshNow),
+                TrayAction::ToggleGateway => {
+                    if !self.gateway.busy.is_empty() {
+                        self.toast("本地模型网关切换中，请稍候", false);
+                        Task::none()
+                    } else if self.snapshot.services.gateway_running {
+                        self.update(Msg::GatewayStop)
+                    } else {
+                        self.update(Msg::GatewayStart)
+                    }
+                }
+                TrayAction::ToggleCommander => {
+                    if self.run.commander_busy.is_some() {
+                        self.toast("Gemini 本机代理切换中，请稍候", false);
+                        Task::none()
+                    } else if self.commander_snap.active {
+                        self.update(Msg::CommanderStop)
+                    } else {
+                        self.update(Msg::CommanderStart)
+                    }
+                }
                 TrayAction::Quit => self.update(Msg::Quit),
             },
             // ── 订阅：1s/30s 时基 ──
@@ -103,11 +134,8 @@ impl DesktopApp {
                     self.commander_snap = self.commander.status();
                 }
                 if let Some(tray) = self.tray.as_mut() {
-                    tray.sync_from_snapshot(
-                        &self.snapshot.channels,
-                        self.snapshot.home.as_deref(),
-                        &self.cfg,
-                    );
+                    let busy = (!self.gateway.busy.is_empty(), self.run.commander_busy.is_some());
+                    tray.sync_from_snapshot(&self.snapshot.channels, self.snapshot.home.as_deref(), &self.cfg, &self.snapshot.services, &self.commander_snap, self.win.form, busy);
                 }
                 if self.win.form == WindowForm::Pill
                     && self.win.docked.is_none()

@@ -258,7 +258,7 @@ pub fn view<'a>(
         None => Space::with_height(0).into(),
     };
 
-    let mut col = column_limited(t, u, body.into(), hair);
+    let mut col = column_limited(t, u, body.into(), hair, pill_dots(t, u, index, total));
     if peek {
         col = col.push(peek_body(t, u, c, channels, home, cfg, now, total, index));
     }
@@ -277,18 +277,55 @@ pub fn view<'a>(
         .into()
 }
 
+fn pill_dot_spec(index: usize, total: usize) -> Vec<bool> {
+    if total <= 1 { return Vec::new(); }
+    let shown = total.min(7);
+    (0..shown).map(|i| i == index % shown).collect()
+}
+
+/// 多渠道轮播指示点（`total > 1` 时显示，当前页高亮拉长）。
+fn pill_dots<'a>(t: Tokens, u: f32, index: usize, total: usize) -> Option<Element<'a, Msg>> {
+    let spec = pill_dot_spec(index, total);
+    if spec.is_empty() { return None; }
+    let h = px(2.5, u).max(2.0);
+    let mut dots = row![].spacing(px(3.0, u)).align_y(Alignment::Center);
+    for is_active in spec {
+        let (w, col) = if is_active { (px(8.0, u), t.ac) } else { (px(3.0, u), t.line2) };
+        dots = dots.push(
+            container(Space::with_width(Length::Fixed(w))).width(Length::Fixed(w)).height(Length::Fixed(h))
+                .style(move |_| container::Style {
+                    background: Some(col.into()),
+                    border: iced::Border { radius: 999.0.into(), ..Default::default() },
+                    ..Default::default()
+                }),
+        );
+    }
+    Some(
+        container(dots).width(Length::Fill).center_x(Length::Fill).padding(iced::Padding { top: px(2.0, u), right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            })
+            .into(),
+    )
+}
+
 fn column_limited<'a>(
     _t: Tokens,
     u: f32,
     body: Element<'a, Msg>,
     hair: Element<'a, Msg>,
+    dots: Option<Element<'a, Msg>>,
 ) -> iced::widget::Column<'a, Msg> {
-    iced::widget::column![
-        container(body).padding([px(3.0, u), px(9.0, u)]),
+    let mut col = iced::widget::column![
+        container(body).padding([px(2.0, u), px(9.0, u)]),
         container(hair).padding([0.0, px(16.0, u)])
     ]
     .spacing(0)
-    .width(Length::Fill)
+    .width(Length::Fill);
+    if let Some(d) = dots {
+        col = col.push(d);
+    }
+    col
 }
 
 /// 全局最紧渠道：取 `home.risk` 或 `home.order[0]` 对应的可见渠道，不随轮播变动。
@@ -405,5 +442,47 @@ mod tests {
         let cfg = Config::default();
         let w = desired_width(Some(&c), None, &cfg, 0, 1.0);
         assert!(w >= 150.0, "width {w} too tight for 'OC | 68.0% … ▴'");
+    }
+
+    #[test]
+    fn pill_carousel_dots_appear_only_for_multiple_channels_and_fit_height() {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::widget::Tree;
+        use iced::Size;
+
+        let t = crate::theme::DARK;
+        assert!(pill_dots(t, 1.0, 0, 1).is_none());
+        assert!(pill_dots(t, 1.0, 1, 3).is_some());
+        assert_eq!(pill_dot_spec(0, 3), vec![true, false, false]);
+        assert_eq!(pill_dot_spec(1, 3), vec![false, true, false]);
+        assert_eq!(pill_dot_spec(8, 10), vec![false, true, false, false, false, false, false]);
+
+        let mut c = ChannelView::default();
+        c.id = "codex".into();
+        c.name = "Codex".into();
+        c.short = "CX".into();
+        c.kind = Kind::Percent;
+        c.has_key = true;
+        c.valid = true;
+        c.remaining = Some(82.0);
+        let cfg = Config::default();
+        let list = [c.clone()];
+        let mut renderer = crate::theme::test_renderer();
+        for scale in ["md", "lg", "xl"] {
+            let u = crate::theme::scale_of(scale);
+            let w = desired_width(Some(&c), None, &cfg, 0, u);
+            let h = px(46.0, u);
+            let el = view(t, u, Some(&c), &list, None, &cfg, 0, false, 1, 3);
+            let node = el.as_widget().layout(
+                &mut Tree::new(&el),
+                &mut renderer,
+                &Limits::new(Size::ZERO, Size::new(w, h)),
+            );
+            assert!(
+                node.size().height <= h + 0.5,
+                "{scale}: 胶囊高度 {} 超出 {h}",
+                node.size().height
+            );
+        }
     }
 }

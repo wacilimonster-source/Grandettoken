@@ -13,6 +13,7 @@ mod logos;
 mod msg;
 mod notify;
 mod overlay_state;
+mod remote_state;
 mod run_state;
 mod subscriptions;
 mod sync_state;
@@ -61,7 +62,7 @@ impl DesktopApp {
             cfg: &self.cfg,
             home: self.snapshot.home.as_deref(),
             channels: &self.snapshot.channels,
-            remote_links: &self.remote_links,
+            remote_links: &self.remote.links,
             services: &self.snapshot.services,
             commander: &self.commander_snap,
             footer_active: self.footer_active(),
@@ -81,7 +82,7 @@ impl DesktopApp {
             update_phase: self.update_phase,
             update_progress: self.update_progress,
             promo_new: self.promo_new(),
-            promo_failed: self.promo_failed,
+            promo_failed: self.promo.failed,
             plan_events: self.quota_plan_events(),
         }
     }
@@ -108,10 +109,7 @@ impl DesktopApp {
                 t,
                 u,
                 ui::overlays_remote::RemoteViewCtx {
-                    snap: &self.remote_links,
-                    pulling: self.remote_pulling,
-                    filter: self.remote_filter,
-                    show_self: self.remote_show_self,
+                    state: &self.remote,
                 },
             );
             return self.panel_shell(t, u, body);
@@ -121,13 +119,13 @@ impl DesktopApp {
                 t,
                 u,
                 ui::overlays::PromoViewCtx {
-                    body: &self.promo_text,
-                    items: &self.promo_items,
-                    refreshing: self.promo_refreshing,
-                    failed: self.promo_failed,
-                    query: &self.promo_query,
-                    shown: self.promo_shown,
-                    expanded: &self.promo_expanded,
+                    body: &self.promo.text,
+                    items: &self.promo.items,
+                    refreshing: self.promo.refreshing,
+                    failed: self.promo.failed,
+                    query: &self.promo.query,
+                    shown: self.promo.shown,
+                    expanded: &self.promo.expanded,
                 },
             );
             return self.panel_shell(t, u, body);
@@ -189,10 +187,11 @@ impl DesktopApp {
                         vault_query: &self.vault_query,
                         vault_items: &self.vault_items,
                         vault_revealed: self.vault_revealed.as_ref(),
+                        services: &self.snapshot.services,
                         commander: &self.commander_snap,
                         sync_brief: &self.sync_brief,
-                        promo_text: &self.promo_text,
-                        promo_items: &self.promo_items,
+                        promo_text: &self.promo.text,
+                        promo_items: &self.promo.items,
                         checkin_days: &self.checkin_days,
                         checkin_history: &self.checkin_history,
                         checkin_first_ts: &self.checkin_first_ts,

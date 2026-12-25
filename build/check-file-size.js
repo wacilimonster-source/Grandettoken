@@ -37,12 +37,14 @@ const SOFT_LIMIT = 1500;
 const BUDGETS = {};
 const GROUP_BUDGETS = [];
 
-// 不参与判定的路径:构建产物、依赖、测试夹具
+// 不参与通用扫描的路径:构建产物、依赖、测试夹具（Android 业务源码由 ANDROID_KT_DIRS 单独按 500 行红线扫描）
 const SKIP_DIRS = new Set(["node_modules", "target", "build", "dist", ".git", "docs", "android"]);
 
-// 原生三 crate 是纯 Rust 新壳,按单文件 500 行硬红线拆模块;构建产物目录由 SKIP_DIRS 排除。
+// 原生三 crate 与 Android 主源码均按单文件 500 行硬红线拆模块;构建产物目录由 SKIP_DIRS 排除。
 const NATIVE_RS_LIMIT = 500;
 const NATIVE_RS_DIRS = ["app/desktop/src", "app/runtime/src", "app/webcapture/src"];
+const ANDROID_KT_LIMIT = 500;
+const ANDROID_KT_DIRS = ["android/app/src/main/java"];
 
 function countLines(file) {
   const s = fs.readFileSync(file, "utf8");
@@ -50,14 +52,14 @@ function countLines(file) {
   return s.split("\n").length - (s.endsWith("\n") ? 1 : 0);
 }
 
-function walk(dir, out) {
+function walk(dir, out, extRe = /\.(js|rs|html|css)$/) {
   for (const name of fs.readdirSync(dir)) {
     const p = path.join(dir, name);
     const st = fs.statSync(p);
     if (st.isDirectory()) {
       if (SKIP_DIRS.has(name)) continue;
-      walk(p, out);
-    } else if (/\.(js|rs|html|css)$/.test(name)) {
+      walk(p, out, extRe);
+    } else if (extRe.test(name)) {
       out.push(p);
     }
   }
@@ -69,30 +71,38 @@ function groupFiles(dir, pattern) {
 }
 
 /**
- * 原生 crate 红线:逐目录收集 `.rs` 并判定单文件行数。
- * 目录不存在时跳过(兼容还没有原生 crate 的分支);目录存在却没有 `.rs` 说明路径写错。
+ * 逐目录收集指定后缀源码并判定单文件行数（原生 Rust 与 Android Kotlin 共用）。
  */
-function collectOversizedNativeRs(absDirs) {
+function collectOversizedByExt(absDirs, ext, limit, label) {
   const checked = [];
   const bad = [];
   let max = { file: "", lines: 0 };
+  const extRe = new RegExp(`\\${ext}$`);
   for (const absDir of absDirs) {
     if (!fs.existsSync(absDir)) continue;
-    const files = walk(absDir, []).filter((file) => file.endsWith(".rs"));
+    const files = walk(absDir, [], extRe);
     if (!files.length) {
-      bad.push(`${path.relative(ROOT, absDir)}  原生 crate 目录下没有任何 .rs 文件 —— 路径是否写错?`);
+      bad.push(`${path.relative(ROOT, absDir)}  ${label}目录下没有任何 ${ext} 文件 —— 路径是否写错?`);
       continue;
     }
     for (const file of files) {
       const n = countLines(file);
       checked.push(file);
       if (n > max.lines) max = { file, lines: n };
-      if (n > NATIVE_RS_LIMIT) {
-        bad.push(`${path.relative(ROOT, file)}  ${n} 行 > 原生单文件红线 ${NATIVE_RS_LIMIT}`);
+      if (n > limit) {
+        bad.push(`${path.relative(ROOT, file)}  ${n} 行 > ${label}单文件红线 ${limit}`);
       }
     }
   }
   return { checked, bad, max };
+}
+
+function collectOversizedNativeRs(absDirs) {
+  return collectOversizedByExt(absDirs, ".rs", NATIVE_RS_LIMIT, "原生");
+}
+
+function collectOversizedAndroidKt(absDirs) {
+  return collectOversizedByExt(absDirs, ".kt", ANDROID_KT_LIMIT, "Android");
 }
 
 function selfTest() {
@@ -143,6 +153,17 @@ function selfTest() {
       fail++;
     } else {
       console.log("  ✓ target/ 下的构建产物不参与红线");
+    }
+    const overKt = path.join(nativeProbe, "Over.kt");
+    const exactKt = path.join(nativeProbe, "Exact.kt");
+    fs.writeFileSync(exactKt, "// x\n".repeat(ANDROID_KT_LIMIT), "utf8");
+    fs.writeFileSync(overKt, "// x\n".repeat(ANDROID_KT_LIMIT + 1), "utf8");
+    const ktGot = collectOversizedAndroidKt([nativeProbe]);
+    if (!ktGot.bad.some((line) => line.includes("Over.kt")) || ktGot.bad.some((line) => line.includes("Exact.kt"))) {
+      console.error("  ✗ Android .kt 单文件红线判定异常");
+      fail++;
+    } else {
+      console.log("  ✓ Android .kt 超过 500 行判红、等于 500 行放行");
     }
   } finally {
     fs.rmSync(nativeProbe, { recursive: true, force: true });
@@ -207,12 +228,18 @@ function main() {
     }
   }
 
-  // 原生三 crate:单文件 500 行硬红线(比 SOFT_LIMIT 更严,先拆模块再合入)。
+  // 原生三 crate 与 Android 主源码:单文件 500 行硬红线(先拆模块再合入)。
   const native = collectOversizedNativeRs(NATIVE_RS_DIRS.map((dir) => path.join(ROOT, dir)));
   for (const b of native.bad) bad.push(b);
   if (native.checked.length) {
     const relMax = path.relative(ROOT, native.max.file).replace(/\\/g, "/");
     notes.push(`原生三 crate .rs 单文件 ≤ ${NATIVE_RS_LIMIT}（${native.checked.length} 个文件,最大 ${native.max.lines} 行:${relMax}）`);
+  }
+  const androidKt = collectOversizedAndroidKt(ANDROID_KT_DIRS.map((dir) => path.join(ROOT, dir)));
+  for (const b of androidKt.bad) bad.push(b);
+  if (androidKt.checked.length) {
+    const relMax = path.relative(ROOT, androidKt.max.file).replace(/\\/g, "/");
+    notes.push(`Android .kt 单文件 ≤ ${ANDROID_KT_LIMIT}（${androidKt.checked.length} 个文件,最大 ${androidKt.max.lines} 行:${relMax}）`);
   }
 
   if (bad.length || extra.length) {

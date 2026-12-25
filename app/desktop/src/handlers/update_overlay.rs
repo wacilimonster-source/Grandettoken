@@ -12,7 +12,7 @@ use crate::{DesktopApp, Msg, APP_VERSION};
 impl DesktopApp {
     pub(crate) fn save_promo_cache(&self) -> Task<Msg> {
         let Some(raw) =
-            serialize_promo_cache(&self.promo_items, &self.promo_read, self.promo_updated_at)
+            serialize_promo_cache(&self.promo.items, &self.promo.read, self.promo.updated_at)
         else {
             return Task::none();
         };
@@ -31,8 +31,8 @@ impl DesktopApp {
 
     pub(crate) fn mark_promo_read(&mut self) -> Task<Msg> {
         let mut changed = false;
-        for item in &self.promo_items {
-            if self.promo_read.insert(item.url.clone()) {
+        for item in &self.promo.items {
+            if self.promo.read.insert(item.url.clone()) {
                 changed = true;
             }
         }
@@ -268,11 +268,11 @@ impl DesktopApp {
                 self.show_promo = !self.show_promo;
                 if self.show_promo {
                     self.run.hotkey_recording = false;
-                    self.promo_shown = PROMO_PAGE_SIZE;
+                    self.promo.shown = PROMO_PAGE_SIZE;
                     let read_task = self.mark_promo_read();
                     let now = tokenscope_core::fetch::now_ts();
-                    let stale = self.promo_items.is_empty()
-                        || now - self.promo_updated_at > PROMO_REFRESH_SEC;
+                    let stale = self.promo.items.is_empty()
+                        || now - self.promo.updated_at > PROMO_REFRESH_SEC;
                     if stale {
                         Task::batch([read_task, self.update(Msg::FetchPromo)])
                     } else {
@@ -287,13 +287,13 @@ impl DesktopApp {
                 Task::none()
             }
             Msg::FetchPromo => {
-                if self.promo_refreshing {
+                if self.promo.refreshing {
                     return Ok(Task::none());
                 }
-                self.promo_refreshing = true;
-                self.promo_failed = false;
-                if self.promo_items.is_empty() {
-                    self.promo_text = "正在拉取 AI 优惠…".into();
+                self.promo.refreshing = true;
+                self.promo.failed = false;
+                if self.promo.items.is_empty() {
+                    self.promo.text = "正在拉取 AI 优惠…".into();
                 }
                 let rt = Arc::clone(&self.runtime);
                 Task::perform(
@@ -302,21 +302,21 @@ impl DesktopApp {
                 )
             }
             Msg::PromoItemsLoaded(res) => {
-                self.promo_refreshing = false;
+                self.promo.refreshing = false;
                 match res {
                     Ok(items) => {
-                        self.promo_failed = false;
-                        self.promo_items = items;
-                        self.promo_updated_at = tokenscope_core::fetch::now_ts();
-                        self.promo_text = format!("{} 条优惠", self.promo_items.len());
+                        self.promo.failed = false;
+                        self.promo.items = items;
+                        self.promo.updated_at = tokenscope_core::fetch::now_ts();
+                        self.promo.text = format!("{} 条优惠", self.promo.items.len());
                         if self.show_promo {
                             return Ok(self.mark_promo_read());
                         }
                         return Ok(self.save_promo_cache());
                     }
                     Err(e) => {
-                        self.promo_failed = true;
-                        self.promo_text = e.clone();
+                        self.promo.failed = true;
+                        self.promo.text = e.clone();
                         if self.show_promo {
                             self.toast(e, true);
                         }
@@ -325,23 +325,23 @@ impl DesktopApp {
                 Task::none()
             }
             Msg::PromoQuery(q) => {
-                self.promo_query = q;
-                self.promo_shown = PROMO_PAGE_SIZE;
+                self.promo.query = q;
+                self.promo.shown = PROMO_PAGE_SIZE;
                 Task::none()
             }
             Msg::PromoLoadMore => {
-                self.promo_shown = self.promo_shown.saturating_add(PROMO_PAGE_SIZE);
+                self.promo.shown = self.promo.shown.saturating_add(PROMO_PAGE_SIZE);
                 Task::none()
             }
             Msg::PromoToggleExpand(url) => {
-                if !self.promo_expanded.remove(&url) {
-                    self.promo_expanded.insert(url);
+                if !self.promo.expanded.remove(&url) {
+                    self.promo.expanded.insert(url);
                 }
                 Task::none()
             }
             Msg::MarkPromoRead => self.mark_promo_read(),
             Msg::PromoLoaded(txt) => {
-                self.promo_text = txt;
+                self.promo.text = txt;
                 Task::none()
             }
             Msg::OpenUrl(url) => {

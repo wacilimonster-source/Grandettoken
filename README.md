@@ -10,17 +10,11 @@
 
 ![面板形态](docs/assets/panel.png)
 
-三种常驻形态,从一屏全览到 8px 竖条贴边:面板 → 胶囊 → 吸附屏幕边缘。
-另有一个**可选的紧凑条**(380×46 横条,默认关):在设置 → 显示里打开「启用紧凑条」后,
-用 `Ctrl+2` 切换。标题栏固定四枚入口(刷新 / 置顶 / 隐藏 / 胶囊),不再有弹出菜单。
-下面是同一次取数的另外两种形态:
+纯 Rust 原生 Windows 桌面挂件（Iced + wgpu GPU 渲染，tiny-skia 兜底，零常驻 WebView2），支持单列 / 双列 / 缩略三种面板布局，并可一键收起为胶囊或贴边竖条；另提供**可选的紧凑条**（380×46 横条，默认关，在设置 → 显示开启后可用 `Ctrl+2` 切换）。标题栏固定四枚入口（刷新 / 置顶 / 隐藏 / 胶囊），托盘右键菜单支持一键刷新、形态切换与本地网关 / Gemini 本机代理直达启停。
 
 | 紧凑条(可选) | 胶囊 |
 |---|---|
 | ![紧凑条](docs/assets/compact.png) | ![胶囊](docs/assets/pill.png) |
-
-> 截图由 `build/shot-panel.js` 用**仿真数据**截取 —— 界面上看到的是真实渲染路径,
-> 但数字是编的。脚本截完会把真实配置写回去(逐字段核对一致才算还原)。
 
 ---
 
@@ -30,18 +24,17 @@
 为了看一眼余额去开四个网页更麻烦。Grandettoken 把这些余额搬到桌面上:
 
 - **13 个内置渠道**，金额型 / 配额型 / 积分型三种口径分开渲染
-- **三级折叠**,最忙的时候收成一条 8×64 的竖条贴在屏幕边缘,鼠标移入才展开;需要再省地方时可在设置里启用紧凑条
-- **面板可缩放**:拖动窗口四边或四角调整大小(360×480 – 760×940),宽到 720 自动变两列;页脚常驻「↺ 默认大小」,点击回到 400×580(设置 → 显示也有入口)
-- **标题栏固定四枚入口** —— 刷新 / 置顶 / 隐藏 / 胶囊;退出只保留在底栏与托盘,设置页改为「索引 → 子页」,380px 下不再挤页签
+- **多形态低打扰**：单列（480×820）/ 双列（860×820）/ 缩略双列三种面板布局，随时收起为胶囊或贴边竖条，按需启用紧凑条
+- **标题栏固定四枚入口** —— 刷新 / 置顶 / 隐藏 / 胶囊；退出保留在底栏与托盘，设置页按「核心监控 / 本机扩展 / 偏好与系统」三段分组索引并带实时服务状态点
 - **跌破红线发系统通知**,只在跌破的那一刻响一次、一天最多一次
 - **取数失败绝不渲染成"余额归零"** —— 沿用上次成功快照 + 标注时间 + 真实错误原因
 - **密钥只进 Windows 凭据管理器**,不进配置文件、数据库、日志或导出文件
+- **Android 配套应用（可选）**：统一深石墨视觉、端到端加密 GitHub Gist 同步、4×1 / 4×2 桌面小组件、多 PC 远程访问链接按设备分组查看与直达打开
 - 无遥测；可选同步到手机（默认关闭，只写你自己的 GitHub secret gist，端到端加密）；除渠道接口、用户配置的端点和 GitHub 外，汇率换算会请求 open.er-api.com 或 api.frankfurter.dev，AI 优惠列表来自 www.aipromonow.com
 
 WorkBuddy 桌面凭据取数会以 `ELECTRON_RUN_AS_NODE=1` 启动本机已安装的客户端，读取其内部存储以解开登录凭据。超时时用系统 `taskkill /T /F` 终止本次启动的子进程树。Qoder 桌面凭据由当前 Windows 账户通过 DPAPI 解开 Electron safeStorage 密钥后读取。在渠道设置中隐藏对应渠道可停止该渠道的自动取数与签到。
 
-顺带两件事:**模型页**能把选中的模型一键写进本机的 Trae / WorkBuddy / WorkBuddy AI /
-ZCode / DeepSeek Harness(写入前备份、写完读回校验、失败自动回滚);
+顺带两件事:**密钥箱与可用模型**（设置第 2 位）统一管理 API Key、端点与当前密钥实测可用模型，提供模型名、完整端点、不含密钥配置与接入三件套一键复制（**不自动改写外部客户端/Agent 配置文件**）；
 **每日签到**能替你去领 Trae / WorkBuddy / Qoder / MiniMax 的积分(**默认开**,可在设置里逐渠道关掉)。
 
 ## 下载
@@ -71,7 +64,7 @@ installer   Grandettoken_<版本>_x64-setup.exe
 | **OpenCode Go** | 配额型 | $10/期包月,**未公开接口**只回百分比,不折算金额也不参与合计 |
 | **DeepSeek** | 金额型 · 充值型 | 充值型,无月限额,不画进度条 |
 | **Hapi** | 金额型 · 充值型 | 积分制,20 积分 = ¥1 |
-| **Gemini · Google Cloud** | 金额型 · 赠金 | 主动登录 Google Cloud 后读取结算账号剩余赠金，逐笔到期时间手填；本版在线取数待验收 |
+| **Gemini · Google Cloud** | 金额型 · 赠金 | 主动登录 Google Cloud 后读取结算账号剩余赠金，并从网页表格自动提取每笔赠金的结束日期 |
 | **Trae** | 积分型 | 每笔积分各有到期日,重点显示"哪一笔什么时候过期" |
 | **WorkBuddy** | 积分型 | 读桌面端凭据(含 refresh 续期),没装桌面端时回落到网页会话 |
 | **Codex** | 配额型 | 收起同显周与 5 小时额度（周优先）,展开查看准确重置时间、重置卡数量与逐卡到期日 |
@@ -97,7 +90,7 @@ consumption(t0,t1) = Σ max(0, remaining[i-1] - remaining[i])
 ```
 
 负差值(充值、配额重置)按 0 算。**代价是程序未运行的时段会形成数据空洞,数字偏小** ——
-界面上会标"推算",缺口超过 10 分钟还会标"数据自 X 起"。窗口起点没有基线时显示
+详情面板会说明快照差值口径与统计起点，窗口起点没有基线时显示
 "—— / 数据不足",**绝不把缺失数据渲染成"没花钱"或"已耗尽"**。
 
 ### 取数不消耗 token
@@ -135,10 +128,11 @@ Agent Platform 官方项目默认使用 **Vertex 原生**，已有官方渠道�
 
 每个模型 ID 对应一个上游。旧 `group/<id>` 已停用，使用过这类 ID 的客户端需改填「模型与联调」中复制的具体模型 ID。升级后已有渠道配置和历史用量可继续使用。
 
-- **渠道**用于添加、编辑、刷新和下架上游。
-- **接入设置**集中提供地址、网关访问密钥、网络设置和接入示例。Anthropic 客户端可使用本机根地址调用 `/v1/messages` 与 `/v1/messages/count_tokens`。
-- **本机客户端接入**支持 Trae、WorkBuddy、WorkBuddy AI、ZCode、DeepSeek Harness、Claude Code、Codex 和 OpenCode 的配置预览、确认写入与回滚。写入前保存 DPAPI 加密备份，客户端使用回环地址与网关访问密钥。上游密钥保存在 Windows 凭据管理器。请求脱敏可在「接入设置」开启，默认关闭。
-- **用量账本**统计近 1、7 或 30 天的请求、缓存命中率、P50/P95 首字耗时和按 4SAPI 价目表估算的费用。SQLite 保存最近 90 天的请求元数据，可手动清空。
+本地模型网关新装**默认关闭**，按用户最后一次显式启停自动记忆（配置损坏时跳过自启）。界面收敛为 3 个页签：
+
+- **渠道**：添加、内联编辑、刷新、下架上游，并支持对已发布模型右键测试连通性。
+- **接入设置**：集中提供本机/局域网地址、网关访问密钥、网络监听开关（启用局域网时必须使用网关密钥）、Sticky Prompt 脱敏开关（默认关闭）与接入参数复制；Anthropic 客户端可使用本机根地址调用 `/v1/messages` 与 `/v1/messages/count_tokens`。**不自动改写外部客户端/Agent 配置文件**。
+- **用量账本**：统计近 1、7 或 30 天的请求、缓存命中率、P50/P95 首字耗时、按 4SAPI 价目表估算的费用与入站 UA 归因（仅展示不作鉴权）。SQLite 保存最近 90 天的请求元数据，可手动清空。
 
 Codex 的自定义 provider 使用入站 Responses API。现有通用模型目录和 Chat、Messages 入口供支持这些协议的客户端使用。
 
@@ -147,18 +141,15 @@ Codex 的自定义 provider 使用入站 Responses API。现有通用模型目�
 ### Google Cloud 赠金渠道
 
 设置 → 渠道管理 → Gemini · Google Cloud → 连接 Google Cloud，主动登录并选择结算账号。
-赠金页面需显示全部记录并清除过滤条件。渠道显示状态为可用的赠金余额，每笔到期时间可手动填写或清除，
-时间按界面标明的本机时区解释。金额沿用结算币种，余额是结算账号共享额度，适用范围见每笔赠金说明。
+赠金页面需显示全部记录并清除过滤条件。渠道显示状态为可用的赠金余额，并从网页表格的「结束日期」列自动读取每笔自然日到期时间（缺列时照常更新余额并提示日期未提供）。金额沿用结算币种，余额是结算账号共享额度，首页按最早到期日汇总该批次金额展示，适用范围见每笔赠金说明。
 
-连接后通过独立 WebView2 窗口读取 `console.cloud.google.com` 的赠金表格，后台按折叠刷新间隔更新。
+连接后通过按需拉起的隔离 WebView2 窗口（`app/webcapture`）读取 `console.cloud.google.com` 的赠金表格，后台按周期更新并在完成后销毁抓取窗口。
 Google 登录会话由本机 `google-cloud-profile` 浏览器配置保存；应用只提取结算账号、赠金标识、名称、
-状态、金额及适用范围，不把 Cookie 或令牌搬进 SQLite、日志或同步载荷。
+状态、金额、结束日期及适用范围，不把 Cookie 或令牌搬进 SQLite、日志或同步载荷。
 表格结果通过本机拦截并取消的 `grandettoken.invalid` 导航桥交给应用。
 隐藏渠道或点击「停止连接」即可停止后台读取。停止连接保留本机登录及历史赠金记录，重新连接可复用登录。
-页面结构变化、登录失效或过滤条件导致读取不完整时保留旧余额并显示失败；手填日期到期后显示到期状态，
+页面结构变化、登录失效或过滤条件导致读取不完整时保留旧余额并显示失败；到期后只更新提示状态，
 金额由下一次 Google 页面刷新核对。
-
-本版按代码与模拟页面测试交付，真实 Google 登录后的在线取数仍待验收。
 
 | 项 | 做法 |
 |---|---|
@@ -166,6 +157,7 @@ Google 登录会话由本机 `google-cloud-profile` 浏览器配置保存；应�
 | 密钥**永不** | 写入 JSON、SQLite、日志或导出文件 —— 配置文件可以随便备份或分享 |
 | 同步凭据 | GitHub OAuth token 存 Windows 凭据管理器;同步载荷端到端加密后才写入你自己的 secret gist |
 | 网络 | 请求只发往渠道自身域名;可选同步只发往你自己的 GitHub。无遥测;应用本身无账号体系,同步使用你自己的 GitHub 授权 |
+| 开机自启 | 默认关闭；在「设置 → 刷新与启动」显式开启后写入当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Grandettoken`（仅影响当前 Windows 账户，关闭即移除） |
 | 数据库 | `%APPDATA%\com.wacil.tokenscope\tokenscope.db`(本地 SQLite,90 天明细 + 365 天归档) |
 | 体检报告 | 逐渠道真打一次接口 + 本机四项检查,结果可复制的纯文本 —— 里面只有域名、状态与数值,**没有任何密钥** |
 | MiniMax 凭据 | 读本机 MiniMax Code 客户端的**明文**登录文件(`~/.minimax/auth/prod/<区域>/mcode-public/auth.json`,与其它客户端登录态同一信任级别)。**令牌托管默认开**:MiniMax 的 access token 只有约 1 小时寿命,临近过期时挂件自动续期,并把轮换后的新令牌**原子回写**进同一份文件(保留 `generation` 字段,不会让客户端误判"在别处登录过")。如需只读模式（不刷新也不回写，令牌过期后渠道显示“需重新登录”），可通过环境变量 `MINIMAX_NOWRITEBACK=1` 硬关。令牌只进内存与该文件本身,不进日志(排查日志只记长度 + 指纹前 8 位) |
@@ -177,16 +169,7 @@ Google 登录会话由本机 `google-cloud-profile` 浏览器配置保存；应�
 - **OpenCode Go 的接口未公开**,无稳定性保证,响应结构一变该渠道就显示取数失败
   (渠道定义里标了 `unstable`,界面上可与稳定渠道区分)。
 - **OpenCode Zen 的按量付费 credits 余额没有公开接口**,只能在网页控制台查看。
-- **写入客户端配置要求目标进程不在运行** —— 它们的配置是内存态落盘,边跑边写会被覆盖
-  (Trae 的 SQLite 还可能写坏)。DeepSeek Harness 是唯一例外:它按请求解析配置,
-  所以是"下一个请求生效"而不是"先退出"。
-- **备份快照是加密的,但解密钥绑在当前 Windows 账户上**。回滚要靠备份,而目标客户端
-  那几个配置文件里的密钥本来是明文 —— 所以每份快照都用 Windows DPAPI 加密后才落盘
-  (密钥由系统账户托管,不进配置文件、不需要你记密码);升级前留下的旧明文快照会在
-  下一次写入时自动加密。代价:**换了 Windows 账户或重装系统后,旧快照无法解密**
-  (那种情况下用户目录本身也不在了)。每个客户端最多留 5 份,卸载不清这些目录,
-  快照是密文,**手动把文件拷回去无效**,请用模型页的「一键回滚」;想清掉去「打开配置目录」。
-  界面的写入预告必须把这件事说出来 —— 不藏。
+- **外部客户端/Agent 配置不自动改写**：自 v0.4.2 起已全量移除外部客户端配置写入功能，密钥箱与本地网关仅提供模型名、端点地址、不含密钥配置与三件套一键复制。历史版本遗留的 DPAPI 加密备份（如存在）绑定当前 Windows 账户，换账户或重装系统后无法解密。
 - **MiniMax 的积分 / 签到接口非公开**(账务端点按官方客户端协议带签名访问),
   响应结构一变该渠道就显示取数失败。账号按凭据目录分区域(cn / io / com),
   哪个目录里有登录态就走哪套域名,同一台机器只认先找到的一个。
@@ -197,8 +180,8 @@ Google 登录会话由本机 `google-cloud-profile` 浏览器配置保存；应�
 ## 从源码构建
 
 ```powershell
-.\build\run-gates.ps1            # 跑全量门禁 + 四个 Rust crate (core/runtime/webcapture/desktop) 单测与检查
-.\build\build-native.ps1         # 编译纯 Rust 原生桌面端 release 二进制 (Iced + tiny-skia)
+.\build\run-gates.ps1            # 跑全量门禁 + 四个 Rust crate (core/runtime/webcapture/desktop) 单测、检查与 clippy
+.\build\build-native.ps1         # 编译纯 Rust 原生桌面端 release 二进制 (Iced + wgpu GPU 渲染，tiny-skia 兜底)
 .\build\release-desktop.ps1 -Stage Build   # 打包并签名 NSIS 安装包
 ```
 
@@ -229,12 +212,12 @@ CI 在每次 push 上跑零依赖静态门禁、四个 Rust crate 的 `cargo tes
 
 | 项 | 选择 | 理由 |
 |---|---|---|
-| 框架 | Tauri 2 | Windows 安装包大小见对应 Release；运行内存包含 WebView2 子进程 |
-| 逻辑层 | 独立 crate `tokenscope-core` | 不依赖 Tauri / WebView2,`cargo test` 秒级跑完 |
-| 前端 | 纯静态 HTML/CSS/JS | 无打包器、无 `node_modules`,CSP 只放行自身 |
+| 桌面 GUI | 纯 Rust 原生 (`app/desktop`, Iced 0.13 + wgpu / tiny-skia 兜底) | 零常驻 WebView2，GPU 渲染保障列表滚动流畅，无显卡环境自动回退软渲染 |
+| 逻辑与运行层 | `tokenscope-core` + `tokenscope-runtime` + `tokenscope-webcapture` | 核心逻辑无 GUI 依赖、`cargo test` 秒级跑完；仅网页登录/赠金抓取时按需拉起隔离 WebView2 |
+| 手机配套端 | Android 原生 (Kotlin + Jetpack Compose + AppWidget) | 零 BouncyCastle 依赖、R8 裁剪，与桌面端共享深石墨设计与 E2E 同步契约 |
 | HTTP | reqwest + native-tls | 走系统 SChannel;rustls 的 ring/aws-lc 在 GNU 工具链下要 nasm |
-| 数据库 | rusqlite(bundled) | 单文件 SQLite,存用量快照 |
-| 密钥 | Windows 凭据管理器 | keyring + windows-native |
+| 数据库 | rusqlite (bundled) | 单文件 SQLite，存用量快照、365 天归档与网关台账 |
+| 密钥 | Windows 凭据管理器 / Android Keystore | keyring + windows-native；Android 使用硬件 Keystore 保护 AES 密钥 |
 
 ## 许可证
 
@@ -246,10 +229,10 @@ CI 在每次 push 上跑零依赖静态门禁、四个 Rust crate 的 `cargo tes
 
 ### Gemini 本机代理（Windows）
 
-从「设置与管理 → Gemini 本机代理」查看状态。代理默认随 Grandettoken 启动，需要 Node.js 22.12+ 和 npm。首次启动会从 npm 安装固定版本 Desktop Commander 0.3.4，设备配对和工具调用经过 Desktop Commander 的远程服务。授权后，连接器可访问当前 Windows 用户的文件和终端。
+从「设置与管理 → Gemini 本机代理」查看状态（也可通过系统托盘右键菜单快捷启停）。代理新装**默认关闭**，按用户最后一次显式启停自动记忆（配置损坏时跳过自启）。运行需要 Node.js 22.12+ 和 npm，首次启动会从 npm 安装固定版本 Desktop Commander 0.3.4，设备配对和工具调用经过 Desktop Commander 的远程服务；子进程树纳入 Windows kill-on-close Job 托管。授权后，连接器可访问当前 Windows 用户的文件和终端。
 
-1. 在代理页启动代理。浏览器打开验证页后，核对网页中的配对码与代理页一致，再确认验证。
+1. 在代理页（或托盘菜单）启动代理。浏览器打开验证页后，核对网页中的配对码与代理页一致，再确认验证。
 2. 设备在线后点「打开 Gemini」并展开「首次连接 Gemini」。复制服务器地址，在 Gemini 网页版添加自定义连接器，使用配对时的 Desktop Commander 账号授权并保存。 [连接步骤](https://desktopcommander.app/help/getting-started/connect-to-gemini) · [Gemini 使用条件](https://support.google.com/gemini/answer/17209137?hl=en)
 3. 在 Gemini 新对话输入 `@`，选择 Desktop Commander Remote MCP，再请它列出已连接的设备。
 
-隐藏面板或回到托盘后代理继续运行。要结束本次运行，点「停止代理」或退出程序。关闭「随 Grandettoken 启动」从下次打开软件生效。Grandettoken 的「运行详情」只显示内存中的状态摘要。
+隐藏面板或回到托盘后代理继续运行。要结束本次运行，点「停止代理」（或托盘菜单停止）或退出程序；运行详情仅保留白名单状态行于内存中，配对码不写日志。

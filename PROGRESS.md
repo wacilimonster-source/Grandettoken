@@ -1226,3 +1226,16 @@
 - 【P2 前缀稳定度与缓存归因】新增内存有界分段哈希追踪器（`app/core/src/gateway/http/prefix_cache_diag.rs`），按 `(channel_id, upstream_model)` 仅记录 `systemInstruction`/`tools`/`contents[0..k]` 的 SHA-256 与估算字节长度（严禁保存或记录任何消息原文），在诊断列表与 `diag.log` 中展示前缀稳定占比、首个变化段（如 `contents[4]`）、长上下文缓存命中率（含 0% 显式展示）及归因结论，一眼区分客户端前缀破坏、上游副本漂移与安全拦截断链。
 - 【核对项】升级 Agent Platform 安全过滤 UI 提示（说明频繁 `SAFETY` 秒拒会导致热缓存断链，可按需切至 `OFF`）；加固 `vertex/stream.rs` 与 `gateway_proto/stream.rs` 的 `usageMetadata` 多帧合并为字段级非递减最大值合并，确保前序帧已收到的 `cachedContentTokenCount` 不被后续 `content_filter` / 提前断流尾帧覆盖或丢失。
 - 补齐区域改写、404 自动回落与缓存、前缀稳定度与零原文泄露、多帧 usage 防覆盖与桌面 UI 回归测试，全量门禁与四 crate 单测零告警通过；版本号同步至桌面 `0.4.15`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）。
+
+## 2026-12-25 v0.4.16 / Android v0.1.19 原生桌面与 Android 深度体验优化、R8 裁剪与零依赖验签
+
+- 桌面端（v0.4.16）：
+  - 视觉与布局：修复 `semibold()` 退回常规字重的问题，统一 Semibold/Bold 富文本字重；新增按显示列宽（CJK 计 2 列）的 `ellipsis_cols` 截断并覆盖单列/双列/缩略卡，避免硬裁半个汉字；状态点新增圆角方点 `Stale` 与实心/空心圆形状区分；胶囊在多渠道轮播时显示高亮指示点并保证 md/lg/xl 高度内收。
+  - 设置与托盘：设置索引按「核心监控 / 本机扩展 / 偏好与系统」三段分组（密钥箱保持第 2 位）并显示网关/代理/同步实时状态点，同步状态灯与 `sync_summary` 共用唯一状态机；托盘新增顶部只读状态摘要（复用卡片状态点口径、不泄露余额/邮箱/密钥）、面板/胶囊形态切换、本地模型网关与 Gemini 本机代理快捷启停（busy 态显示「切换中…」并禁用 + Toast，失败不误写自启动记忆）。
+  - 性能与远程访问：`quota_plan_events()` 使用单调 `snapshot_rev` 帧内缓存并按分钟/计划设置/订阅截止日/stale 阈值失效；多 PC 远程访问按设备分组，支持置顶、备注、折叠与筛选，置顶/备注持久化失败回滚 + Toast；打开远程链接前经 `validate_remote_url` 白名单复核，非法拦截并提示。
+  - 文档：README 更新纯 Rust 原生/wgpu/tiny-skia 技术栈、GCP 自动读取结束日期、代理与网关默认关闭、移除旧 Tauri/自动写入表述，补充开机自启注册表披露。
+- Android 端（v0.1.19）：
+  - 深石墨视觉与信息架构重构：单 Activity + Compose 拆分 Dashboard/ChannelDetail/Pair/Settings/Update/Remote 页面与主题令牌、等宽数字、矢量底栏；首页双格 7 日临期与每日签到摘要及筛选，语义日期（今天/明天/后天/本周X/下周X/跨年）按周一起算；卡片无「推算」字样，仅自定义排序显示上下移。
+  - 首次启用 R8 代码与资源裁剪（`isMinifyEnabled=true` + `isShrinkResources=true`）：移除 BouncyCastle 运行时依赖，APK 体积大幅缩减；新增零依赖 RFC 8032 Ed25519 验签器，严格拒绝非法长度、`S>=L`、非规范编码、恒等与全部小阶公钥及小阶 R 点，并接入更新清单校验；补充 `proguard-rules.pro` 保留序列化器/Worker/Widget/ZXing 等关键类。
+  - 远程控制按设备分组展示（置顶/备注/折叠/筛选/脱敏详情/白名单打开）；4×2/4×1 小组件支持内置渠道 Logo、低配额着色与深石墨配色；`SyncStore` 懒加载与 `WidgetConfigActivity` 全异步 IO + 防重复保存。
+- 版本号同步至桌面 `0.4.16`（`app/desktop/Cargo.toml` 与 `app/desktop/Cargo.lock`）、Android `0.1.19`。

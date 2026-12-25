@@ -370,14 +370,67 @@ fn sync_reauth_channels_conceal_and_no_plaintext_leak_in_note() {
     assert!(app.sync.code_hidden);
     assert!(app.sync.restore_code.is_empty());
 
-    // Remote overlay opens from Risk Band cell 2, filters, toggles self, and closes via Esc
+    // Remote overlay opens from Risk Band cell 2, filters, pins, aliases (with rollback), collapses, toggles self, and closes via Esc
     let _ = app.update(Msg::OpenRemoteOverlay);
     assert!(app.show_remote);
     let _ = app.update(Msg::RemoteLinksFilter(1));
-    assert_eq!(app.remote_filter, 1);
+    assert_eq!(app.remote.filter, 1);
     let _ = app.update(Msg::RemoteLinksToggleSelf);
-    assert!(app.remote_show_self);
-    let _ = app.update(Msg::CloseRemoteOverlay);
+    assert!(app.remote.show_self);
+    let _ = app.update(Msg::RemoteDeviceToggleCollapse("s_peer".into()));
+    assert!(app.remote.collapsed.contains("s_peer"));
+    let _ = app.update(Msg::RemoteDeviceTogglePin("s_peer".into()));
+    assert!(app.remote.pinned.contains("s_peer"));
+    let _ = app.update(Msg::RemoteDevicePinSaved {
+        result: Err("disk full".into()),
+        prev: Default::default(),
+    });
+    assert!(!app.remote.pinned.contains("s_peer"), "置顶落盘失败必须回滚");
+    let pin_toast = app.toast.current.as_ref().expect("置顶失败应弹错");
+    assert!(pin_toast.is_error && pin_toast.message.contains("保存置顶状态失败"));
+
+    let _ = app.update(Msg::RemoteDeviceStartRename("s_peer".into(), "旧名".into()));
+    let _ = app.update(Msg::RemoteDeviceRenameDraft("公司台式机".into()));
+    // 首次 Esc 仅取消行内编辑，不关闭整个远程浮层；再次 Esc 关闭浮层
+    let _ = app.update(Msg::KeyEscape);
+    assert!(app.show_remote && app.remote.renaming.is_none());
+    let _ = app.update(Msg::RemoteDeviceStartRename("s_peer".into(), "旧名".into()));
+    let _ = app.update(Msg::RemoteDeviceRenameDraft("公司台式机".into()));
+    let _ = app.update(Msg::RemoteDeviceSaveRename);
+    assert_eq!(app.remote.aliases.get("s_peer").map(String::as_str), Some("公司台式机"));
+    let _ = app.update(Msg::RemoteDeviceAliasSaved {
+        result: Err("disk full".into()),
+        prev: Default::default(),
+    });
+    assert!(app.remote.aliases.is_empty(), "设备备注落盘失败必须回滚");
+    let alias_toast = app.toast.current.as_ref().expect("备注失败应弹错");
+    assert!(alias_toast.is_error && alias_toast.message.contains("保存设备备注失败"));
+
+    // 非白名单远程链接打开前必须拦截并报错
+    let _ = app.update(Msg::RemoteLinkOpen(
+        tokenscope_core::remote_links::RemoteLinkKind::Zcode,
+        "https://evil.example/remote/pwn".into(),
+    ));
+    let url_toast = app.toast.current.as_ref().expect("非法域名应弹错拦截");
+    assert!(url_toast.is_error && url_toast.message.contains("安全域名校验"));
+
+    // 真实 SQLite 持久化与重启恢复验证
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        app.runtime
+            .set_ui_setting(crate::remote_state::REMOTE_PINNED_KEY.into(), r#"["s_peer"]"#.into())
+            .await
+            .unwrap();
+        app.runtime
+            .set_ui_setting(crate::remote_state::REMOTE_ALIASES_KEY.into(), r#"{"s_peer":"主力机"}"#.into())
+            .await
+            .unwrap();
+    });
+    let reloaded = crate::remote_state::RemoteUiState::load(&app.runtime);
+    assert!(reloaded.pinned.contains("s_peer"));
+    assert_eq!(reloaded.aliases.get("s_peer").map(String::as_str), Some("主力机"));
+
+    let _ = app.update(Msg::KeyEscape);
     assert!(!app.show_remote);
 
     // Eligible channels use !hidden && !auto_hidden (NOT has_key)

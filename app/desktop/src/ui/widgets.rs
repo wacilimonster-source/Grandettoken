@@ -29,27 +29,32 @@ pub enum DotKind {
     Stale,
 }
 
+/// 状态点样式：正常/预警/告急用实心圆，未配置用空心圆，失联/旧快照用圆角空心方标（形状区分兼顾色觉障碍）。
+pub(crate) fn dot_style(t: Tokens, kind: DotKind) -> container::Style {
+    let (bg, border_color, border_width, radius) = match kind {
+        DotKind::Ok => (t.ok, t.ok, 0.0, 999.0),
+        DotKind::Warn => (t.warn, t.warn, 0.0, 999.0),
+        DotKind::Bad => (t.bad, t.bad, 0.0, 999.0),
+        DotKind::Off => (Color::TRANSPARENT, t.tx4, 1.4, 999.0),
+        DotKind::Stale => (t.bg3, t.tx2, 1.5, 1.5),
+    };
+    container::Style {
+        background: Some(bg.into()),
+        border: Border {
+            color: border_color,
+            width: border_width,
+            radius: radius.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn dot<'a, M: 'a>(t: Tokens, kind: DotKind, u: f32) -> Element<'a, M> {
     let size = px(6.0, u);
-    let (bg, border_color, border_width) = match kind {
-        DotKind::Ok => (t.ok, t.ok, 0.0),
-        DotKind::Warn => (t.warn, t.warn, 0.0),
-        DotKind::Bad => (t.bad, t.bad, 0.0),
-        DotKind::Off => (Color::TRANSPARENT, t.tx4, 1.4),
-        DotKind::Stale => (t.tx4, t.tx4, 0.0),
-    };
     container(Space::with_width(Length::Fixed(size)))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
-        .style(move |_| container::Style {
-            background: Some(bg.into()),
-            border: Border {
-                color: border_color,
-                width: border_width,
-                radius: 999.0.into(),
-            },
-            ..Default::default()
-        })
+        .style(move |_| dot_style(t, kind))
         .into()
 }
 
@@ -232,5 +237,22 @@ pub fn scroll_style(
             horizontal_rail: rail,
             gap: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::DARK;
+
+    #[test]
+    fn dot_styles_distinguish_off_and_stale_by_shape_not_only_color() {
+        let ok = dot_style(DARK, DotKind::Ok);
+        let off = dot_style(DARK, DotKind::Off);
+        let stale = dot_style(DARK, DotKind::Stale);
+        assert_eq!(ok.border.width, 0.0);
+        assert!(off.border.width > 1.0 && off.border.radius.top_left > 100.0);
+        assert!(stale.border.width > 1.0 && stale.border.radius.top_left < 4.0);
+        assert_ne!(off.border.radius.top_left, stale.border.radius.top_left);
     }
 }

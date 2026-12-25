@@ -47,6 +47,16 @@ class SignedUpdateManifestVerifierTest {
     }
 
     @Test
+    fun `rejects identity or low-order public key before verifying signature`() {
+        val payload = validPayload().toByteArray(StandardCharsets.UTF_8)
+        val identityPk = ByteArray(32).apply { this[0] = 0x01 }
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            SignedUpdateManifestVerifier.verify(signedEnvelope(payload), identityPk, "test-key")
+        }
+        assertEquals("UPDATE_KEY_INVALID", error.message)
+    }
+
+    @Test
     fun `rejects artifact URL outside the immutable official release tag`() {
         val payload = validPayload().replace(
             "https://github.com/wacilimonster-source/Grandettoken/releases/download/android-v0.1.0/Grandettoken-android-v0.1.0.apk",

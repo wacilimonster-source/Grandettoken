@@ -9,7 +9,10 @@ import android.view.View
 import android.widget.RemoteViews
 import com.wacil.grandettoken.sync.MainActivity
 import com.wacil.grandettoken.sync.R
+import com.wacil.grandettoken.sync.channelLogoRes
+import com.wacil.grandettoken.sync.sync.ChannelKind
 import com.wacil.grandettoken.sync.sync.ChannelSnapshot
+import com.wacil.grandettoken.sync.sync.Decimal
 import com.wacil.grandettoken.sync.sync.GroupRepository
 import com.wacil.grandettoken.sync.sync.MergedSnapshot
 
@@ -20,12 +23,13 @@ object WidgetUpdater {
     const val EXTRA_CHANNEL_ID = "channelId"
     const val EXTRA_KIND = "kind"
 
-    private const val TEXT = 0xFFF0F2F4.toInt()
-    private const val MUTED = 0xFFA4B2AE.toInt()
-    private const val AMBER = 0xFFEDBB77.toInt()
-    private const val RED = 0xFFF39393.toInt()
-    private const val BLUE = 0xFFAEBEFF.toInt()
-    private const val MINT = 0xFF8DE3BC.toInt()
+    // 统一深石墨 + 鼠尾草色系（与 PC / Android App 对齐）
+    private const val TEXT = 0xFFF0F2ED.toInt()
+    private const val MUTED = 0xFF97A2A7.toInt()
+    private const val AMBER = 0xFFEDC185.toInt()
+    private const val RED = 0xFFEF9D94.toInt()
+    private const val SAGE = 0xFFD3E6A3.toInt()
+    private const val OK = 0xFF8BC9A2.toInt()
 
     private val stripCells = intArrayOf(R.id.strip_cell_0, R.id.strip_cell_1, R.id.strip_cell_2)
     private val stripNames = intArrayOf(R.id.strip_name_0, R.id.strip_name_1, R.id.strip_name_2)
@@ -34,6 +38,7 @@ object WidgetUpdater {
     private val stripSeps = intArrayOf(R.id.strip_sep_1, R.id.strip_sep_2)
     private val cardCells = intArrayOf(R.id.card_cell_0, R.id.card_cell_1, R.id.card_cell_2, R.id.card_cell_3)
     private val cardIcons = intArrayOf(R.id.card_icon_0, R.id.card_icon_1, R.id.card_icon_2, R.id.card_icon_3)
+    private val cardLogos = intArrayOf(R.id.card_logo_0, R.id.card_logo_1, R.id.card_logo_2, R.id.card_logo_3)
     private val cardNames = intArrayOf(R.id.card_name_0, R.id.card_name_1, R.id.card_name_2, R.id.card_name_3)
     private val cardNotes = intArrayOf(R.id.card_note_0, R.id.card_note_1, R.id.card_note_2, R.id.card_note_3)
     private val cardValues = intArrayOf(R.id.card_value_0, R.id.card_value_1, R.id.card_value_2, R.id.card_value_3)
@@ -184,7 +189,7 @@ object WidgetUpdater {
             views.setTextViewText(stripNames[i], name)
             views.setTextColor(stripNames[i], if (note != null || unavailable) AMBER else MUTED)
             views.setTextViewText(stripValues[i], values[i])
-            views.setTextColor(stripValues[i], if (unavailable) MUTED else TEXT)
+            views.setTextColor(stripValues[i], valueColor(channel, entry.windowKey, unavailable, note != null))
             setTag(views, stripTags[i], WidgetFormatter.tag(channel, entry.windowKey), unavailable)
             views.setOnClickPendingIntent(
                 stripCells[i],
@@ -239,10 +244,19 @@ object WidgetUpdater {
             val name = channel?.name ?: entry.name
             val note = WidgetFormatter.note(channel, now)
             val unavailable = values[i] == "—"
-            views.setTextViewText(cardIcons[i], initials(name))
+            val logoRes = channelLogoRes(entry.platformId)
+            if (logoRes != null) {
+                views.setViewVisibility(cardLogos[i], View.VISIBLE)
+                views.setViewVisibility(cardIcons[i], View.GONE)
+                views.setImageViewResource(cardLogos[i], logoRes)
+            } else {
+                views.setViewVisibility(cardLogos[i], View.GONE)
+                views.setViewVisibility(cardIcons[i], View.VISIBLE)
+                views.setTextViewText(cardIcons[i], initials(name))
+            }
             views.setTextViewText(cardNames[i], name)
             views.setTextViewText(cardValues[i], values[i])
-            views.setTextColor(cardValues[i], if (unavailable) MUTED else TEXT)
+            views.setTextColor(cardValues[i], valueColor(channel, entry.windowKey, unavailable, note != null))
             setTag(views, cardTags[i], WidgetFormatter.tag(channel, entry.windowKey), unavailable)
             val displayNote = if (unavailable) "不可用" else note
             if (displayNote == null) {
@@ -290,11 +304,29 @@ object WidgetUpdater {
             when {
                 unavailable -> MUTED
                 text.endsWith("周") -> AMBER
-                text.endsWith("5h") -> BLUE
-                text.endsWith("月") -> MINT
+                text.endsWith("5h") -> SAGE
+                text.endsWith("月") -> OK
                 else -> MUTED
             },
         )
+    }
+
+    private fun valueColor(
+        channel: ChannelSnapshot?,
+        windowKey: String?,
+        unavailable: Boolean,
+        hasNote: Boolean,
+    ): Int {
+        if (unavailable || hasNote || channel == null) return MUTED
+        if (channel.kind == ChannelKind.Quota) {
+            val pctStr = WidgetFormatter.windowFor(channel, windowKey)?.remainPercent ?: channel.percent
+            val micros = Decimal.parseMicros(pctStr)
+            if (micros != null) {
+                if (micros <= 10_000_000L) return RED
+                if (micros <= 20_000_000L) return AMBER
+            }
+        }
+        return TEXT
     }
 
     private fun emptyAction(

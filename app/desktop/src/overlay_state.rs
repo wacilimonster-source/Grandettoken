@@ -95,6 +95,55 @@ pub struct LoadedPromo {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone)]
+pub struct PromoUiState {
+    pub text: String,
+    pub items: Vec<PromoItem>,
+    /// 已读优惠条目（按 URL），用于底栏「N 条新」。
+    pub read: HashSet<String>,
+    pub refreshing: bool,
+    pub failed: bool,
+    pub query: String,
+    pub shown: usize,
+    pub expanded: HashSet<String>,
+    pub updated_at: i64,
+}
+
+impl Default for PromoUiState {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            items: Vec::new(),
+            read: HashSet::new(),
+            refreshing: false,
+            failed: false,
+            query: String::new(),
+            shown: PROMO_PAGE_SIZE,
+            expanded: HashSet::new(),
+            updated_at: 0,
+        }
+    }
+}
+
+impl PromoUiState {
+    pub fn load(runtime: &AppRuntime) -> Self {
+        let cached = load_promo_cache(runtime);
+        Self {
+            items: cached.items,
+            read: cached.read,
+            updated_at: cached.updated_at,
+            ..Default::default()
+        }
+    }
+
+    pub fn unread_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| !self.read.contains(&item.url))
+            .count()
+    }
+}
+
 pub fn load_promo_cache(runtime: &AppRuntime) -> LoadedPromo {
     let mut read: HashSet<String> = runtime
         .ui_setting("promo_read_v1")

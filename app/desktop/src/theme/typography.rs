@@ -85,7 +85,7 @@ pub fn num<'a>(content: impl text::IntoFragment<'a>, size: f32) -> Label<'a> {
 }
 
 pub fn semibold<'a>(content: impl text::IntoFragment<'a>, size: f32) -> Label<'a> {
-    txt(content).size(size)
+    Label(Rich::with_spans(font_spans(content.into_fragment(), true))).size(size)
 }
 
 /// 应用里所有文字的控件：按中西文分配字体的富文本，外面再包一层不接鼠标的包装。
@@ -367,6 +367,36 @@ mod tests {
         assert_eq!(
             font_spans("（未配置）".into(), false)[0].font,
             Some(CJK_FONT)
+        );
+    }
+
+    #[test]
+    fn semibold_and_num_render_with_emphasized_weights() {
+        let mut renderer = crate::theme::test_renderer();
+        let measure = |renderer: &mut iced::Renderer, el: Element<'_, crate::Msg>| {
+            let mut tree = Tree::new(&el);
+            el.as_widget()
+                .layout(
+                    &mut tree,
+                    renderer,
+                    &layout::Limits::new(Size::ZERO, Size::new(f32::MAX, f32::MAX)),
+                )
+                .size()
+        };
+        let regular = measure(&mut renderer, txt("Grandettoken 88.8% 渠道").size(20.0).into());
+        let bold = measure(&mut renderer, semibold("Grandettoken 88.8% 渠道", 20.0).into());
+        let digits = measure(&mut renderer, num("Grandettoken 88.8% 渠道", 20.0).into());
+        assert!(
+            bold.width > regular.width,
+            "semibold 须使用加粗字重（regular={}, bold={}）",
+            regular.width,
+            bold.width
+        );
+        assert!(
+            close(digits.width, bold.width),
+            "num 须与 semibold 保持一致字重（num={}, bold={}）",
+            digits.width,
+            bold.width
         );
     }
 }

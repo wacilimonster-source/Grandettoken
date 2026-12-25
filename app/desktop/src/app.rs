@@ -1,5 +1,6 @@
 //! 应用状态与启动：窗口几何、形态切换、空闲节拍。
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use tokenscope_core::codex_reset::Advice;
 use tokenscope_core::config::Config;
 use tokenscope_core::store::VaultItem;
 use crate::ui::detail::quota_plan_data::PlanSettings;
+use crate::ui::home::quota_banner::PlanEvent;
 use tokenscope_runtime::commander::CommanderService;
 use tokenscope_runtime::sync_svc::SyncBrief;
 use tokenscope_runtime::updater::UpdateState;
@@ -17,12 +19,23 @@ use tokenscope_runtime::{AppRuntime, UiSnapshot};
 
 use crate::detail_state::DetailState;
 use crate::msg::Msg;
+use crate::overlay_state::PromoUiState;
+use crate::remote_state::RemoteUiState;
 use crate::toast::ToastQueue;
 use crate::tray::DesktopTray;
 use crate::ui::manage::channels::ChannelFormState;
 use crate::ui::manage::ManageTab;
 use crate::window_form::{PanelLayout, WindowForm, WindowMachine};
 use crate::APP_VERSION;
+
+/// `quota_plan_events()` 帧内缓存：按单调快照代际、分钟槽与计划/订阅版本精准失效，无指针复用风险。
+#[derive(Debug, Default)]
+pub(crate) struct PlanEventsCache {
+    key: Option<(u64, i64, u64, u64, i64)>,
+    events: Vec<PlanEvent>,
+    #[cfg(test)]
+    pub(crate) computes: usize,
+}
 
 /// 先按工作区夹住逻辑尺寸，再统一走 iced resize；外部 SetWindowPos 会留下未重绘表面。
 pub fn fit_task(size: iced::Size, min_height: f32) -> Task<Msg> {
@@ -41,6 +54,7 @@ pub fn fit_task(size: iced::Size, min_height: f32) -> Task<Msg> {
 pub struct DesktopApp {
     pub runtime: Arc<AppRuntime>,
     pub snapshot: Arc<UiSnapshot>,
+    pub snapshot_rev: u64,
     pub cfg: Config,
     pub cfg_gen: u64,
     pub win: WindowMachine,
@@ -51,6 +65,7 @@ pub struct DesktopApp {
     pub codex_profile: tokenscope_core::codex_reset::Profile,
     /// Codex 账号订阅截止日缓存；由 Snapshot 刷新，避免每帧 view 读 SQLite。
     pub codex_subs: std::collections::HashMap<String, i64>,
+    pub codex_subs_rev: u64,
     pub ledger_cache: std::collections::HashMap<String, Vec<tokenscope_core::store::ChangeEntry>>,
     pub detail: DetailState,
     pub manage_tab: ManageTab,
@@ -72,17 +87,10 @@ pub struct DesktopApp {
     pub commander: Arc<CommanderService>,
     pub commander_snap: tokenscope_runtime::commander::CommanderSnapshot,
     pub sync_brief: SyncBrief,
-    pub promo_text: String,
-    pub promo_items: Vec<tokenscope_runtime::promo::PromoItem>,
-    /// 已读优惠条目（按 URL），用于底栏「N 条新」。
-    pub promo_read: std::collections::HashSet<String>,
-    pub promo_refreshing: bool,
-    pub promo_failed: bool,
-    pub promo_query: String,
-    pub promo_shown: usize,
-    pub promo_expanded: std::collections::HashSet<String>,
-    pub promo_updated_at: i64,
+    pub promo: PromoUiState,
     pub plan_settings: PlanSettings,
+    pub plan_settings_rev: u64,
+    pub(crate) plan_events_cache: RefCell<PlanEventsCache>,
     pub checkin_days: Vec<(String, Vec<tokenscope_core::store::CheckinDayAgg>)>,
     pub checkin_history: Vec<(String, tokenscope_core::store::CheckinRow)>,
     pub checkin_first_ts: std::collections::HashMap<String, i64>,
@@ -106,10 +114,7 @@ pub struct DesktopApp {
     pub manage_focus: Option<usize>,
     pub show_promo: bool,
     pub show_remote: bool,
-    pub remote_links: tokenscope_runtime::sync_flow::RemoteLinksSnapshot,
-    pub remote_pulling: bool,
-    pub remote_filter: u8,
-    pub remote_show_self: bool,
+    pub remote: RemoteUiState,
     pub show_update_card: bool,
     pub folded: Vec<String>,
     pub fold_open: bool,
@@ -277,20 +282,21 @@ impl DesktopApp {
             .ui_setting("quota_usage_plan_v1")
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
-        let promo_cache = crate::overlay_state::load_promo_cache(&runtime);
+        let promo = PromoUiState::load(&runtime);
         let sync_client_id = cfg.sync_oauth_client_id.clone().unwrap_or_default();
         let ag_names = cfg.antigravity_account_names.clone();
         let ag_path = cfg.antigravity_cli_path.clone().unwrap_or_default();
         let sync_labels = cfg.sync_platform_labels.clone();
         let vault_sort = crate::handlers::vault_admin::load_vault_sort(&runtime);
-        let remote_links = runtime.cached_remote_links();
+        let remote = RemoteUiState::load(&runtime);
 
         (
             Self {
-                runtime, snapshot, cfg, cfg_gen: 0, win, detail_id: None, expiry_only: false,
+                runtime, snapshot, snapshot_rev: 0, cfg, cfg_gen: 0, win, detail_id: None, expiry_only: false,
                 codex_advice: None, codex_status: String::new(),
                 codex_profile: tokenscope_core::codex_reset::Profile::default(),
-                codex_subs: std::collections::HashMap::new(), ledger_cache: std::collections::HashMap::new(), detail: DetailState::default(),
+                codex_subs: std::collections::HashMap::new(), codex_subs_rev: 0,
+                ledger_cache: std::collections::HashMap::new(), detail: DetailState::default(),
                 manage_tab: ManageTab::Index, manage_return_home: false, channel_form: ChannelFormState::default(),
                 refreshing: true, update_msg: String::new(), log_tail: String::new(), vault_query: String::new(),
                 vault_form: crate::ui::manage::vault::VaultFormState::default(), vault_sort,
@@ -299,10 +305,8 @@ impl DesktopApp {
                 channel_model_counts: std::collections::HashMap::new(),
                 vault_revealed: None,
                 vault_reveal_until: None, vault_reveal_gen: 0, commander, commander_snap, sync_brief,
-                promo_text: String::new(), promo_items: promo_cache.items, plan_settings,
-                promo_read: promo_cache.read, promo_refreshing: false, promo_failed: false,
-                promo_query: String::new(), promo_shown: crate::overlay_state::PROMO_PAGE_SIZE,
-                promo_expanded: std::collections::HashSet::new(), promo_updated_at: promo_cache.updated_at,
+                promo, plan_settings, plan_settings_rev: 0,
+                plan_events_cache: RefCell::new(PlanEventsCache::default()),
                 checkin_days: Vec::new(), checkin_history: Vec::new(),
                 checkin_first_ts: std::collections::HashMap::new(), checkin_month_credits: 0.0,
                 checkin_error: None, checkin_filter: String::new(),
@@ -313,8 +317,7 @@ impl DesktopApp {
                 visible_flag, tray, tray_tx, toast: ToastQueue::default(), startup_note,
                 banner_dismissed: false, win_move_pending: false, win_move_gen: 0, folded,
                 focus_index: None, manage_focus: None, show_promo: false,
-                show_remote: false, remote_links,
-                remote_pulling: false, remote_filter: 0, remote_show_self: false,
+                show_remote: false, remote,
                 show_update_card: false, fold_open: false,
                 refresh_flash: false, refresh_gen: 0, update: None,
                 update_phase: crate::overlay_state::UpdatePhase::Idle, update_progress: None,
@@ -349,26 +352,53 @@ impl DesktopApp {
                 }
             }
         }
-        self.codex_subs = subs;
+        if self.codex_subs != subs {
+            self.codex_subs = subs;
+            self.codex_subs_rev = self.codex_subs_rev.wrapping_add(1);
+        }
     }
 
-    pub fn quota_plan_events(&self) -> Vec<crate::ui::home::quota_banner::PlanEvent> {
-        let now = tokenscope_core::fetch::now_ts();
-        crate::ui::home::quota_banner::events(
+    pub fn set_plan_settings(&mut self, next: PlanSettings) {
+        self.plan_settings = next;
+        self.plan_settings_rev = self.plan_settings_rev.wrapping_add(1);
+    }
+
+    pub fn quota_plan_events(&self) -> Vec<PlanEvent> {
+        self.quota_plan_events_at(tokenscope_core::fetch::now_ts())
+    }
+
+    pub fn quota_plan_events_at(&self, now: i64) -> Vec<PlanEvent> {
+        let stale = self.cfg.stale_after_sec.max(60);
+        let key = (
+            self.snapshot_rev,
+            now / 60,
+            self.plan_settings_rev,
+            self.codex_subs_rev,
+            stale,
+        );
+        let mut cache = self.plan_events_cache.borrow_mut();
+        if cache.key == Some(key) {
+            return cache.events.clone();
+        }
+        let events = crate::ui::home::quota_banner::events(
             &self.snapshot.channels,
             &self.plan_settings,
             &self.codex_subs,
             now,
-            self.cfg.stale_after_sec.max(60) as i64,
-        )
+            stale,
+        );
+        cache.key = Some(key);
+        cache.events = events.clone();
+        #[cfg(test)]
+        {
+            cache.computes += 1;
+        }
+        events
     }
 
     /// 底栏「优惠 · N 条新」：按 URL 去重，打开优惠层后清零。
     pub fn promo_new(&self) -> usize {
-        self.promo_items
-            .iter()
-            .filter(|item| !self.promo_read.contains(&item.url))
-            .count()
+        self.promo.unread_count()
     }
 
     /// 吸附时强制置顶，解除时按用户配置恢复。

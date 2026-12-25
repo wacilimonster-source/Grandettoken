@@ -6,8 +6,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,8 +26,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,10 +40,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wacil.grandettoken.sync.GrandettokenTheme
 import com.wacil.grandettoken.sync.sync.ChannelKind
-import com.wacil.grandettoken.sync.sync.ChannelSnapshot
 import com.wacil.grandettoken.sync.sync.GroupRepository
 import com.wacil.grandettoken.sync.sync.MergedSnapshot
-import com.wacil.grandettoken.sync.sync.WindowSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class WidgetConfigData(
+    val kind: WidgetKind,
+    val cache: MergedSnapshot?,
+    val saved: List<WidgetEntry>,
+)
 
 class WidgetConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,34 +70,69 @@ class WidgetConfigActivity : ComponentActivity() {
             finish()
             return
         }
-        val kind = WidgetStore.kind(this, appWidgetId) ?: inferKind(info)
-        val repo = GroupRepository(this)
-        val cache = if (repo.hasGroup()) repo.cached() else null
-        val saved = WidgetStore.load(this, appWidgetId)
+        val inferredKind = inferKind(info)
+        val appCtx = applicationContext
 
         setContent {
             GrandettokenTheme {
-                WidgetConfigScreen(
-                    kind = kind,
-                    cache = cache,
-                    saved = saved,
-                    onCancel = {
-                        setResult(RESULT_CANCELED)
-                        finish()
-                    },
-                    onSave = { selection ->
-                        WidgetStore.save(this, appWidgetId, kind, selection)
-                        WidgetUpdater.update(this, appWidgetId, kind)
-                        // 缓存为空/过旧时立即补拉一次(内部有 5 分钟节流),
-                        // 不要让首次配置停在"等待首次同步"直到下个轮询周期。
-                        WidgetSyncBridge.onWidgetShown(this)
-                        setResult(
-                            RESULT_OK,
-                            Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
-                        )
-                        finish()
-                    },
-                )
+                var loaded by remember { mutableStateOf<WidgetConfigData?>(null) }
+                var saving by remember { mutableStateOf(false) }
+                val scope = rememberCoroutineScope()
+
+                LaunchedEffect(appWidgetId) {
+                    loaded = withContext(Dispatchers.IO) {
+                        val kind = WidgetStore.kind(appCtx, appWidgetId) ?: inferredKind
+                        val repo = GroupRepository(appCtx)
+                        val cache = if (repo.hasGroup()) repo.cached() else null
+                        val saved = WidgetStore.load(appCtx, appWidgetId)
+                        WidgetConfigData(kind, cache, saved)
+                    }
+                }
+
+                val data = loaded
+                if (data == null) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                "加载中…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                } else {
+                    WidgetConfigScreen(
+                        kind = data.kind,
+                        cache = data.cache,
+                        saved = data.saved,
+                        saving = saving,
+                        onCancel = {
+                            setResult(RESULT_CANCELED)
+                            finish()
+                        },
+                        onSave = { selection ->
+                            if (saving) return@WidgetConfigScreen
+                            saving = true
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    WidgetStore.save(appCtx, appWidgetId, data.kind, selection)
+                                    WidgetUpdater.update(appCtx, appWidgetId, data.kind)
+                                    // 缓存为空/过旧时立即补拉一次(内部有 5 分钟节流),
+                                    // 不要让首次配置停在"等待首次同步"直到下个轮询周期。
+                                    WidgetSyncBridge.onWidgetShown(appCtx)
+                                }
+                                setResult(
+                                    RESULT_OK,
+                                    Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
+                                )
+                                finish()
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -100,19 +145,12 @@ class WidgetConfigActivity : ComponentActivity() {
         }
 }
 
-private data class WidgetOption(
-    val entry: WidgetEntry,
-    val channel: ChannelSnapshot?,
-    val valueText: String,
-    val available: Boolean,
-    val preferred: Boolean,
-)
-
 @Composable
 private fun WidgetConfigScreen(
     kind: WidgetKind,
     cache: MergedSnapshot?,
     saved: List<WidgetEntry>,
+    saving: Boolean,
     onCancel: () -> Unit,
     onSave: (List<WidgetEntry>) -> Unit,
 ) {
@@ -266,16 +304,17 @@ private fun WidgetConfigScreen(
                                 }
                                 TextButton(
                                     onClick = { move(entry.entryKey, -1) },
-                                    enabled = index > 0,
+                                    enabled = !saving && index > 0,
                                     contentPadding = PaddingValues(horizontal = 5.dp),
                                 ) { Text("↑", fontSize = 13.sp) }
                                 TextButton(
                                     onClick = { move(entry.entryKey, 1) },
-                                    enabled = index < selectedOptions.lastIndex,
+                                    enabled = !saving && index < selectedOptions.lastIndex,
                                     contentPadding = PaddingValues(horizontal = 5.dp),
                                 ) { Text("↓", fontSize = 13.sp) }
                                 TextButton(
                                     onClick = { toggle(entry.entryKey, false) },
+                                    enabled = !saving,
                                     contentPadding = PaddingValues(horizontal = 5.dp),
                                 ) { Text("×", color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
                             }
@@ -309,9 +348,7 @@ private fun WidgetConfigScreen(
                     group.forEach { option ->
                         val entry = option.entry
                         val checked = entry.entryKey in selectedKeys
-                        val disabled = !checked && (
-                            selectedKeys.size >= kind.limit || !option.available
-                            )
+                        val disabled = saving || (!checked && (selectedKeys.size >= kind.limit || !option.available))
                         Surface(
                             color = if (checked) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
@@ -329,7 +366,7 @@ private fun WidgetConfigScreen(
                                     onCheckedChange = {
                                         if (!disabled) toggle(entry.entryKey, it)
                                     },
-                                    enabled = !disabled || checked,
+                                    enabled = !saving && (!disabled || checked),
                                 )
                                 Text(
                                     optionLabel(option),
@@ -363,6 +400,7 @@ private fun WidgetConfigScreen(
             ) {
                 TextButton(
                     onClick = onCancel,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f),
                 ) { Text("取消") }
                 Button(
@@ -375,8 +413,8 @@ private fun WidgetConfigScreen(
                         }
                     },
                     modifier = Modifier.weight(2f),
-                    enabled = options.isEmpty() || selectedOptions.isNotEmpty(),
-                ) { Text("保存") }
+                    enabled = !saving && (options.isEmpty() || selectedOptions.isNotEmpty()),
+                ) { Text(if (saving) "保存中…" else "保存") }
             }
             Text(
                 "小部件只显示所选渠道/窗口的同步结果,不显示同步码、Token 或密钥。",
@@ -386,104 +424,4 @@ private fun WidgetConfigScreen(
             )
         }
     }
-}
-
-private fun buildOptions(
-    cache: MergedSnapshot?,
-    saved: List<WidgetEntry>,
-): List<WidgetOption> {
-    val result = mutableListOf<WidgetOption>()
-    cache?.channels.orEmpty().forEach { channel ->
-        when {
-            channel.kind == ChannelKind.Quota &&
-                (channel.platformId == "codex" || channel.platformId.substringBefore(':') == "antigravity") &&
-                channel.windows.any { it.key.isNotBlank() } -> {
-                val sorted = channel.windows
-                    .filter { it.key.isNotBlank() }
-                    .sortedWith(compareBy(::windowOrder).thenBy { it.key })
-                val weeklyKey = sorted.firstOrNull { it.main }?.key
-                    ?: sorted.firstOrNull { it.key == "weekly" || it.key == "gemini-weekly" }?.key
-                    ?: sorted.first().key
-                sorted.forEach { window ->
-                    val entry = WidgetEntry(
-                        platformId = channel.platformId,
-                        name = channel.name,
-                        windowKey = window.key,
-                        windowLabel = WidgetFormatter.configLabel(channel, window.key),
-                    )
-                    val value = WidgetFormatter.value(channel, window.key)
-                    result += WidgetOption(
-                        entry = entry,
-                        channel = channel,
-                        valueText = value,
-                        available = value != "—",
-                        preferred = window.key == weeklyKey,
-                    )
-                }
-            }
-
-            channel.kind == ChannelKind.Quota && channel.platformId == "opencode-go" -> {
-                val window = channel.windows.firstOrNull { it.key == "monthly" }
-                    ?: channel.windows.firstOrNull { it.main }
-                    ?: channel.windows.firstOrNull()
-                val key = window?.key?.takeIf { it.isNotBlank() }
-                val entry = WidgetEntry(
-                    platformId = channel.platformId,
-                    name = channel.name,
-                    windowKey = key,
-                    windowLabel = window?.let { WidgetFormatter.configLabel(channel, key) } ?: "月额度",
-                )
-                val value = WidgetFormatter.value(channel, key)
-                result += WidgetOption(entry, channel, value, value != "—", true)
-            }
-
-            channel.kind == ChannelKind.Quota -> {
-                val window = channel.windows.firstOrNull { it.main }
-                    ?: channel.windows.firstOrNull()
-                val entry = WidgetEntry(
-                    platformId = channel.platformId,
-                    name = channel.name,
-                    windowKey = null,
-                    windowLabel = window?.let { WidgetFormatter.configLabel(channel, null) } ?: "主额度",
-                )
-                val value = WidgetFormatter.value(channel, null)
-                result += WidgetOption(entry, channel, value, value != "—", true)
-            }
-
-            else -> {
-                val entry = WidgetEntry(channel.platformId, channel.name)
-                val value = WidgetFormatter.value(channel)
-                result += WidgetOption(entry, channel, value, value != "—", true)
-            }
-        }
-    }
-    // 旧选择里存在、当前快照里没有的条目：保留为不可用，让用户能移除。
-    saved.forEach { entry ->
-        val samePlatform = result.any { it.entry.platformId == entry.platformId }
-        if (result.none { it.entry.entryKey == entry.entryKey } &&
-            (entry.windowKey != null || !samePlatform)
-        ) {
-            result += WidgetOption(entry, null, "—", false, false)
-        }
-    }
-    return result
-}
-
-private fun optionLabel(option: WidgetOption): String = when {
-    !option.entry.windowLabel.isNullOrBlank() -> option.entry.windowLabel
-    option.channel?.kind == ChannelKind.Money -> "金额"
-    option.channel?.kind == ChannelKind.Points -> "积分"
-    option.channel?.kind == ChannelKind.Quota -> "主额度"
-    else -> "不可用"
-}
-
-private fun windowOrder(window: WindowSnapshot): Int = when (window.key) {
-    "weekly", "gemini-weekly" -> 0
-    "5h", "gemini-5h" -> 1
-    "3p-weekly" -> 2
-    "3p-5h" -> 3
-    "gemini-argon-wtu-weekly" -> 4
-    "monthly" -> 5
-    "daily" -> 6
-    else -> 9
 }

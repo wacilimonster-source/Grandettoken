@@ -43,8 +43,9 @@ use tokenscope_runtime::sync_svc::SyncBrief;
 use tokenscope_runtime::updater::UpdateState;
 
 use crate::theme::{self, body_px, px, semibold, text_btn, txt as text, Tokens};
+use crate::ui::widgets::dot;
 use crate::Msg;
-use helpers::{index_subtitle, index_title, INDEX_TABS};
+use helpers::{index_service_dot, index_subtitle, index_title, INDEX_GROUPS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManageTab {
@@ -74,6 +75,7 @@ pub struct ManageCtx<'a> {
     pub vault_query: &'a str,
     pub vault_items: &'a [VaultItem],
     pub vault_revealed: Option<&'a (String, String)>,
+    pub services: &'a tokenscope_runtime::ServiceRuntimeStatus,
     pub commander: &'a CommanderSnapshot,
     pub sync_brief: &'a SyncBrief,
     pub promo_text: &'a str,
@@ -264,35 +266,55 @@ fn manage_scroll<'a>(t: Tokens, tab: ManageTab, body: Element<'a, Msg>) -> Eleme
 }
 
 fn index_view<'a>(t: Tokens, u: f32, ctx: &ManageCtx<'a>) -> Element<'a, Msg> {
-    let mut col = column![].spacing(px(9.0, u));
-    for (idx, &target) in INDEX_TABS.iter().enumerate() {
-        let name = index_title(target);
-        let sub = index_subtitle(target, ctx.cfg, ctx.channels, ctx.home, ctx.sync_brief);
-        let focused = ctx.manage_focus == Some(idx);
-        let icon_tile = container(index_icons::entry(u, target))
-            .center_x(Length::Fixed(px(30.0, u)))
-            .center_y(Length::Fixed(px(30.0, u)))
-            .style(move |_| container::Style {
-                background: Some(t.ac_bg.into()),
-                border: Border {
-                    radius: px(8.0, u).into(),
-                    ..Default::default()
+    let mut col = column![].spacing(px(8.0, u));
+    let mut idx = 0usize;
+    for (g_idx, &(group_title, tabs)) in INDEX_GROUPS.iter().enumerate() {
+        col = col.push(
+            container(semibold(group_title, body_px(10.5, u)).color(t.tx4)).padding(
+                iced::Padding {
+                    top: if g_idx == 0 { 0.0 } else { px(6.0, u) },
+                    right: px(4.0, u),
+                    bottom: 0.0,
+                    left: px(4.0, u),
                 },
-                ..Default::default()
-            });
-        let row_body = row![
-            icon_tile,
-            column![
-                semibold(name, body_px(13.0, u)).color(t.tx),
-                text(sub).size(body_px(11.0, u)).color(t.tx3),
+            ),
+        );
+        for &target in tabs {
+            let name = index_title(target);
+            let sub = index_subtitle(target, ctx.cfg, ctx.channels, ctx.home, ctx.sync_brief);
+            let focused = ctx.manage_focus == Some(idx);
+            let icon_tile = container(index_icons::entry(u, target))
+                .center_x(Length::Fixed(px(30.0, u)))
+                .center_y(Length::Fixed(px(30.0, u)))
+                .style(move |_| container::Style {
+                    background: Some(t.ac_bg.into()),
+                    border: Border {
+                        radius: px(8.0, u).into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                });
+            let mut row_body = row![
+                icon_tile,
+                column![
+                    semibold(name, body_px(13.0, u)).color(t.tx),
+                    text(sub).size(body_px(11.0, u)).color(t.tx3),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
             ]
-            .spacing(2)
-            .width(Length::Fill),
-            index_icons::chevron(u),
-        ]
-        .spacing(px(10.0, u))
-        .align_y(Alignment::Center);
-        let card = button(container(row_body).padding([px(13.0, u), px(12.0, u)]).width(Length::Fill))
+            .spacing(px(10.0, u))
+            .align_y(Alignment::Center);
+            if let Some(kind) = index_service_dot(target, ctx.services, ctx.commander, ctx.sync_brief)
+            {
+                row_body = row_body.push(dot(t, kind, u));
+            }
+            row_body = row_body.push(index_icons::chevron(u));
+            let card = button(
+                container(row_body)
+                    .padding([px(12.0, u), px(12.0, u)])
+                    .width(Length::Fill),
+            )
             .on_press(Msg::SelectManageTab(target))
             .style(move |th, status| {
                 let mut s = theme::card_btn_style(t)(th, status);
@@ -305,7 +327,9 @@ fn index_view<'a>(t: Tokens, u: f32, ctx: &ManageCtx<'a>) -> Element<'a, Msg> {
             })
             .padding(0)
             .width(Length::Fill);
-        col = col.push(card);
+            col = col.push(card);
+            idx += 1;
+        }
     }
     col = col.push(
         container(
