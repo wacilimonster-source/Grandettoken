@@ -79,11 +79,10 @@ pub(super) fn index_title(tab: ManageTab) -> &'static str {
         ManageTab::Commander => "Gemini 本机代理",
         ManageTab::Checkin => "每日签到",
         ManageTab::Display => "外观与显示",
-        ManageTab::Run => "刷新与启动",
+        ManageTab::Run => "启动与快捷键",
         ManageTab::Vault => "密钥箱",
         ManageTab::Gateway => "本地模型网关",
         ManageTab::Sync => "同步到手机",
-        ManageTab::Promo => "AI 优惠",
         ManageTab::About => "关于与诊断",
     }
 }
@@ -96,21 +95,7 @@ pub(super) fn font_name(scale: &str) -> &'static str {
     }
 }
 
-pub(super) fn sort_name(sort: &str) -> &'static str {
-    match sort {
-        "percent" => "剩余百分比",
-        "balance" => "余额",
-        "dayUsage" => "今日消耗",
-        "custom" => "自定义",
-        _ => "紧迫度",
-    }
-}
-
-fn idx_min(sec: u64) -> String {
-    format!("{} 分钟", ((sec as f64) / 60.0).round().max(1.0) as u64)
-}
-
-/// 索引行实时副标题（对齐原版 `renderManageIndex()`）。
+/// 索引行实时副标题（基础口径，供单测复用）。
 pub(crate) fn index_subtitle(
     tab: ManageTab,
     cfg: &Config,
@@ -127,7 +112,7 @@ pub(crate) fn index_subtitle(
                 "尚未配置渠道".into()
             }
         }
-        ManageTab::Commander => "在 Gemini 网页版连接这台电脑".into(),
+        ManageTab::Commander => "未启动 · 在 Gemini 网页版连接这台电脑".into(),
         ManageTab::Checkin => {
             let now = tokenscope_core::fetch::now_ts();
             let mut total = 0usize;
@@ -154,20 +139,19 @@ pub(crate) fn index_subtitle(
         }
         ManageTab::Display => {
             let compact = if cfg.compact_enabled { "紧凑条开" } else { "紧凑条关" };
-            format!(
-                "{}字号 · {compact} · 排序: {}",
-                font_name(&cfg.font_scale),
-                sort_name(&cfg.sort)
-            )
+            format!("{}字号 · {compact}", font_name(&cfg.font_scale))
         }
-        ManageTab::Run => format!(
-            "面板 {} · 折叠 {}{}",
-            idx_min(cfg.active_interval_sec),
-            idx_min(cfg.idle_interval_sec),
-            if cfg.autostart { " · 开机自启" } else { "" }
-        ),
+        ManageTab::Run => {
+            let boot = if cfg.autostart { "开机自启开" } else { "开机自启关" };
+            let hk = if cfg.hotkey.is_empty() {
+                "未设置".into()
+            } else {
+                crate::hotkey::display_label(&cfg.hotkey)
+            };
+            format!("{boot} · 快捷键 {hk}")
+        }
         ManageTab::Vault => "查看密钥、端点与当前可用模型".into(),
-        ManageTab::Gateway => "汇总模型 · 本机或局域网调用".into(),
+        ManageTab::Gateway => "汇聚模型 · 本机或局域网调用".into(),
         ManageTab::Sync => sync_summary(Some(sync), tokenscope_core::fetch::now_ts()),
         ManageTab::About => {
             let last = cfg

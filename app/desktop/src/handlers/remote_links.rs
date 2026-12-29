@@ -13,7 +13,8 @@ impl DesktopApp {
             Msg::OpenRemoteOverlay => {
                 self.show_remote = true;
                 self.show_promo = false;
-                self.detail_id = None;
+                self.show_update_card = false;
+                self.run.hotkey_recording = false;
                 self.remote.renaming = None;
                 self.remote.links = self.runtime.cached_remote_links();
                 let now = tokenscope_core::fetch::now_ts();

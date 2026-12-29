@@ -125,6 +125,7 @@ impl DesktopApp {
     pub fn vault_clear_editor(&mut self) {
         self.vault_form.editor_rev += 1;
         self.vault_form.form_open = false;
+        self.vault_form.more_presets_open = false;
         self.vault_form.probe_open = false;
         self.vault_form.editing = None;
         self.vault_form.platform.clear();

@@ -186,6 +186,7 @@ pub(crate) fn models_section<'a>(
 
     let show_all = filtering || vm.expanded_all.contains(vid);
     let limit = if show_all { filtered.len() } else { DEFAULT_MODEL_LIMIT.min(filtered.len()) };
+    let card_base = effective_base_url(item).unwrap_or_default();
 
     for r in &filtered[..limit] {
         let detail_open = vm
@@ -197,6 +198,7 @@ pub(crate) fn models_section<'a>(
             u,
             item,
             cat.adapter,
+            &card_base,
             r,
             detail_open,
             gateway,
@@ -230,48 +232,75 @@ fn model_row_card<'a>(
     u: f32,
     item: &'a VaultItem,
     adapter: VaultModelAdapter,
+    card_base: &str,
     r: &'a VaultModelRow,
     detail_open: bool,
     gateway: Option<&'a GatewayStatus>,
-    plain: Option<&'a str>,
+    _plain: Option<&'a str>,
 ) -> Element<'a, Msg> {
     let (proto_lbl, proto_unknown) = proto_badge(r.api_protocol);
+    let has_base = !r.base_url.trim().is_empty();
+    let custom_base = has_base && r.base_url.trim() != card_base.trim();
+    let can_triple = r.api_protocol.is_some() && has_base;
+
+    // 紧凑 2 行模型卡：首行含模型名 + 关键复制与详情动作，次行合并规格/协议/价格。
     let mut head = row![
         semibold(r.id.as_str(), body_px(11.5, u))
             .color(t.tx)
             .width(Length::Fill),
+        button(text("复制名").size(body_px(9.5, u)))
+            .on_press(Msg::CopyText(r.id.clone()))
+            .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+            .padding([1, 6]),
     ]
-    .spacing(5)
+    .spacing(4)
     .align_y(Alignment::Center);
 
-    if r.manual {
-        head = head.push(text("手动").size(body_px(9.5, u)).color(t.ac));
-    }
-    if adapter == VaultModelAdapter::OpenCodeGo || proto_unknown {
+    if custom_base {
         head = head.push(
-            text(proto_lbl)
-                .size(body_px(9.5, u))
-                .color(if proto_unknown { t.bad } else { t.tx3 }),
+            button(text("端点").size(body_px(9.5, u)))
+                .on_press(Msg::CopyText(r.base_url.clone()))
+                .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                .padding([1, 6]),
         );
     }
-    head = head.push(
-        button(text(if detail_open { "收起" } else { "详情" }).size(body_px(9.5, u)))
-            .on_press(Msg::VaultModelToggleDetail(
-                item.id.clone(),
-                r.id.clone(),
-            ))
-            .style(theme::btn_tone(
-                t,
-                if detail_open {
-                    theme::BtnTone::Chip(true)
-                } else {
-                    theme::BtnTone::Quiet
-                },
-            ))
-            .padding([1, 6]),
-    );
+    head = head
+        .push(
+            button(text("三件套").size(body_px(9.5, u)))
+                .on_press_maybe(can_triple.then(|| Msg::VaultModelCopyTriple {
+                    vault_id: item.id.clone(),
+                    model: r.id.clone(),
+                    protocol: r.api_protocol,
+                    base_url: r.base_url.clone(),
+                    endpoint: r.endpoint.clone(),
+                }))
+                .style(theme::btn_tone(t, theme::BtnTone::Accent))
+                .padding([1, 6]),
+        )
+        .push(
+            button(text(if detail_open { "收起" } else { "详情" }).size(body_px(9.5, u)))
+                .on_press(Msg::VaultModelToggleDetail(
+                    item.id.clone(),
+                    r.id.clone(),
+                ))
+                .style(theme::btn_tone(
+                    t,
+                    if detail_open {
+                        theme::BtnTone::Chip(true)
+                    } else {
+                        theme::BtnTone::Quiet
+                    },
+                ))
+                .padding([1, 6]),
+        );
 
     let mut meta = Vec::new();
+    if r.manual {
+        meta.push("手动".to_string());
+    }
+    if adapter == VaultModelAdapter::OpenCodeGo || proto_unknown {
+        meta.push(proto_lbl.to_string());
+    }
     if let Some(c) = r.context.as_deref().filter(|s| !s.is_empty()) {
         meta.push(c.to_string());
     }
@@ -282,46 +311,32 @@ fn model_row_card<'a>(
         meta.push("多模态".into());
     }
 
-    let has_base = !r.base_url.trim().is_empty();
-    let can_triple = r.api_protocol.is_some() && has_base;
-    let acts = row![
-        button(text("复制模型名").size(body_px(10.0, u)))
-            .on_press(Msg::CopyText(r.id.clone()))
-            .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-            .padding([2, 7]),
-        button(text("复制端点").size(body_px(10.0, u)))
-            .on_press_maybe(has_base.then(|| Msg::CopyText(r.base_url.clone())))
-            .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-            .padding([2, 7]),
-        button(text("复制三件套").size(body_px(10.0, u)))
-            .on_press_maybe(can_triple.then(|| Msg::VaultModelCopyTriple {
-                vault_id: item.id.clone(),
-                model: r.id.clone(),
-                protocol: r.api_protocol,
-                base_url: r.base_url.clone(),
-                endpoint: r.endpoint.clone(),
-            }))
-            .style(theme::btn_tone(t, theme::BtnTone::Accent))
-            .padding([2, 7]),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
-
-    let mut inner = column![head].spacing(4);
-    if !meta.is_empty() {
-        inner = inner.push(text(meta.join(" · ")).size(body_px(10.0, u)).color(t.tx3));
+    let mut inner = column![head].spacing(3);
+    let price = format_price(r);
+    if !meta.is_empty() || price.is_some() {
+        let mut sub = row![].spacing(6).align_y(Alignment::Center);
+        if !meta.is_empty() {
+            sub = sub.push(
+                text(meta.join(" · "))
+                    .size(body_px(10.0, u))
+                    .color(if proto_unknown { t.bad } else { t.tx3 })
+                    .width(Length::Fill),
+            );
+        } else {
+            sub = sub.push(Space::with_width(Length::Fill));
+        }
+        if let Some(p) = price {
+            sub = sub.push(text(p).size(body_px(10.0, u)).color(price_color(t, r)));
+        }
+        inner = inner.push(sub);
     }
-    if let Some(p) = format_price(r) {
-        inner = inner.push(text(p).size(body_px(10.5, u)).color(price_color(t, r)));
-    }
-    inner = inner.push(acts);
 
     if detail_open {
-        inner = inner.push(model_inline_detail(t, u, item, r, gateway, plain));
+        inner = inner.push(model_inline_detail(t, u, item, r, gateway));
     }
 
     container(inner)
-        .padding([6, 8])
+        .padding([5, 8])
         .width(Length::Fill)
         .style(move |_| container::Style {
             background: Some(t.bg3.into()),
@@ -341,7 +356,6 @@ fn model_inline_detail<'a>(
     item: &'a VaultItem,
     r: &'a VaultModelRow,
     gateway: Option<&'a GatewayStatus>,
-    plain: Option<&'a str>,
 ) -> Element<'a, Msg> {
     let proto_label = r
         .api_protocol
@@ -373,14 +387,6 @@ fn model_inline_detail<'a>(
         kv("完整端点", r.endpoint.clone()),
     ]
     .spacing(4);
-
-    if let Some(key) = plain {
-        col = col.push(
-            text(format!("API Key（8 秒自动隐）：{key}"))
-                .size(body_px(10.0, u))
-                .color(t.warn),
-        );
-    }
 
     // 若该密钥已上架本地模型网关且该模型在白名单内，附带网关调用信息复制。
     if let Some(st) = gateway {

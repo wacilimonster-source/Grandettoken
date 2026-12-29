@@ -206,14 +206,9 @@ pub fn compact_cards_section<'a>(
         } else {
             String::new()
         };
-        col = col.push(
-            row![
-                text(updated).size(body_px(9.5, u)).color(t.tx4),
-                Space::with_width(Length::Fill),
-                text("只看周额度 · 不自动兑换").size(body_px(9.5, u)).color(t.tx4),
-            ]
-            .align_y(Alignment::Center),
-        );
+        if !updated.is_empty() {
+            col = col.push(text(updated).size(body_px(9.5, u)).color(t.tx4));
+        }
     }
 
     container(col)

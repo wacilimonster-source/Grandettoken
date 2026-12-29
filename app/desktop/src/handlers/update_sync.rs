@@ -13,6 +13,7 @@ impl DesktopApp {
         Ok(match msg {
             Msg::SyncLoad => self.load_sync(),
             Msg::SyncLoaded(res) => {
+                self.sync.busy = false;
                 match res {
                     Ok(p) => {
                         self.cfg = self.runtime.get_config();
@@ -288,7 +289,11 @@ impl DesktopApp {
                 if let Some(expected) = self.sync.forget_confirm.take() {
                     self.sync_forget(expected)
                 } else {
-                    self.sync.forget_confirm = self.sync_brief.relay_id.clone();
+                    self.sync.forget_confirm = self
+                        .sync_brief
+                        .relay_id
+                        .clone()
+                        .or_else(|| self.cfg.sync_relay_id.clone());
                     Task::none()
                 }
             }

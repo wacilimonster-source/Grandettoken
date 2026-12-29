@@ -2,20 +2,26 @@ package com.wacil.grandettoken.sync
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -28,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wacil.grandettoken.sync.sync.DeviceRemoteGroup
@@ -57,6 +64,15 @@ internal fun RenameDeviceDialog(
                     onValueChange = { draft = it.take(RemoteGrouping.MAX_ALIAS_CHARS) },
                     singleLine = true,
                     placeholder = { Text("例如：公司主力机、家里台式机", color = Tx3, fontSize = 13.sp) },
+                    supportingText = {
+                        Text(
+                            "${draft.length}/${RemoteGrouping.MAX_ALIAS_CHARS}",
+                            color = Tx3,
+                            fontSize = 10.5.sp,
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSave(draft) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
@@ -70,7 +86,12 @@ internal fun RenameDeviceDialog(
             TextButton(onClick = { onSave(draft) }) { Text("保存", color = Accent) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = Tx2) }
+            Row {
+                if (draft.isNotEmpty()) {
+                    TextButton(onClick = { draft = "" }) { Text("重置默认", color = Tx3) }
+                }
+                TextButton(onClick = onDismiss) { Text("取消", color = Tx2) }
+            }
         },
     )
 }
@@ -79,6 +100,8 @@ internal fun RenameDeviceDialog(
 internal fun RemoteDetailDialog(
     group: DeviceRemoteGroup,
     entry: RemoteEntryItem,
+    onOpen: () -> Unit,
+    onCopy: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val link = entry.link
@@ -115,7 +138,19 @@ internal fun RemoteDetailDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = Accent) }
+            if (entry.canUse) {
+                TextButton(onClick = onOpen) { Text("打开", color = Accent) }
+            } else {
+                TextButton(onClick = onDismiss) { Text("关闭", color = Accent) }
+            }
+        },
+        dismissButton = {
+            Row {
+                if (entry.canUse) {
+                    TextButton(onClick = onCopy) { Text("复制链接", color = Tx2) }
+                    TextButton(onClick = onDismiss) { Text("关闭", color = Tx3) }
+                }
+            }
         },
     )
 }
@@ -161,7 +196,14 @@ internal fun copyRemoteLink(context: Context, url: String) {
         Toast.makeText(context, "剪贴板不可用", Toast.LENGTH_SHORT).show()
         return
     }
-    cm.setPrimaryClip(ClipData.newPlainText("remote-link", url))
+    val clip = ClipData.newPlainText("remote-link", url).apply {
+        if (Build.VERSION.SDK_INT >= 33) {
+            description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+    }
+    cm.setPrimaryClip(clip)
     Toast.makeText(context, "已复制远程链接（含敏感会话参数，请勿分享）", Toast.LENGTH_SHORT).show()
 }
 

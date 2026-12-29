@@ -3,28 +3,36 @@ package com.wacil.grandettoken.sync.widget
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,8 +46,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wacil.grandettoken.sync.Accent
+import com.wacil.grandettoken.sync.Canvas
 import com.wacil.grandettoken.sync.GrandettokenTheme
-import com.wacil.grandettoken.sync.sync.ChannelKind
+import com.wacil.grandettoken.sync.Line
+import com.wacil.grandettoken.sync.OnAccent
+import com.wacil.grandettoken.sync.Surface1
+import com.wacil.grandettoken.sync.Tx
+import com.wacil.grandettoken.sync.Tx3
 import com.wacil.grandettoken.sync.sync.GroupRepository
 import com.wacil.grandettoken.sync.sync.MergedSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +68,10 @@ private data class WidgetConfigData(
 
 class WidgetConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         val appWidgetId = intent.getIntExtra(
             AppWidgetManager.EXTRA_APPWIDGET_ID,
@@ -145,6 +163,7 @@ class WidgetConfigActivity : ComponentActivity() {
         }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WidgetConfigScreen(
     kind: WidgetKind,
@@ -215,30 +234,87 @@ private fun WidgetConfigScreen(
         orderText = current.joinToString(separator.toString())
     }
 
-    Surface(
+    Scaffold(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
+        containerColor = Canvas,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            "选择显示的条目",
+                            color = Tx,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "${kind.label} · 最多 ${kind.limit} 个 · 已选 ${selectedOptions.size} / ${kind.limit}",
+                            color = Tx3,
+                            fontSize = 11.sp,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Surface1),
+            )
+        },
+        bottomBar = {
+            Surface(color = Surface1) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+                ) {
+                    HorizontalDivider(color = Line)
+                    message?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            onClick = onCancel,
+                            enabled = !saving,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("取消") }
+                        Button(
+                            onClick = {
+                                val selection = selectedOptions.map { it.entry }
+                                if (options.isNotEmpty() && selection.isEmpty()) {
+                                    message = "请至少选择一个条目。"
+                                } else {
+                                    onSave(selection)
+                                }
+                            },
+                            modifier = Modifier.weight(2f),
+                            enabled = !saving && (options.isEmpty() || selectedOptions.isNotEmpty()),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Accent,
+                                contentColor = OnAccent,
+                            ),
+                        ) { Text(if (saving) "保存中…" else "保存", fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        },
+    ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                "选择显示的条目",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "${kind.label} · 最多 ${kind.limit} 个 · 已选 ${selectedOptions.size} / ${kind.limit}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-            )
-            Text(
-                "勾选渠道或窗口后用箭头调整显示顺序。同一 Codex 的周和 5 小时可以分别选择;同一窗口不能重复。",
+                "勾选渠道或窗口后用箭头调整显示顺序。同一 Codex 的周和 5 小时可以分别选择；同一窗口不能重复。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -270,55 +346,20 @@ private fun WidgetConfigScreen(
                     Text(
                         "已选 · 按此顺序显示",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     selectedOptions.forEachIndexed { index, option ->
                         val entry = option.entry
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(11.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "${index + 1}",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontSize = 10.sp,
-                                    modifier = Modifier.padding(end = 8.dp),
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        entry.name,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        "${optionLabel(option)} · ${option.valueText}",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 10.sp,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { move(entry.entryKey, -1) },
-                                    enabled = !saving && index > 0,
-                                    contentPadding = PaddingValues(horizontal = 5.dp),
-                                ) { Text("↑", fontSize = 13.sp) }
-                                TextButton(
-                                    onClick = { move(entry.entryKey, 1) },
-                                    enabled = !saving && index < selectedOptions.lastIndex,
-                                    contentPadding = PaddingValues(horizontal = 5.dp),
-                                ) { Text("↓", fontSize = 13.sp) }
-                                TextButton(
-                                    onClick = { toggle(entry.entryKey, false) },
-                                    enabled = !saving,
-                                    contentPadding = PaddingValues(horizontal = 5.dp),
-                                ) { Text("×", color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
-                            }
-                        }
+                        WidgetSelectedRow(
+                            index = index,
+                            total = selectedOptions.size,
+                            option = option,
+                            label = optionLabel(option),
+                            saving = saving,
+                            onMove = { move(entry.entryKey, it) },
+                            onRemove = { toggle(entry.entryKey, false) },
+                        )
                     }
                     Spacer(Modifier.height(4.dp))
                 }
@@ -326,101 +367,26 @@ private fun WidgetConfigScreen(
                 Text(
                     "可添加",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 groups.entries.forEach { (platformId, group) ->
-                    val title = group.first().entry.name
-                    val type = when {
-                        platformId == "codex" || platformId.substringBefore(':') == "antigravity" -> "配额型 · 可多选窗口"
-                        platformId == "opencode-go" -> "配额型 · 月额度"
-                        group.first().channel?.kind == ChannelKind.Quota -> "配额型"
-                        group.first().channel?.kind == ChannelKind.Points -> "积分型"
-                        else -> "金额型"
-                    }
-                    Text(
-                        "$title · $type",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 4.dp),
+                    WidgetOptionGroup(
+                        platformId = platformId,
+                        group = group,
+                        selectedKeys = selectedKeys,
+                        saving = saving,
+                        labelOf = ::optionLabel,
+                        onToggle = ::toggle,
                     )
-                    group.forEach { option ->
-                        val entry = option.entry
-                        val checked = entry.entryKey in selectedKeys
-                        val disabled = saving || (!checked && (selectedKeys.size >= kind.limit || !option.available))
-                        Surface(
-                            color = if (checked) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = {
-                                        if (!disabled) toggle(entry.entryKey, it)
-                                    },
-                                    enabled = !saving && (!disabled || checked),
-                                )
-                                Text(
-                                    optionLabel(option),
-                                    modifier = Modifier.weight(1f),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
-                                )
-                                Text(
-                                    option.valueText,
-                                    color = if (option.available) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
-            message?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onCancel,
-                    enabled = !saving,
-                    modifier = Modifier.weight(1f),
-                ) { Text("取消") }
-                Button(
-                    onClick = {
-                        val selection = selectedOptions.map { it.entry }
-                        if (options.isNotEmpty() && selection.isEmpty()) {
-                            message = "请至少选择一个条目。"
-                        } else {
-                            onSave(selection)
-                        }
-                    },
-                    modifier = Modifier.weight(2f),
-                    enabled = !saving && (options.isEmpty() || selectedOptions.isNotEmpty()),
-                ) { Text(if (saving) "保存中…" else "保存") }
-            }
             Text(
-                "小部件只显示所选渠道/窗口的同步结果,不显示同步码、Token 或密钥。",
+                "小部件只显示所选渠道/窗口的同步结果，不显示同步码、Token 或密钥。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                lineHeight = 15.sp,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
             )
         }
     }

@@ -18,6 +18,7 @@ use crate::Msg;
 pub enum FooterActive {
     Home,
     Promo,
+    Remote,
     Settings,
     Commander,
     Gateway,
@@ -30,7 +31,6 @@ pub struct FooterCtx<'a> {
     pub services: &'a ServiceRuntimeStatus,
     pub promo_new: usize,
     pub promo_failed: bool,
-    pub update_version: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,15 +115,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: FooterCtx<'a>) -> Element<'a, Msg> {
             .padding([px(3.0, u), px(6.0, u)])
     };
 
-    let update: Element<'a, Msg> = match ctx.update_version {
-        Some(_) => button(text("新版本").size(font).color(t.tx2))
-            .on_press(Msg::ToggleUpdateCard)
-            .style(text_btn(t))
-            .padding([2, 4])
-            .into(),
-        None => container(iced::widget::Space::with_width(0)).into(),
-    };
-
+    // 新版本入口统一收口在顶栏状态胶囊，底栏左侧专注呈现「优惠」，避免 480px 窄窗双重挤占。
     let (cmd_tone, cmd_state, cmd_hint) = commander_lamp_state(&ctx.commander.phase);
     let cmd_meta = if cmd_hint.is_empty() {
         cmd_state.to_string()
@@ -201,7 +193,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: FooterCtx<'a>) -> Element<'a, Msg> {
         .style(text_btn(t))
         .padding([px(3.0, u), px(8.0, u)]);
 
-    let left = container(row![promo, update].spacing(gap).align_y(Alignment::Center))
+    let left = container(row![promo].spacing(gap).align_y(Alignment::Center))
         .width(Length::Fill)
         .clip(true);
     let right = row![commander, gateway, picker, settings, quit]
@@ -391,7 +383,6 @@ mod tests {
                     services: &services,
                     promo_new: 120,
                     promo_failed: true,
-                    update_version: Some("9.9.9"),
                 },
             );
             let node = footer.as_widget().layout(

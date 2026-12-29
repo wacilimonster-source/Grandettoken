@@ -6,17 +6,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +57,8 @@ internal fun ChannelDetailScreen(
     modifier: Modifier = Modifier,
     loggedIn: Boolean = false,
     backgroundMinutes: Int = 15,
+    refreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     var period by rememberSaveable(ch.platformId) { mutableIntStateOf(0) }
@@ -61,15 +67,33 @@ internal fun ChannelDetailScreen(
     Scaffold(
         modifier = modifier,
         containerColor = Canvas,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(ch.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${kindLabel(ch.kind)} · 同步组", color = Tx3, fontSize = 10.5.sp)
+                        Text("${kindLabel(ch.kind)} · 只读同步", color = Tx3, fontSize = 10.5.sp)
                     }
                 },
                 navigationIcon = { TextButton(onClick = onBack) { Text("‹ 返回", color = Accent, fontSize = 13.sp) } },
+                actions = {
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !refreshing,
+                        modifier = Modifier.semantics { contentDescription = "刷新同步组" },
+                    ) {
+                        if (refreshing) {
+                            CircularProgressIndicator(
+                                color = Accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Text("↻", color = Tx2, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Surface1, titleContentColor = Tx),
             )
         },
@@ -165,7 +189,7 @@ internal fun ChannelDetailScreen(
                     ) {
                         Column(Modifier.padding(14.dp)) {
                             Text(
-                                "${periods[period].first}${if (ch.kind == ChannelKind.Points) "数据" else "消耗"}",
+                                "${periods[period].first}${if (ch.kind == ChannelKind.Points) "变动" else "消耗"}",
                                 color = Tx3,
                                 fontSize = 11.sp,
                             )
@@ -177,7 +201,7 @@ internal fun ChannelDetailScreen(
                                 style = TabularNumStyle,
                             )
                             if (ch.estimated) {
-                                Text("该值按本机快照差值统计，未运行电脑期间可能有缺口。", color = Tx3, fontSize = 10.sp)
+                                Text("该值按本机快照差值统计，未运行电脑期间可能有缺口。", color = Tx3, fontSize = 11.sp)
                             }
                         }
                     }
@@ -186,12 +210,26 @@ internal fun ChannelDetailScreen(
             if (ch.windows.isNotEmpty()) {
                 item {
                     DetailCard("额度窗口") {
-                        ch.windows.forEach { window ->
+                        ch.windows.forEachIndexed { idx, window ->
+                            val resetLabel = window.resetText?.takeIf { it.isNotBlank() }?.let {
+                                formatQuotaResetText(it, now)
+                            }
                             DetailRow(
                                 window.label,
-                                listOfNotNull(Decimal.display(window.remainPercent, "%"), window.resetText).joinToString(" · "),
+                                listOfNotNull(Decimal.display(window.remainPercent, "%"), resetLabel).joinToString(" · "),
                             )
-                            Spacer(Modifier.height(8.dp))
+                            val pctMicros = Decimal.parseMicros(window.remainPercent)
+                            if (pctMicros != null) {
+                                val frac = (pctMicros.toDouble() / 100_000_000.0).coerceIn(0.0, 1.0).toFloat()
+                                val barColor = when {
+                                    pctMicros <= 10_000_000L -> Bad
+                                    pctMicros <= 20_000_000L -> Warn
+                                    else -> Accent
+                                }
+                                Spacer(Modifier.height(5.dp))
+                                ChannelProgress(frac, barColor)
+                            }
+                            if (idx < ch.windows.lastIndex) Spacer(Modifier.height(10.dp))
                         }
                     }
                 }
@@ -209,7 +247,7 @@ internal fun ChannelDetailScreen(
                     }
                 }
             }
-            item { HistoryCard(ch.history, ch.unit) }
+            item { HistoryCard(ch.history, ch.unit, points = ch.kind == ChannelKind.Points) }
             item {
                 DetailCard("数据说明") {
                     DetailRow("数据来源", "同步组")
@@ -222,13 +260,21 @@ internal fun ChannelDetailScreen(
                     Spacer(Modifier.height(8.dp))
                     DetailRow("后台刷新", "$backgroundMinutes 分钟")
                     Spacer(Modifier.height(8.dp))
-                    DetailRow("数据状态", if (freshness != ChannelFreshness.State.Fresh) "可能已过期" else "正常")
+                    DetailRow(
+                        "数据状态",
+                        when (freshness) {
+                            ChannelFreshness.State.Fresh -> "正常"
+                            ChannelFreshness.State.Failed -> "取数失败"
+                            ChannelFreshness.State.Stale -> "数据较旧"
+                            ChannelFreshness.State.Never -> "从未更新"
+                        },
+                    )
                     if (ch.errorCode != null) {
                         Spacer(Modifier.height(8.dp))
                         DetailRow("错误码", ch.errorCode)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("手机展示只读快照,不会修改渠道配置。", color = Tx3, fontSize = 10.sp)
+                    Text("手机展示只读快照,不会修改渠道配置。", color = Tx3, fontSize = 11.sp)
                 }
             }
         }
@@ -252,7 +298,7 @@ private fun DetailCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun HistoryCard(history: List<HistoryPoint>, unit: String) {
+private fun HistoryCard(history: List<HistoryPoint>, unit: String, points: Boolean) {
     val usable = history.filter { it.unit == unit }
     val useBalance = usable.any { Decimal.parseMicros(it.balance) != null }
     val zone: ZoneId = usable.maxByOrNull { it.periodStart }?.let { runCatching { ZoneOffset.of(it.timeZone) }.getOrNull() } ?: ZoneId.systemDefault()
@@ -269,25 +315,35 @@ private fun HistoryCard(history: List<HistoryPoint>, unit: String) {
         } else {
             val min = existing.minOrNull() ?: 0.0
             val max = existing.maxOrNull() ?: 0.0
-            val span = (max - min).takeIf { it > 0.0 } ?: 1.0
             val missing = values.count { it == null }
             val incomplete = usable.count { !it.complete }
-            Text(
-                buildString {
-                    if (missing > 0) append("$missing 天无数据,曲线在缺口处断开")
-                    else append("按每日记录展示")
-                    if (incomplete > 0) append(";$incomplete 天采样不完整")
-                },
-                color = Tx3,
-                fontSize = 10.sp,
-            )
+            val maxStr = Decimal.display(formatMicrosDecimal(max), unit, points)
+            val minStr = Decimal.display(formatMicrosDecimal(min), unit, points)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    buildString {
+                        if (missing > 0) append("$missing 天无数据,曲线断开")
+                        else append("按每日记录展示")
+                        if (incomplete > 0) append(" · $incomplete 天不完整")
+                    },
+                    color = Tx3,
+                    fontSize = 11.sp,
+                )
+                Text(
+                    if (max == min) maxStr else "$minStr ~ $maxStr",
+                    color = Tx3,
+                    fontSize = 11.sp,
+                    style = TabularNumStyle,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             DrawCanvas(Modifier.fillMaxWidth().height(96.dp).semantics { contentDescription = "近七天趋势,$missing 天没有数据" }) {
                 val pad = 6.dp.toPx()
                 val width = size.width - pad * 2
                 val height = size.height - pad * 2
                 drawLine(Line, Offset(pad, size.height - pad), Offset(size.width - pad, size.height - pad), strokeWidth = 1.dp.toPx())
-                fun position(index: Int, value: Double): Offset = Offset(pad + width * index / 6f, (pad + height * (1.0 - (value - min) / span)).toFloat())
+                fun position(index: Int, value: Double): Offset =
+                    Offset(pad + width * index / 6f, pad + height * normalizeSeriesY(value, min, max))
                 values.forEachIndexed { index, value ->
                     if (value != null) {
                         val here = position(index, value)
@@ -297,13 +353,23 @@ private fun HistoryCard(history: List<HistoryPoint>, unit: String) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                days.forEach { Text("${it.monthValue}/${it.dayOfMonth}", color = Tx3, fontSize = 9.sp, style = TabularNumStyle) }
+                days.forEach { Text("${it.monthValue}/${it.dayOfMonth}", color = Tx3, fontSize = 11.sp, style = TabularNumStyle) }
             }
             Spacer(Modifier.height(10.dp))
             usable.sortedByDescending { it.periodStart }.take(3).forEach { point ->
-                DetailRow(formatDate(point.periodStart), Decimal.display(if (useBalance) point.balance else point.spent, unit))
+                DetailRow(formatDate(point.periodStart), Decimal.display(if (useBalance) point.balance else point.spent, unit, points))
                 Spacer(Modifier.height(6.dp))
             }
         }
     }
 }
+
+/** 将数值映射到图表垂直比例 [0f=顶部, 1f=底部]；非零常值居中绘制，避免贴底误读为零。 */
+internal fun normalizeSeriesY(value: Double, min: Double, max: Double): Float = when {
+    max > min -> ((max - value) / (max - min)).toFloat().coerceIn(0f, 1f)
+    max > 0.0 -> 0.5f
+    else -> 1f
+}
+
+private fun formatMicrosDecimal(micros: Double): String =
+    String.format(java.util.Locale.US, "%.6f", micros / 1_000_000.0)

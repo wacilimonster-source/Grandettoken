@@ -77,6 +77,10 @@ pub(crate) fn recovery_card<'a>(
         row![
             text_input("粘贴旧同步码（GT1.…）", &st.restore_code)
                 .on_input(Msg::SyncRestoreCodeDraft)
+                .on_submit_maybe(can_act.then(|| Msg::SyncAskRestore {
+                    gist_id: None,
+                    code: Some(st.restore_code.clone()),
+                }))
                 .width(Length::Fill)
                 .style(theme::input_style(t)),
             button(text("粘贴恢复").size(body_px(10.5, u)))

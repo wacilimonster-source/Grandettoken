@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -23,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.wacil.grandettoken.sync.update.AndroidUpdateRepository
 import com.wacil.grandettoken.sync.update.UpdateArtifact
 import com.wacil.grandettoken.sync.update.UpdateCheckException
@@ -36,6 +40,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
@@ -132,16 +139,27 @@ internal fun UpdateDialog(
 
     LaunchedEffect(Unit) { checkLatest() }
 
+    val downloading = downloadJob != null
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!downloading) onDismiss() },
         containerColor = Surface1,
+        properties = DialogProperties(
+            dismissOnClickOutside = !downloading,
+            dismissOnBackPress = !downloading,
+        ),
         title = { Text("关于与更新", color = Tx) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("当前版本 $version", color = Tx2, fontSize = 12.sp)
                 Text(status, color = if (failedCode == null) Tx else Bad, fontSize = 12.sp)
                 update?.let { (payload, artifact) ->
-                    Text("发布时间: ${payload.publishedAt}", color = Tx3, fontSize = 10.sp)
+                    Text("发布时间: ${formatPublishedAt(payload.publishedAt)}", color = Tx3, fontSize = 10.sp)
                     Text("APK 大小: ${formatBytes(artifact.sizeBytes)}", color = Tx3, fontSize = 10.sp)
                     if (payload.notes.isNotBlank()) {
                         Text(payload.notes, color = Tx2, fontSize = 11.sp, lineHeight = 16.sp)
@@ -198,15 +216,17 @@ internal fun UpdateDialog(
             }
         },
         dismissButton = {
-            Row {
-                if (update != null) {
-                    TextButton(onClick = {
-                        prefs.edit().putLong("skippedVersionCode", update!!.first.versionCode).apply()
-                        onSkipped()
-                        onDismiss()
-                    }) { Text("跳过此版本") }
+            if (!downloading) {
+                Row {
+                    if (update != null) {
+                        TextButton(onClick = {
+                            prefs.edit().putLong("skippedVersionCode", update!!.first.versionCode).apply()
+                            onSkipped()
+                            onDismiss()
+                        }) { Text("跳过此版本") }
+                    }
+                    TextButton(onClick = onDismiss) { Text("稍后") }
                 }
-                TextButton(onClick = onDismiss) { Text("稍后") }
             }
         },
     )
@@ -244,6 +264,18 @@ internal fun formatUpdateCheck(epochMillis: Long): String = if (epochMillis <= 0
     "尚未成功检查"
 } else {
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(epochMillis))
+}
+
+internal fun formatPublishedAt(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return "—"
+    return runCatching {
+        OffsetDateTime.parse(trimmed)
+            .atZoneSameInstant(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    }.getOrElse {
+        trimmed.replace('T', ' ').removeSuffix("Z")
+    }
 }
 
 private fun isMetered(context: Context): Boolean {

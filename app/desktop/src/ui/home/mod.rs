@@ -162,7 +162,6 @@ pub fn panel<'a>(ctx: PanelCtx<'a>) -> Element<'a, Msg> {
                 services: ctx.services,
                 promo_new: ctx.promo_new,
                 promo_failed: ctx.promo_failed,
-                update_version: ctx.update_version,
             },
         ),
     ]
@@ -199,7 +198,6 @@ pub fn panel_shell<'a>(ctx: PanelCtx<'a>, body: Element<'a, Msg>) -> Element<'a,
             services: ctx.services,
             promo_new: ctx.promo_new,
             promo_failed: ctx.promo_failed,
-            update_version: ctx.update_version,
         },
     );
     column![

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +29,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,8 +62,8 @@ import org.json.JSONArray
 internal fun DashboardScreen(
     state: SyncUiState,
     viewModel: SyncViewModel,
-    initialChannelId: String?,
-    onChannelConsumed: () -> Unit,
+    selectedId: String?,
+    onSelectChannel: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -73,7 +73,7 @@ internal fun DashboardScreen(
     }
     var customOrder by remember { mutableStateOf(readChannelOrder(prefs.getString("channelOrder", null))) }
     var sortMenuOpen by remember { mutableStateOf(false) }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reordering by rememberSaveable { mutableStateOf(false) }
     var expiryOnly by rememberSaveable { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
 
@@ -92,6 +92,9 @@ internal fun DashboardScreen(
     }
 
     val sortMode = ChannelSort.entries.firstOrNull { it.name == sortName } ?: ChannelSort.Urgency
+    LaunchedEffect(sortMode, expiryOnly) {
+        if (sortMode != ChannelSort.Custom || expiryOnly) reordering = false
+    }
     val visibleChannels = remember(channels, expiryOnly, expirySummary) {
         if (expiryOnly) channels.filter { it.platformId in expirySummary.channelIds } else channels
     }
@@ -100,27 +103,20 @@ internal fun DashboardScreen(
     }
     val listState = rememberLazyListState()
     val risky = if (sortMode == ChannelSort.Urgency && !expiryOnly) {
-        sorted.filter(ChannelOrdering::needsAttention)
+        sorted.filter { ChannelOrdering.needsAttention(it, now) }
     } else {
         emptyList()
     }
     val rest = if (sortMode == ChannelSort.Urgency && !expiryOnly) {
-        sorted.filterNot(ChannelOrdering::needsAttention)
+        sorted.filterNot { ChannelOrdering.needsAttention(it, now) }
     } else {
         sorted
     }
     val staleCount = merged?.staleChannels ?: 0
-
-    LaunchedEffect(initialChannelId, merged) {
-        val pending = initialChannelId ?: return@LaunchedEffect
-        if (merged != null) {
-            selectedId = pending
-            onChannelConsumed()
-        }
-    }
+    val canReorder = sortMode == ChannelSort.Custom && !expiryOnly && sorted.size > 1
 
     if (selectedId != null) {
-        BackHandler { selectedId = null }
+        BackHandler { onSelectChannel(null) }
         val selected = channels.firstOrNull { it.platformId == selectedId }
         if (selected != null) {
             ChannelDetailScreen(
@@ -129,11 +125,13 @@ internal fun DashboardScreen(
                 modifier = modifier,
                 loggedIn = state.loggedIn,
                 backgroundMinutes = state.backgroundMinutes,
-                onBack = { selectedId = null },
+                refreshing = state.manualRefreshing,
+                onRefresh = { viewModel.refresh(manual = true) },
+                onBack = { onSelectChannel(null) },
             )
         } else {
             Column(modifier.fillMaxSize().background(Canvas).padding(18.dp)) {
-                TextButton(onClick = { selectedId = null }) { Text("‹ 返回面板", color = Accent) }
+                TextButton(onClick = { onSelectChannel(null) }) { Text("‹ 返回面板", color = Accent) }
                 Banner("渠道暂不可用", "刷新后该渠道已不在同步组中。", Warn)
             }
         }
@@ -159,6 +157,7 @@ internal fun DashboardScreen(
     Scaffold(
         modifier = modifier,
         containerColor = Canvas,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -186,6 +185,19 @@ internal fun DashboardScreen(
                     }
                 },
                 actions = {
+                    if (canReorder) {
+                        TextButton(
+                            onClick = { reordering = !reordering },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = if (reordering) "完成" else "调整顺序",
+                                color = if (reordering) Accent else Tx2,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (reordering) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
+                    }
                     Box {
                         IconButton(onClick = { sortMenuOpen = true }) {
                             Icon(
@@ -231,7 +243,7 @@ internal fun DashboardScreen(
         },
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = state.loading,
+            isRefreshing = state.manualRefreshing,
             onRefresh = { viewModel.refresh(manual = true) },
             modifier = Modifier
                 .padding(padding)
@@ -243,15 +255,6 @@ internal fun DashboardScreen(
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (state.loading) {
-                    item {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = Accent,
-                            trackColor = Surface2,
-                        )
-                    }
-                }
                 state.error?.let {
                     item { Banner("同步失败", it, Bad) }
                 }
@@ -288,23 +291,25 @@ internal fun DashboardScreen(
                         }
                         SectionTitle(heading)
                         Spacer(Modifier.weight(1f))
-                        if (expiryOnly) {
-                            TextButton(
-                                onClick = { expiryOnly = false },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            ) {
-                                Text("显示全部", color = Accent, fontSize = 11.sp)
-                            }
-                        } else {
-                            Text(sortMode.label, color = Tx4, fontSize = 11.sp)
-                        }
+                        Text(
+                            text = if (expiryOnly) "已筛选临期" else sortMode.label,
+                            color = if (expiryOnly) Accent else Tx4,
+                            fontSize = 11.sp,
+                        )
                     }
                 }
                 if (sortMode == ChannelSort.Balance || sortMode == ChannelSort.DayUsage) {
                     item { Text("不同类型和币种分组排序;无数据排在组末。", color = Tx3, fontSize = 11.sp) }
                 }
-                if (sortMode == ChannelSort.Custom) {
-                    item { Text("点击卡片右侧箭头调整顺序;排序只保存在这台手机。", color = Tx3, fontSize = 11.sp) }
+                if (sortMode == ChannelSort.Custom && !expiryOnly) {
+                    item {
+                        Text(
+                            if (reordering) "使用右侧箭头调整顺序，完成后点右上角「完成」；排序仅保存在本机。"
+                            else "点右上角「调整顺序」排序渠道；排序只保存在这台手机。",
+                            color = Tx3,
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
                 if (risky.isNotEmpty()) {
                     item { SectionTitle("需要关注 · ${risky.size}") }
@@ -312,10 +317,10 @@ internal fun DashboardScreen(
                         ChannelCard(
                             ch = ch,
                             now = now,
-                            customSort = false,
+                            reordering = false,
                             canMoveUp = false,
                             canMoveDown = false,
-                            onDetail = { selectedId = ch.platformId },
+                            onDetail = { onSelectChannel(ch.platformId) },
                             onMove = {},
                         )
                     }
@@ -327,10 +332,10 @@ internal fun DashboardScreen(
                         ChannelCard(
                             ch = ch,
                             now = now,
-                            customSort = sortMode == ChannelSort.Custom,
+                            reordering = reordering && canReorder,
                             canMoveUp = index > 0,
                             canMoveDown = index >= 0 && index < sorted.lastIndex,
-                            onDetail = { selectedId = ch.platformId },
+                            onDetail = { onSelectChannel(ch.platformId) },
                             onMove = { moveChannel(ch.platformId, it) },
                         )
                     }

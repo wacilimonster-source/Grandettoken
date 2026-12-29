@@ -194,13 +194,53 @@ async fn custom_channel_probe_save_and_remove_keep_history_but_clear_live_state(
 
     // 新定义分配单调递增新号，不再复用旧 id，彻底隔离历史余额与恢复缓存（R2-P2-10）。
     let next_id = runtime
-        .custom_add(ch, "replacement-fixture".into())
+        .custom_add(ch.clone(), "replacement-fixture".into())
         .await
         .unwrap();
     assert_ne!(next_id, id);
     assert_eq!(next_id, "custom-2");
     assert_eq!(store.latest_snapshot(&id).unwrap(), Some((86_400, 42.5)));
     assert_eq!(store.latest_snapshot(&next_id).unwrap(), None);
+
+    // P1-1 回归：custom_update 写密钥失败时，配置定义与既有密钥箱引用须完整回滚。
+    // 先锁定渠道密钥条目（再写 link_set），避免 HashMap 匹配到同名 link 条目。
+    keys.fail_next_for_saved_key(&next_id);
+    secrets::link_set(&next_id, "qa-vault").unwrap();
+    lock_rw(&runtime.store)
+        .vault_ref_set(&next_id, "qa-vault")
+        .unwrap();
+    let mut updated = ch.clone();
+    updated.id = next_id.clone();
+    updated.name = "不应落盘的新名称".into();
+    updated.path = "data.should_rollback".into();
+    assert!(
+        runtime
+            .custom_update(updated, Some("new-secret".into()))
+            .await
+            .is_err(),
+        "写密钥失败必须返回错误"
+    );
+    let after_fail = Config::try_load(&store).unwrap();
+    let cur = after_fail
+        .custom_channels
+        .iter()
+        .find(|c| c.id == next_id)
+        .expect("原定义仍在");
+    assert_eq!(cur.name, "合成余额渠道", "定义名称须回滚");
+    assert_eq!(cur.path, "data.remaining", "定义路径须回滚");
+    assert_eq!(
+        secrets::link_get(&next_id).unwrap().as_deref(),
+        Some("qa-vault"),
+        "既有链接不得提前被清除"
+    );
+    assert_eq!(
+        store.vault_ref_pairs().unwrap(),
+        vec![(next_id.clone(), "qa-vault".to_string())],
+        "既有密钥箱反查索引不得提前被清除"
+    );
+    // 清理回滚回归留下的链接以便继续测试删除路径
+    secrets::link_clear(&next_id).unwrap();
+    lock_rw(&runtime.store).vault_ref_clear(&next_id).unwrap();
 
     // 清凭据失败不是定义删除失败，且其余清理仍要完成。
     keys.fail_next_for_saved_key(&next_id);

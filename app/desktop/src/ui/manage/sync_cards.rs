@@ -155,6 +155,7 @@ pub(super) fn github_auth_card<'a>(
             row![
                 text_input("留空使用内置 OAuth Client ID", &st.client_id)
                     .on_input(Msg::SyncClientId)
+                    .on_submit(Msg::SyncSaveClientId)
                     .width(Length::Fill)
                     .style(theme::input_style(t)),
                 button(text("保存").size(body_px(10.5, u)))
@@ -184,6 +185,7 @@ pub(super) fn more_options_card<'a>(
         row![
             text_input("粘贴要核对的 GT1.… 同步码（本地比对，不发网）", &st.compare_code)
                 .on_input(Msg::SyncCompareDraft)
+                .on_submit(Msg::SyncCompareRun)
                 .width(Length::Fill)
                 .style(theme::input_style(t)),
             button(text("核对").size(body_px(10.5, u)))
@@ -210,38 +212,16 @@ pub(super) fn more_options_card<'a>(
 
     col = col.push(
         row![
-            button(
-                text(if st.rotate_confirm {
-                    "确认重新生成同步码"
-                } else {
-                    "重新生成同步码"
-                })
-                .size(body_px(10.5, u)),
-            )
-            .on_press_maybe((has_github && !st.busy).then_some(Msg::SyncRotate))
-            .style(theme::btn_tone(
-                t,
-                if st.rotate_confirm {
-                    theme::BtnTone::Danger
-                } else {
-                    theme::BtnTone::Quiet
-                },
-            ))
-            .padding([3, 8]),
-            if st.rotate_confirm {
+            if !st.rotate_confirm {
                 Element::from(
-                    button(text("取消").size(body_px(10.5, u)))
-                        .on_press(Msg::SyncCancelRotate)
+                    button(text("重新生成同步码").size(body_px(10.5, u)))
+                        .on_press_maybe((has_github && !st.busy).then_some(Msg::SyncRotate))
                         .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                        .padding([3, 6]),
+                        .padding([3, 8]),
                 )
             } else {
                 Element::from(Space::with_width(0))
             },
-            button(text("找回旧同步组").size(body_px(10.5, u)))
-                .on_press(Msg::SyncOpenRecovery)
-                .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                .padding([3, 8]),
             if st.forget_confirm.is_none() {
                 Element::from(
                     button(text("忘记本机同步组").size(body_px(10.5, u)))
@@ -256,6 +236,40 @@ pub(super) fn more_options_card<'a>(
         .spacing(5)
         .align_y(Alignment::Center),
     );
+
+    if st.rotate_confirm {
+        col = col.push(
+            container(
+                row![
+                    text("重新生成后旧同步码立即失效，已配对手机需要重新扫码。")
+                        .size(body_px(10.0, u))
+                        .color(t.warn)
+                        .width(Length::Fill),
+                    button(text("确认重新生成").size(body_px(10.0, u)))
+                        .on_press_maybe((has_github && !st.busy).then_some(Msg::SyncRotate))
+                        .style(theme::btn_tone(t, theme::BtnTone::Danger))
+                        .padding([3, 8]),
+                    button(text("取消").size(body_px(10.0, u)))
+                        .on_press(Msg::SyncCancelRotate)
+                        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                        .padding([3, 6]),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 8])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(t.warn_bg.into()),
+                border: Border {
+                    color: t.warn,
+                    width: 1.0,
+                    radius: 7.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
 
     if st.forget_confirm.is_some() {
         col = col.push(

@@ -253,7 +253,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: AboutCtx<'a>) -> Element<'a, Msg> {
         .style(theme::btn_tone(t, theme::BtnTone::Accent))
         .padding([4, 11]),
         button(
-            text(if s.export_busy { "导出中…" } else { "导出诊断包" }).size(body_px(11.0, u)),
+            text(if s.export_busy { "复制中…" } else { "复制诊断包" }).size(body_px(11.0, u)),
         )
         .on_press_maybe((!s.export_busy).then_some(Msg::DiagExport))
         .style(theme::btn_tone(t, theme::BtnTone::Quiet))
@@ -270,45 +270,80 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: AboutCtx<'a>) -> Element<'a, Msg> {
         );
     }
     col = col.push(diag_acts);
-    col = col.push(
-        row![
-            button(
-                text(if s.log_copy_busy { "读取中…" } else { "复制最近日志" })
-                    .size(body_px(11.0, u)),
-            )
-            .on_press_maybe((!s.log_copy_busy).then_some(Msg::CopyDiagLog))
+    let mut log_ops = row![
+        button(
+            text(if s.log_copy_busy { "读取中…" } else { "复制最近日志" })
+                .size(body_px(11.0, u)),
+        )
+        .on_press_maybe((!s.log_copy_busy).then_some(Msg::CopyDiagLog))
+        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+        .padding([4, 9]),
+        button(text("打开目录").size(body_px(11.0, u)))
+            .on_press(Msg::OpenLogDir)
             .style(theme::btn_tone(t, theme::BtnTone::Quiet))
             .padding([4, 9]),
-            button(text("打开目录").size(body_px(11.0, u)))
-                .on_press(Msg::OpenLogDir)
-                .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                .padding([4, 9]),
-            button(
-                text(if s.clear_confirm { "确认清空" } else { "清空" }).size(body_px(11.0, u)),
-            )
-            .on_press(Msg::ClearDiagLog)
-            .style(theme::btn_tone(
-                t,
-                if s.clear_confirm {
-                    theme::BtnTone::Danger
-                } else {
-                    theme::BtnTone::Quiet
-                },
-            ))
-            .padding([4, 9]),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center),
-    );
+        button(
+            text(if s.clear_confirm { "确认清空" } else { "清空日志" }).size(body_px(11.0, u)),
+        )
+        .on_press(Msg::ClearDiagLog)
+        .style(theme::btn_tone(
+            t,
+            if s.clear_confirm {
+                theme::BtnTone::Danger
+            } else {
+                theme::BtnTone::Quiet
+            },
+        ))
+        .padding([4, 9]),
+    ]
+    .spacing(5)
+    .align_y(Alignment::Center);
+    if s.clear_confirm {
+        log_ops = log_ops.push(
+            button(text("取消").size(body_px(11.0, u)))
+                .on_press(Msg::Manage(
+                    crate::ui::manage::ManageUiMsg::AboutCancelClearLog,
+                ))
+                .style(theme::text_btn(t))
+                .padding([4, 6]),
+        );
+    }
+    col = col.push(log_ops);
     if !s.note.is_empty() {
-        col = col.push(text(&s.note).size(body_px(10.5, u)).color(t.warn));
+        let is_err_note = s.note.contains("失败") || s.note.contains("错误");
+        col = col.push(
+            text(&s.note)
+                .size(body_px(10.5, u))
+                .color(if is_err_note { t.bad } else { t.tx2 }),
+        );
     }
     if !s.report.is_empty() {
         col = col.push(
-            container(text(&s.report).size(body_px(10.0, u)).color(t.tx2))
-                .padding([8, 10])
-                .width(Length::Fill)
-                .style(move |_| card_style(t)),
+            container(
+                column![
+                    row![
+                        text("体检报告").size(body_px(10.5, u)).color(t.tx3),
+                        Space::with_width(Length::Fill),
+                        button(text("收起").size(body_px(10.0, u)))
+                            .on_press(Msg::Manage(
+                                crate::ui::manage::ManageUiMsg::AboutCloseReport,
+                            ))
+                            .style(theme::text_btn(t))
+                            .padding([1, 5]),
+                    ]
+                    .align_y(Alignment::Center),
+                    container(vscroll_shrink(
+                        t,
+                        text(&s.report).size(body_px(10.0, u)).color(t.tx2),
+                    ))
+                    .width(Length::Fill)
+                    .max_height(px(180.0, u)),
+                ]
+                .spacing(4),
+            )
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(move |_| card_style(t)),
         );
     }
     col = col.push(
@@ -332,10 +367,31 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: AboutCtx<'a>) -> Element<'a, Msg> {
     }
     if !ctx.log_tail.is_empty() {
         col = col.push(
-            container(text(ctx.log_tail).size(body_px(9.5, u)).color(t.tx3))
-                .padding([8, 10])
-                .width(Length::Fill)
-                .style(move |_| card_style(t)),
+            container(
+                column![
+                    row![
+                        text("最近日志预览").size(body_px(10.5, u)).color(t.tx3),
+                        Space::with_width(Length::Fill),
+                        button(text("收起").size(body_px(10.0, u)))
+                            .on_press(Msg::Manage(
+                                crate::ui::manage::ManageUiMsg::AboutCloseLogTail,
+                            ))
+                            .style(theme::text_btn(t))
+                            .padding([1, 5]),
+                    ]
+                    .align_y(Alignment::Center),
+                    container(vscroll_shrink(
+                        t,
+                        text(ctx.log_tail).size(body_px(9.5, u)).color(t.tx3),
+                    ))
+                    .width(Length::Fill)
+                    .max_height(px(180.0, u)),
+                ]
+                .spacing(4),
+            )
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(move |_| card_style(t)),
         );
     }
 

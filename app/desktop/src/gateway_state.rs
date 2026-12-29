@@ -34,9 +34,18 @@ pub struct GatewayState {
     pub template: String,
     pub open_channels: HashSet<String>,
     pub publish_form_open: bool,
+    pub publish_adv_open: bool,
     pub unpublish_confirm: Option<String>,
     pub probe_results: HashMap<String, (bool, String)>,
     pub model_menu: Option<(String, String)>,
+    pub drawer_searches: HashMap<String, String>,
+    /// 350ms 防抖待落盘的白名单队列：`channel_id -> allowed_models`。
+    pub pending_whitelists: HashMap<String, Option<Vec<String>>>,
+    pub whitelist_debounce_gen: u64,
+    pub whitelist_debounce_pending: bool,
+    pub whitelist_flush_gen: u64,
+    pub whitelist_in_flight: bool,
+    pub usage_expanded_row: Option<i64>,
     pub model_search: String,
     pub test_channel: String,
     pub test_model: String,
@@ -93,9 +102,17 @@ impl Default for GatewayState {
             template: String::new(),
             open_channels: HashSet::new(),
             publish_form_open: false,
+            publish_adv_open: false,
             unpublish_confirm: None,
             probe_results: HashMap::new(),
             model_menu: None,
+            drawer_searches: HashMap::new(),
+            pending_whitelists: HashMap::new(),
+            whitelist_debounce_gen: 0,
+            whitelist_debounce_pending: false,
+            whitelist_flush_gen: 0,
+            whitelist_in_flight: false,
+            usage_expanded_row: None,
             model_search: String::new(),
             test_channel: String::new(),
             test_model: String::new(),
@@ -187,15 +204,27 @@ impl GatewayState {
             .collect()
     }
 
+    /// 返回渠道当前界面生效的白名单（优先显示待防抖落盘的乐观变更）。
+    pub fn effective_allowed<'a>(
+        &'a self,
+        ch: &'a tokenscope_core::gateway::Published,
+    ) -> Option<&'a [String]> {
+        match self.pending_whitelists.get(&ch.channel_id) {
+            Some(opt) => opt.as_deref(),
+            None => ch.allowed_models.as_deref(),
+        }
+    }
+
     pub fn unified_models(&self) -> Vec<(String, String, String)> {
         let Some(status) = &self.status else {
             return Vec::new();
         };
         let mut out = Vec::new();
         for ch in &status.settings.channels {
+            let allow = self.effective_allowed(ch);
             let mut seen = HashSet::new();
             for m in ch.models.iter().chain(ch.manual_models.iter()) {
-                if let Some(allow) = &ch.allowed_models {
+                if let Some(allow) = allow {
                     if !allow.iter().any(|a| a == m) {
                         continue;
                     }

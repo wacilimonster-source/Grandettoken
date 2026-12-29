@@ -110,7 +110,7 @@ pub const DARK: Tokens = Tokens {
     warn_bg: hexa(0xedc185, 0.07),
     bad_bg: hexa(0xef9d94, 0.08),
     ac_bg: hexa(0xd3e6a3, 0.07),
-    ac_track: hexa(0xd3e6a3, 0.32),
+    ac_track: hex(0x88996f),
     btn_text: hex(0x25301c),
     hover: hexa(0xffffff, 0.07),
     press: hexa(0xffffff, 0.11),

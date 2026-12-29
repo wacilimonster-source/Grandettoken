@@ -140,6 +140,10 @@ impl DesktopApp {
     }
 
     pub fn sync_forget(&mut self, expected_gist: String) -> Task<Msg> {
+        if self.sync.busy {
+            return Task::none();
+        }
+        self.sync.busy = true;
         let rt = Arc::clone(&self.runtime);
         Task::perform(
             async move {

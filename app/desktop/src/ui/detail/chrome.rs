@@ -115,11 +115,6 @@ pub(crate) fn caption_text(c: &ChannelView) -> String {
             parts.push(format!("已尝试 {} 次", rec.attempts));
         }
     }
-    if !c.valid && c.has_key {
-        if let Some(err) = &c.error {
-            parts.push(err.clone());
-        }
-    }
     parts.join(" · ")
 }
 
@@ -128,6 +123,40 @@ pub(super) fn caption<'a>(t: Tokens, u: f32, c: &'a ChannelView) -> Element<'a, 
         .size(body_px(10.5, u))
         .color(t.tx3)
         .into()
+}
+
+/// 统一错误横幅：置于大数字下方，替代在 caption / notes / google_cloud / antigravity 重复报错。
+pub(super) fn error_banner<'a>(t: Tokens, u: f32, c: &'a ChannelView) -> Element<'a, Msg> {
+    if !c.has_key || (c.valid && !c.stale) {
+        return Space::with_height(0).into();
+    }
+    let Some(err) = c.error.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Space::with_height(0).into();
+    };
+    let head = if c.stale {
+        "最近一次刷新失败（下方沿用上次快照）"
+    } else {
+        "取数失败"
+    };
+    container(
+        column![
+            text(head).size(body_px(10.5, u)).color(t.bad),
+            text(err).size(body_px(11.0, u)).color(t.tx2),
+        ]
+        .spacing(2),
+    )
+    .padding([7, 10])
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(t.bg3.into()),
+        border: Border {
+            color: theme::mix(t.line, t.bad, 0.55),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    })
+    .into()
 }
 
 /// 仅 `!has_key || (!valid && !stale)` 时置灰，`stale` 快照图标保持高亮。
@@ -192,12 +221,11 @@ pub(super) fn no_key_card<'a>(t: Tokens, u: f32, c: &'a ChannelView) -> Element<
     container(
         column![
             text(no_key_hint(c)).size(body_px(11.0, u)).color(t.tx2),
-            row![button(text("渠道设置").size(body_px(11.0, u)).color(t.tx2))
-                .on_press(Msg::OpenManageChannel(c.id.clone()))
-                .style(theme::btn_style(t, false))
-                .padding([4, 10]),],
+            text("点击底部「设置与管理」即可完成配置或登录。")
+                .size(body_px(10.0, u))
+                .color(t.tx4),
         ]
-        .spacing(8),
+        .spacing(4),
     )
     .padding([10, 12])
     .width(Length::Fill)

@@ -327,6 +327,7 @@ pub(super) fn usage_tab<'a>(t: Tokens, u: f32, g: &'a GatewayState) -> Element<'
     }
     for r in filtered_recent {
         let ok = (200..400).contains(&r.status);
+        let expanded = g.usage_expanded_row == Some(r.id);
         let agent = r.agent.as_deref().unwrap_or("—");
         let latency = match r.first_byte_ms {
             Some(fb) => format!("{}ms (首字 {fb}ms)", r.latency_ms),
@@ -338,46 +339,137 @@ pub(super) fn usage_tab<'a>(t: Tokens, u: f32, g: &'a GatewayState) -> Element<'
             r.cached_prompt_tokens.map(fmt_tokens).unwrap_or_else(|| "—".into()),
             r.completion_tokens.map(fmt_tokens).unwrap_or_else(|| "—".into()),
         );
-        let row_box = container(
-            column![
-                row![
-                    dot(t, if ok { DotKind::Ok } else { DotKind::Bad }, u),
-                    text(format!("{}/{}", r.channel_alias, r.model))
-                        .size(body_px(10.5, u))
-                        .color(t.tx)
-                        .width(Length::Fill),
-                    text(format!("{}", r.status))
-                        .size(body_px(10.0, u))
-                        .color(if ok { t.ok } else { t.bad }),
-                    text(crate::ui::fmt::local_mmdd_hhmm(r.ts))
-                        .size(body_px(10.0, u))
-                        .color(t.tx4),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                row![
-                    text(format!("{toks} · {agent}"))
-                        .size(body_px(9.5, u))
-                        .color(t.tx3)
-                        .width(Length::Fill),
-                    text(latency).size(body_px(9.5, u)).color(t.tx4),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            ]
-            .spacing(3),
-        )
-        .padding([6, 8])
-        .width(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(t.bg.into()),
-            border: Border {
-                color: if ok { t.line } else { t.bad },
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
+        let matched_diag = g.diag_entries.iter().find(|d| {
+            d.channel_alias == r.channel_alias
+                && d.model == r.model
+                && d.status == r.status
+                && (d.timestamp - r.ts).abs() <= 2
         });
+        let mut inner = column![
+            button(
+                column![
+                    row![
+                        dot(t, if ok { DotKind::Ok } else { DotKind::Bad }, u),
+                        text(format!("{}/{}", r.channel_alias, r.model))
+                            .size(body_px(10.5, u))
+                            .color(t.tx)
+                            .width(Length::Fill),
+                        text(format!("{}", r.status))
+                            .size(body_px(10.0, u))
+                            .color(if ok { t.ok } else { t.bad }),
+                        text(crate::ui::fmt::local_mmdd_hhmm(r.ts))
+                            .size(body_px(10.0, u))
+                            .color(t.tx4),
+                        text(if expanded { "▾" } else { "▸" })
+                            .size(body_px(9.5, u))
+                            .color(t.tx4),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    row![
+                        text(format!("{toks} · {agent}"))
+                            .size(body_px(9.5, u))
+                            .color(t.tx3)
+                            .width(Length::Fill),
+                        text(latency).size(body_px(9.5, u)).color(t.tx4),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(3),
+            )
+            .on_press(Msg::Manage(
+                crate::ui::manage::ManageUiMsg::GatewayUsageToggleRow(r.id),
+            ))
+            .style(theme::text_btn(t))
+            .padding(0)
+            .width(Length::Fill),
+        ]
+        .spacing(4);
+
+        if expanded {
+            let mut diag_col = column![].spacing(2);
+            if let Some(d) = matched_diag {
+                diag_col = diag_col.push(
+                    text(super::gateway_diag::format_diag_meta(d))
+                        .size(body_px(9.5, u))
+                        .color(if ok { t.tx2 } else { t.bad }),
+                );
+                if let Some(attr) = d.cache_attribution.as_deref().filter(|s| !s.is_empty()) {
+                    let color = if attr.contains("被破坏")
+                        || attr.contains("未命中")
+                        || attr.contains("安全拦截")
+                    {
+                        t.warn
+                    } else {
+                        t.tx3
+                    };
+                    diag_col = diag_col.push(text(attr).size(body_px(9.5, u)).color(color));
+                }
+                if !d.transforms.is_empty() {
+                    diag_col = diag_col.push(
+                        text(format!("参数转换：{}", d.transforms.join(", ")))
+                            .size(body_px(9.5, u))
+                            .color(t.tx4),
+                    );
+                }
+                if let Some(note) = d.diag_note.as_deref().filter(|s| !s.is_empty()) {
+                    diag_col = diag_col.push(text(note).size(body_px(9.5, u)).color(t.warn));
+                }
+                if let Some(err) = d.error.as_deref().filter(|s| !s.is_empty()) {
+                    diag_col = diag_col.push(text(err).size(body_px(10.0, u)).color(t.bad));
+                }
+            } else if let Some(code) = r.error_code.as_deref().filter(|s| !s.is_empty()) {
+                diag_col = diag_col.push(
+                    text(format!("错误码：{code}（实时诊断缓存仅保留最近 50 条）"))
+                        .size(body_px(9.5, u))
+                        .color(t.bad),
+                );
+            } else {
+                diag_col = diag_col.push(
+                    text(format!(
+                        "协议 {} · {} · 实时诊断仅保留最近 50 条内存记录",
+                        r.protocol,
+                        if r.stream { "流式 SSE" } else { "非流式" }
+                    ))
+                    .size(body_px(9.5, u))
+                    .color(t.tx4),
+                );
+            }
+            inner = inner.push(
+                container(diag_col)
+                    .padding([5, 7])
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(t.bg3.into()),
+                        border: Border {
+                            color: t.line,
+                            width: 1.0,
+                            radius: 5.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
+
+        let row_box = container(inner)
+            .padding([6, 8])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(t.bg.into()),
+                border: Border {
+                    color: if expanded {
+                        t.ac
+                    } else if ok {
+                        t.line
+                    } else {
+                        t.bad
+                    },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            });
         rec_col = rec_col.push(row_box);
     }
     col = col.push(card(t, rec_col));

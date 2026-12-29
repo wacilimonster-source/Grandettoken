@@ -1,5 +1,8 @@
 package com.wacil.grandettoken.sync.sync
 
+import com.wacil.grandettoken.sync.ChannelFreshness
+import com.wacil.grandettoken.sync.NotificationRules
+
 enum class ChannelSort(val label: String) {
     Urgency("状态优先"),
     Name("名称"),
@@ -10,10 +13,21 @@ enum class ChannelSort(val label: String) {
 
 /** 排序只影响本机展示；不同类型和币种不会放在同一数轴上比较。 */
 object ChannelOrdering {
-    fun needsAttention(channel: ChannelSnapshot): Boolean =
-        channel.stale || channel.errorCode != null ||
-            (channel.kind == ChannelKind.Quota &&
-                Decimal.parseMicros(channel.percent)?.let { it <= 20_000_000L } == true)
+    /** 与新鲜度判定及低余额通知规则保持同源：失败/超时较旧、配额 ≤20%、人民币余额 ≤¥10 均归入「需要关注」。 */
+    fun needsAttention(
+        channel: ChannelSnapshot,
+        now: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        if (ChannelFreshness.state(channel, now) != ChannelFreshness.State.Fresh) return true
+        return when (channel.kind) {
+            ChannelKind.Quota ->
+                Decimal.parseMicros(channel.percent)?.let { it <= NotificationRules.LOW_PERCENT_MICROS } == true
+            ChannelKind.Money ->
+                channel.unit.equals("CNY", ignoreCase = true) &&
+                    Decimal.parseMicros(channel.remaining)?.let { it <= NotificationRules.LOW_MONEY_MICROS } == true
+            ChannelKind.Points -> false
+        }
+    }
 
     fun sort(channels: List<ChannelSnapshot>, mode: ChannelSort, customOrder: List<String>): List<ChannelSnapshot> {
         val rank = customOrder.withIndex().associate { it.value to it.index }

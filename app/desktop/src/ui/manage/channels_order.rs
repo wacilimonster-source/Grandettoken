@@ -52,7 +52,9 @@ pub(crate) fn management_order_ids(cfg: &Config, channels: &[ChannelView]) -> Ve
     out
 }
 
-/// 按同源可见列表计算移动后的完整 `channel_order`（常规渠道跨过合并分组，AG 账号在完整列表中移动）。
+/// 按同源可见列表计算移动后的完整 `channel_order`：
+/// - `antigravity:*` 仅在 Antigravity 账号组内互换，不漂移进其他渠道；
+/// - `antigravity` 及常规渠道在顶层可见列表中整组移动。
 pub(crate) fn move_in_order(
     cfg: &Config,
     channels: &[ChannelView],
@@ -61,12 +63,20 @@ pub(crate) fn move_in_order(
 ) -> Option<Vec<String>> {
     let mut full = full_order_ids(cfg, channels);
     if id.starts_with("antigravity:") {
-        let at = full.iter().position(|x| x == id)?;
-        let target = (at as i32 + delta).clamp(0, full.len().saturating_sub(1) as i32) as usize;
-        if target == at {
+        let ag_positions: Vec<usize> = full
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.starts_with("antigravity:"))
+            .map(|(i, _)| i)
+            .collect();
+        let pos_in_ag = ag_positions.iter().position(|&i| full[i] == id)?;
+        let target_in_ag =
+            (pos_in_ag as i32 + delta).clamp(0, ag_positions.len().saturating_sub(1) as i32)
+                as usize;
+        if target_in_ag == pos_in_ag {
             return None;
         }
-        full.swap(at, target);
+        full.swap(ag_positions[pos_in_ag], ag_positions[target_in_ag]);
         return Some(full);
     }
     let mut vis = management_order_ids(cfg, channels);

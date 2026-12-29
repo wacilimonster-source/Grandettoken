@@ -11,7 +11,29 @@ use crate::ui::detail::quota_plan_data;
 use crate::{DesktopApp, Msg};
 
 impl DesktopApp {
+    /// 套餐计划存在未保存修改时统一执行二次确认守卫；返回 `true` 表示本轮拦截，等待用户再次确认或保存。
+    pub(super) fn guard_dirty_plan(&mut self, hint: &str) -> bool {
+        if self.detail_id.is_some() && self.detail.plan_open && self.detail.plan_dirty {
+            if !self.detail.plan_discard_armed {
+                self.detail.plan_discard_armed = true;
+                self.toast(hint, true);
+                return true;
+            }
+            if let Some(saved) = self.detail.plan_saved.clone() {
+                self.detail.plan_draft = saved;
+            }
+            self.detail.plan_dirty = false;
+            self.detail.plan_discard_armed = false;
+        }
+        false
+    }
+
     pub fn open_detail(&mut self, id: String) -> Task<Msg> {
+        if self.detail_id.as_deref().is_some_and(|cur| cur != id)
+            && self.guard_dirty_plan("有未保存的计划修改，再点一次放弃或先保存")
+        {
+            return Task::none();
+        }
         let mut pre = Vec::new();
         if self.win.form != crate::window_form::WindowForm::Panel {
             pre.push(self.update(Msg::SwitchForm(crate::window_form::WindowForm::Panel)));
@@ -137,6 +159,10 @@ impl DesktopApp {
                 }
                 Task::none()
             }
+            DetailMsg::ToggleGrantsAll => {
+                self.detail.grants_all = !self.detail.grants_all;
+                Task::none()
+            }
             DetailMsg::ToggleExpiryAll => {
                 self.detail.expiry_all = !self.detail.expiry_all;
                 Task::none()
@@ -156,13 +182,30 @@ impl DesktopApp {
                 }
                 self.detail.probing = false;
                 match res {
-                    Ok(report) => self.detail.probe = Some(report),
+                    Ok(report) => {
+                        if report.ok {
+                            self.toast(format!("测试连接通过 · {}ms", report.elapsed_ms), false);
+                        } else {
+                            let reason = report
+                                .error
+                                .as_deref()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("请查看详情顶部诊断");
+                            self.toast(format!("测试连接失败：{reason}"), true);
+                        }
+                        self.detail.probe = Some(report);
+                    }
                     Err(e) => self.toast(format!("测试连接失败：{e}"), true),
                 }
                 Task::none()
             }
+            DetailMsg::DismissProbe => {
+                self.detail.probe = None;
+                Task::none()
+            }
             DetailMsg::SetCodexTab(tab) => {
                 self.detail.codex_tab = tab;
+                self.detail.plan_discard_armed = false;
                 Task::none()
             }
             DetailMsg::SetCodexSpeed(idx) => {
@@ -170,6 +213,7 @@ impl DesktopApp {
                 self.load_codex_advice()
             }
             DetailMsg::BeginSubEndEdit => {
+                self.detail.codex_tab = crate::detail_state::CodexTab::Advice;
                 self.detail.sub_end_editing = true;
                 self.detail.sub_end_draft = self
                     .codex_profile
@@ -265,40 +309,46 @@ impl DesktopApp {
                 self.persist_need()
             }
             DetailMsg::TogglePlanForm => {
-                if self.detail.plan_open && self.detail.plan_dirty {
-                    self.toast("有未保存的计划修改，请先保存或撤销", true);
+                if self.guard_dirty_plan("有未保存的计划修改，再点一次放弃或先保存") {
                     return Task::none();
                 }
+                self.detail.plan_discard_armed = false;
                 self.detail.plan_open = !self.detail.plan_open;
                 Task::none()
             }
             DetailMsg::PlanStart(v) => {
                 self.detail.plan_draft.start = v;
+                self.detail.plan_discard_armed = false;
                 self.mark_plan_dirty();
                 Task::none()
             }
             DetailMsg::PlanEnd(v) => {
                 self.detail.plan_draft.end = v;
+                self.detail.plan_discard_armed = false;
                 self.mark_plan_dirty();
                 Task::none()
             }
             DetailMsg::PlanRate(v) => {
                 self.detail.plan_draft.rate = v;
+                self.detail.plan_discard_armed = false;
                 self.mark_plan_dirty();
                 Task::none()
             }
             DetailMsg::PlanShortCapacity(v) => {
                 self.detail.plan_draft.short_capacity = v;
+                self.detail.plan_discard_armed = false;
                 self.mark_plan_dirty();
                 Task::none()
             }
             DetailMsg::PlanDeadline(v) => {
                 self.detail.plan_draft.deadline = v;
+                self.detail.plan_discard_armed = false;
                 self.mark_plan_dirty();
                 Task::none()
             }
             DetailMsg::TogglePlanWeeklyOnly => {
                 self.detail.plan_draft.weekly_only = !self.detail.plan_draft.weekly_only;
+                self.detail.plan_discard_armed = false;
                 self.mark_plan_dirty();
                 Task::none()
             }
@@ -307,23 +357,36 @@ impl DesktopApp {
                     self.detail.plan_draft = saved;
                 }
                 self.detail.plan_dirty = false;
+                self.detail.plan_discard_armed = false;
+                self.detail.plan_rev = self.detail.plan_rev.wrapping_add(1);
                 Task::none()
             }
-            DetailMsg::SavePlan => self.save_plan(),
-            DetailMsg::PlanSaved(res) => {
+            DetailMsg::SavePlan => {
+                self.detail.plan_discard_armed = false;
+                self.save_plan()
+            }
+            DetailMsg::PlanSaved(rev, saved_draft, res) => {
                 match res {
                     Ok(()) => {
-                        self.detail.plan_saved = Some(self.detail.plan_draft.clone());
-                        self.detail.plan_prev_settings = None;
-                        self.detail.plan_dirty = false;
+                        self.detail.plan_saved = Some(saved_draft);
+                        if rev == self.detail.plan_rev {
+                            self.detail.plan_prev_settings = None;
+                        }
+                        self.detail.plan_dirty = self
+                            .detail
+                            .plan_saved
+                            .as_ref()
+                            .is_some_and(|saved| saved != &self.detail.plan_draft);
                         self.toast("套餐用量计划已更新", false);
                     }
                     Err(e) => {
-                        if let Some(prev) = self.detail.plan_prev_settings.take() {
-                            self.detail.plan_settings = prev.clone();
-                            self.set_plan_settings(prev);
+                        if rev == self.detail.plan_rev {
+                            if let Some(prev) = self.detail.plan_prev_settings.take() {
+                                self.detail.plan_settings = prev.clone();
+                                self.set_plan_settings(prev);
+                            }
+                            self.detail.plan_dirty = true;
                         }
-                        self.detail.plan_dirty = true;
                         self.toast(format!("计划设置保存失败，可保留输入后重试：{e}"), true);
                     }
                 }

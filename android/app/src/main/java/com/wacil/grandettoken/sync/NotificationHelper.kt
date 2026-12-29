@@ -14,6 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.wacil.grandettoken.sync.sync.MergedSnapshot
 import com.wacil.grandettoken.sync.sync.RefreshResult
+import com.wacil.grandettoken.sync.widget.WidgetUpdater
 
 object NotificationHelper {
     const val CHANNEL_ID = "grandettoken_alerts"
@@ -127,7 +128,7 @@ object NotificationHelper {
                 }
                 // 真的发出去了才落“已提醒”:通知被系统关掉、或 6 小时冷却还没过时,
                 // 不把这一次吞掉 —— 冷却结束后仍在低位会再尝试一次。
-                if (post(context, "balance:${ch.platformId}", "余额提醒 · ${ch.name}", body)) {
+                if (post(context, "balance:${ch.platformId}", "余额提醒 · ${ch.name}", body, channelId = ch.platformId)) {
                     p.edit().putBoolean(key, true).apply()
                 }
             }
@@ -146,7 +147,13 @@ object NotificationHelper {
     }
 
     /** 发一条通知。返回 true = 这次真的交给系统了;false = 开关/权限/冷却拦住了。 */
-    private fun post(context: Context, key: String, title: String, body: String): Boolean {
+    private fun post(
+        context: Context,
+        key: String,
+        title: String,
+        body: String,
+        channelId: String? = null,
+    ): Boolean {
         if (!enabled(context) || !permissionGranted(context)) return false
         ensureChannel(context)
         val p = prefs(context)
@@ -155,11 +162,14 @@ object NotificationHelper {
         if (now - last < COOLDOWN_MS) return false
         p.edit().putLong("last:$key", now).apply()
 
-        val intent = Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val notifId = key.hashCode() and 0x7FFFFFFF
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            if (channelId != null) putExtra(WidgetUpdater.EXTRA_CHANNEL_ID, channelId)
+        }
         val pending = PendingIntent.getActivity(
             context,
-            0,
+            notifId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -174,7 +184,7 @@ object NotificationHelper {
             .build()
         // 不取模:模数会制造不同 key 的 ID 碰撞,后发通知覆盖先发。
         NotificationManagerCompat.from(context)
-            .notify(key.hashCode() and 0x7FFFFFFF, notification)
+            .notify(notifId, notification)
         return true
     }
 

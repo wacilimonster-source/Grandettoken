@@ -5,15 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,11 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -121,8 +125,14 @@ internal fun GitHubLoginDialog(
         }
     }
 
+    val lockDismiss = busy || device != null
     AlertDialog(
-        onDismissRequest = ::dismiss,
+        onDismissRequest = { if (!lockDismiss) dismiss() },
+        containerColor = Surface1,
+        properties = DialogProperties(
+            dismissOnClickOutside = !lockDismiss,
+            dismissOnBackPress = !lockDismiss,
+        ),
         title = {
             Text(
                 when {
@@ -160,6 +170,7 @@ internal fun GitHubLoginDialog(
                                 clipboard.setPrimaryClip(
                                     ClipData.newPlainText("GitHub 授权码", device!!.userCode)
                                 )
+                                Toast.makeText(context, "已复制授权码", Toast.LENGTH_SHORT).show()
                             },
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                         ) { Text("复制授权码", fontSize = 11.sp) }
@@ -174,6 +185,21 @@ internal fun GitHubLoginDialog(
                             },
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                         ) { Text("打开 GitHub", fontSize = 11.sp) }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = Accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            "正在等待浏览器授权完成…",
+                            color = Tx2,
+                            fontSize = 11.sp,
+                        )
                     }
                     Text(
                         "授权完成后这里会自动继续。手机请求零 scope;如果 GitHub 返回额外权限,不会保存 token。",

@@ -130,6 +130,9 @@ impl DesktopApp {
     }
 
     pub fn gateway_publish(&mut self) -> Task<Msg> {
+        if !self.gateway.busy.is_empty() {
+            return Task::none();
+        }
         let headers = match parse_headers(&self.gateway.headers) {
             Ok(h) => h,
             Err(e) => {
@@ -141,6 +144,20 @@ impl DesktopApp {
         let manual = split_models(&g.manual_models);
         let whitelist = form_allowed_models(g);
         if let Some(id) = g.editing.clone() {
+            // 仅修改非端点元数据（如别名/思考/安全/手动模型/白名单）时跳过阻塞式上游探测。
+            let needs_probe = g
+                .status
+                .as_ref()
+                .and_then(|s| s.settings.channels.iter().find(|c| c.channel_id == id))
+                .is_none_or(|prev| {
+                    prev.base_url.trim() != g.base_url.trim()
+                        || prev.vault_id != g.vault_id
+                        || prev.no_upstream_key != g.no_key
+                        || prev.system_proxy != g.system_proxy
+                        || prev.vertex_location.trim() != g.vertex_location.trim()
+                        || prev.custom_headers != headers
+                        || g.wire_of().is_some_and(|w| w != prev.wire)
+                });
             let update = UpdateInput {
                 channel_id: id.clone(),
                 wire: g.wire_of(),
@@ -158,12 +175,18 @@ impl DesktopApp {
                 safety_policy: (!g.safety.trim().is_empty()).then(|| g.safety.trim().to_string()),
                 vertex_location: Some(g.vertex_location.trim().to_string()),
             };
-            self.gateway.busy = BUSY_SAVE.into();
+            self.gateway.busy = if needs_probe {
+                BUSY_SAVE.into()
+            } else {
+                "保存中…".into()
+            };
             let rt = Arc::clone(&self.runtime);
             return Task::perform(
                 async move {
                     rt.gateway_update_channel(update).await?;
-                    let _ = rt.gateway_refresh_channel(id).await;
+                    if needs_probe {
+                        let _ = rt.gateway_refresh_channel(id).await;
+                    }
                     rt.gateway_status()
                 },
                 Msg::GatewayOpDone,
@@ -250,6 +273,7 @@ impl DesktopApp {
     pub fn gateway_cancel_edit(&mut self) {
         let g = &mut self.gateway;
         g.publish_form_open = false;
+        g.publish_adv_open = false;
         g.editing = None;
         g.source = "openai_compat".into();
         g.vault_id.clear();

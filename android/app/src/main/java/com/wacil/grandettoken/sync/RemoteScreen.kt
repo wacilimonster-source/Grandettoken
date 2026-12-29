@@ -1,6 +1,7 @@
 package com.wacil.grandettoken.sync
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,12 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -120,14 +122,24 @@ internal fun RemoteScreen(
             title = {
                 Column {
                     Text("远程控制", color = Tx, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    if (allGroups.isNotEmpty()) {
-                        val sub = buildString {
+                    val sub = when {
+                        state.loading -> "正在同步…"
+                        allGroups.isNotEmpty() -> buildString {
                             append("${allGroups.size} 台设备 · $totalUsable 项可用")
                             if (state.lastRefresh > 0L) {
                                 append(" · ${formatShortClock(state.lastRefresh)}")
                             }
                         }
-                        Text(sub, color = Tx3, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        else -> ""
+                    }
+                    if (sub.isNotEmpty()) {
+                        Text(
+                            sub,
+                            color = if (state.loading) Accent else Tx3,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             },
@@ -175,13 +187,6 @@ internal fun RemoteScreen(
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Surface1),
         )
-        if (state.loading) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = Accent,
-                trackColor = Surface2,
-            )
-        }
         state.error?.let { err ->
             RemoteNoticeBanner(text = err, tone = Bad)
         }
@@ -197,6 +202,7 @@ internal fun RemoteScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Surface1)
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -224,14 +230,17 @@ internal fun RemoteScreen(
         }
 
         PullToRefreshBox(
-            isRefreshing = state.loading,
+            isRefreshing = state.manualRefreshing,
             onRefresh = { viewModel.refresh(manual = true) },
             modifier = Modifier.fillMaxSize(),
         ) {
             when {
                 allLinks.isEmpty() -> {
                     Box(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -252,7 +261,10 @@ internal fun RemoteScreen(
                 }
                 visibleGroups.isEmpty() -> {
                     Box(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -317,6 +329,13 @@ internal fun RemoteScreen(
         RemoteDetailDialog(
             group = group,
             entry = entry,
+            onOpen = {
+                if (openRemoteInBrowser(context, entry.link, chooser = state.remotePreferChooser)) {
+                    viewModel.markRemoteOpened(entry.link.stableKey, entry.urlHash)
+                    detailEntry = null
+                }
+            },
+            onCopy = { copyRemoteLink(context, entry.link.url) },
             onDismiss = { detailEntry = null },
         )
     }

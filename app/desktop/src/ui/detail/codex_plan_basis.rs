@@ -257,13 +257,8 @@ pub fn basis_tab<'a>(
         ("3", "卡数", cards_val.clone(), m.cards_available.is_some_and(|n| n > 0)),
         ("4", "质量", warn_val, a.warnings.is_empty()),
     ];
-    let mut path_col = column![row![
-        text("这次结论的判定路径").size(body_px(10.5, u)).color(t.tx2),
-        Space::with_width(Length::Fill),
-        text(&a.reason_code).size(body_px(10.0, u)).color(t.tx4),
-    ]
-    .align_y(Alignment::Center)]
-    .spacing(3);
+    let mut path_col = column![text("这次结论的判定路径").size(body_px(10.5, u)).color(t.tx2)]
+        .spacing(3);
     for (n, k, v, ok) in steps {
         path_col = path_col.push(
             row![

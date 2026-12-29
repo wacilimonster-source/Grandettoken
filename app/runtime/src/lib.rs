@@ -20,6 +20,7 @@ pub mod codex_reset;
 pub mod commander;
 mod commander_policy;
 pub mod config;
+mod custom_update;
 pub mod detail;
 pub mod gateway_publish;
 pub mod gateway_svc;

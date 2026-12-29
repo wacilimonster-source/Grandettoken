@@ -340,5 +340,15 @@ pub fn update_card<'a>(
         bottom: px(8.0, u),
         left: px(12.0, u),
     }));
-    iced::widget::stack![backdrop, card].into()
+    // 顶部预留 45u 顶栏高度（与详情弹层同口径），确保更新卡打开或下载期间仍可拖动窗口。
+    container(iced::widget::stack![backdrop, card])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            top: px(45.0, u),
+            right: 0.0,
+            bottom: px(44.0, u),
+            left: 0.0,
+        })
+        .into()
 }

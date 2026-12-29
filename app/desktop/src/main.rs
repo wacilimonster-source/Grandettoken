@@ -42,7 +42,9 @@ impl DesktopApp {
     pub(crate) fn footer_active(&self) -> ui::home::footer::FooterActive {
         use ui::home::footer::FooterActive;
         use ui::manage::ManageTab;
-        if self.show_promo {
+        if self.show_remote {
+            FooterActive::Remote
+        } else if self.show_promo {
             FooterActive::Promo
         } else if self.win.manage_open {
             match self.manage_tab {
@@ -190,8 +192,6 @@ impl DesktopApp {
                         services: &self.snapshot.services,
                         commander: &self.commander_snap,
                         sync_brief: &self.sync_brief,
-                        promo_text: &self.promo.text,
-                        promo_items: &self.promo.items,
                         checkin_days: &self.checkin_days,
                         checkin_history: &self.checkin_history,
                         checkin_first_ts: &self.checkin_first_ts,
@@ -212,7 +212,7 @@ impl DesktopApp {
                         sync_state: &self.sync,
                         run_state: &self.run,
                         manage_focus: self.manage_focus,
-                        return_home: self.manage_return_home,
+                        return_target: &self.manage_return,
                     },
                 );
                 self.panel_shell(t, u, body)
@@ -222,7 +222,7 @@ impl DesktopApp {
     }
 
     fn detail_sheet(&self, t: theme::Tokens, u: f32) -> Option<Element<'_, Msg>> {
-        if self.show_promo {
+        if self.show_promo || self.show_remote {
             return None;
         }
         let id = self.detail_id.as_ref()?;
@@ -270,7 +270,7 @@ impl DesktopApp {
         };
         let base: Element<'_, Msg> = stack![base, sheet].into();
 
-        let card: Element<'_, Msg> = if self.show_update_card && !self.show_promo {
+        let card: Element<'_, Msg> = if self.show_update_card && !self.show_promo && !self.show_remote {
             ui::overlays::update_card(
                 t,
                 u,
@@ -288,7 +288,7 @@ impl DesktopApp {
     fn view(&self) -> Element<'_, Msg> {
         let t = theme::DARK;
         let u = scale_of(&self.cfg.font_scale);
-        let base = ui::overlays::retain_panel(self.show_promo, self.panel_layers(t, u));
+        let base = ui::overlays::retain_panel(self.show_promo || self.show_remote, self.panel_layers(t, u));
         let toast_slot: Element<'_, Msg> = match &self.toast.current {
             Some(toast) => toast_layer(t, u, toast),
             None => Space::with_width(0).into(),

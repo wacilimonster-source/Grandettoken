@@ -94,8 +94,10 @@ fn hotkey_description(s: &RunState, saved: &str) -> String {
 pub fn view<'a>(t: Tokens, u: f32, ctx: RunCtx<'a>) -> Element<'a, Msg> {
     let c = ctx.cfg;
     let s = ctx.state;
+    let has_hotkey = !c.hotkey.is_empty()
+        || s.hotkey.as_deref().is_some_and(|h| !h.is_empty());
 
-    column![
+    let mut col = column![
         section(t, u, "开机与更新"),
         field_row(
             t,
@@ -138,7 +140,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: RunCtx<'a>) -> Element<'a, Msg> {
                 ))
                 .padding([4, 10]),
                 button(text("清除").size(body_px(10.5, u)))
-                    .on_press_maybe((!s.hotkey_pending).then_some(Msg::ClearHotkey))
+                    .on_press_maybe((!s.hotkey_pending && has_hotkey).then_some(Msg::ClearHotkey))
                     .style(theme::btn_tone(t, theme::BtnTone::Quiet))
                     .padding([3, 7]),
             ]
@@ -146,13 +148,17 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: RunCtx<'a>) -> Element<'a, Msg> {
             .align_y(Alignment::Center)
             .into(),
         ),
-        container(
-            text("提示：全部设置改完即落库；写盘失败会回滚并弹错，不会静默。")
-                .size(body_px(10.0, u))
-                .color(t.tx4),
-        )
-        .padding([px(8.0, u), 0.0]),
     ]
-    .spacing(2)
-    .into()
+    .spacing(2);
+    if s.hotkey_recording && !s.hotkey_reject_hint.is_empty() {
+        col = col.push(
+            container(
+                text(&s.hotkey_reject_hint)
+                    .size(body_px(10.5, u))
+                    .color(t.warn),
+            )
+            .padding([px(4.0, u), 0.0]),
+        );
+    }
+    col.into()
 }

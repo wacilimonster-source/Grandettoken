@@ -192,13 +192,58 @@ pub(super) fn editor_form<'a>(t: Tokens, u: f32, f: &'a VaultFormState) -> Eleme
         .align_y(Alignment::Center)
     };
 
-    let preset_row = |slice: &[PlatformPreset], prefix: Option<&'static str>| {
-        let mut r = row![].spacing(4).align_y(Alignment::Center);
-        if let Some(p) = prefix {
-            r = r.push(text(p).size(body_px(10.0, u)).color(t.tx4));
-        }
-        for p in slice {
-            r = r.push(
+    let mut primary_presets = row![text("常用").size(body_px(10.0, u)).color(t.tx4)]
+        .spacing(4)
+        .align_y(Alignment::Center);
+    for p in &PLATFORM_PRESETS[..5] {
+        primary_presets = primary_presets.push(
+            button(text(p.name).size(body_px(10.0, u)))
+                .on_press(Msg::VaultPickPreset(p.name.into()))
+                .style(theme::btn_tone(
+                    t,
+                    if f.platform.eq_ignore_ascii_case(p.name) {
+                        theme::BtnTone::Chip(true)
+                    } else {
+                        theme::BtnTone::Quiet
+                    },
+                ))
+                .padding([2, 6]),
+        );
+    }
+    primary_presets = primary_presets.push(
+        button(
+            text(if f.more_presets_open {
+                "收起预设 ▴"
+            } else {
+                "更多预设 ▾"
+            })
+            .size(body_px(10.0, u)),
+        )
+        .on_press(Msg::Manage(
+            crate::ui::manage::ManageUiMsg::VaultToggleMorePresets,
+        ))
+        .style(text_btn(t))
+        .padding([2, 5]),
+    );
+
+    let mut form = column![
+        row![
+            semibold(if editing { "编辑密钥" } else { "新增密钥" }, body_px(12.5, u)).color(t.tx),
+            Space::with_width(Length::Fill),
+            button(text("取消").size(body_px(10.5, u)))
+                .on_press(Msg::VaultEdit(None))
+                .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                .padding([2, 8]),
+        ]
+        .align_y(Alignment::Center),
+        primary_presets,
+    ]
+    .spacing(6);
+
+    if f.more_presets_open {
+        let mut extra_row = row![].spacing(4).align_y(Alignment::Center);
+        for p in &PLATFORM_PRESETS[5..] {
+            extra_row = extra_row.push(
                 button(text(p.name).size(body_px(10.0, u)))
                     .on_press(Msg::VaultPickPreset(p.name.into()))
                     .style(theme::btn_tone(
@@ -212,50 +257,37 @@ pub(super) fn editor_form<'a>(t: Tokens, u: f32, f: &'a VaultFormState) -> Eleme
                     .padding([2, 6]),
             );
         }
-        r
-    };
+        form = form.push(extra_row);
+    }
 
-    let mut form = column![
-        row![
-            semibold(if editing { "编辑密钥" } else { "新增密钥" }, body_px(12.5, u)).color(t.tx),
-            Space::with_width(Length::Fill),
-            button(text("取消").size(body_px(10.5, u)))
-                .on_press(Msg::VaultEdit(None))
-                .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                .padding([2, 8]),
-        ]
-        .align_y(Alignment::Center),
-        preset_row(&PLATFORM_PRESETS[..4], Some("常用")),
-        preset_row(&PLATFORM_PRESETS[4..7], None),
-        preset_row(&PLATFORM_PRESETS[7..], None),
-        row![
-            field("平台", "如 4SAPI", &f.platform, Msg::VaultPlatform),
-            field("分组/标签", "如 主账号", &f.label, Msg::VaultLabel),
-        ]
-        .spacing(6),
-        field("账号/备注", "可选", &f.note, Msg::VaultNote),
-        row![
-            field("API 端点", "https://.../v1", &f.api_endpoint, Msg::VaultApi),
-            field("官网", "https://...", &f.website, Msg::VaultWebsite),
-        ]
-        .spacing(6),
-        button(
+    form = form
+        .push(
             row![
-                text(if f.probe_open { "▾" } else { "▸" })
-                    .size(body_px(10.0, u))
-                    .color(t.tx3),
-                text("模型探测设置（可选：接入类型 / 手动模型）")
-                    .size(body_px(10.5, u))
-                    .color(t.tx3),
+                field("平台 *", "如 4SAPI", &f.platform, Msg::VaultPlatform),
+                field("分组 *", "如 主账号", &f.label, Msg::VaultLabel),
             ]
-            .spacing(5)
-            .align_y(Alignment::Center),
+            .spacing(6),
         )
-        .on_press(Msg::VaultToggleProbeSettings)
-        .style(text_btn(t))
-        .padding([2, 0]),
-    ]
-    .spacing(6);
+        .push(field("API 端点", "https://.../v1（完整地址便于自动拉模型）", &f.api_endpoint, Msg::VaultApi))
+        .push(field("官网", "https://...（可选）", &f.website, Msg::VaultWebsite))
+        .push(field("账号/备注", "可选", &f.note, Msg::VaultNote))
+        .push(
+            button(
+                row![
+                    text(if f.probe_open { "▾" } else { "▸" })
+                        .size(body_px(10.0, u))
+                        .color(t.tx3),
+                    text("模型探测设置（可选：接入类型 / 手动模型）")
+                        .size(body_px(10.5, u))
+                        .color(t.tx3),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Msg::VaultToggleProbeSettings)
+            .style(text_btn(t))
+            .padding([2, 0]),
+        );
 
     if f.probe_open {
         let kind_chip = |label_txt: &'static str, val: &'static str| {
@@ -292,6 +324,15 @@ pub(super) fn editor_form<'a>(t: Tokens, u: f32, f: &'a VaultFormState) -> Eleme
             ));
     }
 
+    let missing_hint = if f.platform.trim().is_empty() {
+        Some("请填写平台名称")
+    } else if f.label.trim().is_empty() {
+        Some("请填写分组/标签")
+    } else if !editing && f.key.trim().is_empty() {
+        Some("新建密钥须填写 API Key")
+    } else {
+        None
+    };
     form = form.push(
         row![
             text_input(
@@ -320,6 +361,9 @@ pub(super) fn editor_form<'a>(t: Tokens, u: f32, f: &'a VaultFormState) -> Eleme
         .spacing(6)
         .align_y(Alignment::Center),
     );
+    if let Some(hint_str) = missing_hint {
+        form = form.push(text(hint_str).size(body_px(9.5, u)).color(t.tx4));
+    }
 
     container(form)
         .padding([10, 12])

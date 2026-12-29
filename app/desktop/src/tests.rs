@@ -21,6 +21,9 @@ mod wave3_ui;
 mod wave4;
 mod wave4_gateway_save;
 mod wave4_ui;
+mod ux_wave1;
+mod ux_wave2;
+mod ux_wave3;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -74,7 +77,7 @@ fn test_app(name: &str) -> DesktopApp {
         ledger_cache: Default::default(),
         detail: crate::detail_state::DetailState::default(),
         manage_tab: ManageTab::Index,
-        manage_return_home: false,
+        manage_return: crate::handlers::ManageReturn::Index,
         channel_form: ChannelFormState::default(),
         refreshing: false,
         update_msg: String::new(),
@@ -125,6 +128,7 @@ fn test_app(name: &str) -> DesktopApp {
         fold_open: false,
         refresh_flash: false,
         refresh_gen: 0,
+        quitting: false,
         update: None,
         update_phase: crate::overlay_state::UpdatePhase::Idle,
         update_progress: None,

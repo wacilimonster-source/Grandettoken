@@ -136,26 +136,23 @@ object WidgetUpdater {
         kind: WidgetKind,
         state: EmptyState,
     ) {
+        val pending = emptyAction(context, appWidgetId, kind, state.action)
         if (kind == WidgetKind.STRIP) {
             views.setViewVisibility(R.id.strip_content, View.GONE)
             views.setViewVisibility(R.id.strip_empty, View.VISIBLE)
             views.setTextViewText(R.id.strip_empty_title, state.title)
             views.setTextViewText(R.id.strip_empty_sub, state.subtitle)
             views.setTextViewText(R.id.strip_empty_action, state.action)
-            views.setOnClickPendingIntent(
-                R.id.strip_empty_action,
-                emptyAction(context, appWidgetId, kind, state.action),
-            )
+            views.setOnClickPendingIntent(R.id.strip_empty, pending)
+            views.setOnClickPendingIntent(R.id.strip_empty_action, pending)
         } else {
             views.setViewVisibility(R.id.card_content, View.GONE)
             views.setViewVisibility(R.id.card_empty, View.VISIBLE)
             views.setTextViewText(R.id.card_empty_title, state.title)
             views.setTextViewText(R.id.card_empty_sub, state.subtitle)
             views.setTextViewText(R.id.card_empty_action, state.action)
-            views.setOnClickPendingIntent(
-                R.id.card_empty_action,
-                emptyAction(context, appWidgetId, kind, state.action),
-            )
+            views.setOnClickPendingIntent(R.id.card_empty, pending)
+            views.setOnClickPendingIntent(R.id.card_empty_action, pending)
         }
     }
 

@@ -97,15 +97,40 @@ pub(super) fn cell<'a>(
         .into()
 }
 
+fn sub_end_presets(now: i64) -> (String, String) {
+    use chrono::{Datelike, Days, Local, NaiveDate, TimeZone};
+    let today = Local
+        .timestamp_opt(now, 0)
+        .single()
+        .map(|d| d.date_naive())
+        .unwrap_or_else(|| Local::now().date_naive());
+    let plus_30 = today
+        .checked_add_days(Days::new(30))
+        .unwrap_or(today)
+        .format("%Y-%m-%d")
+        .to_string();
+    let (ny, nm) = if today.month() == 12 {
+        (today.year() + 1, 1)
+    } else {
+        (today.year(), today.month() + 1)
+    };
+    let month_end = NaiveDate::from_ymd_opt(ny, nm, 1)
+        .and_then(|d| d.pred_opt())
+        .unwrap_or(today)
+        .format("%Y-%m-%d")
+        .to_string();
+    (plus_30, month_end)
+}
+
 fn action_note<'a>(t: Tokens, u: f32, a: &Advice) -> Element<'a, Msg> {
     let (title, sub, border) = match a.verdict.as_str() {
         "now" => (
-            "如果决定用：去 Codex 用量页面核对涵盖范围后手动兑换。",
-            "本工具只给建议，不代点、不自动兑换。",
+            "决定使用时，前往 Codex 用量页面手动兑换。",
+            "请核对套餐对应的重置涵盖范围。",
             t.bad,
         ),
         "wait" => (
-            "按建议等：查看受限窗口的自然恢复时间。",
+            "按建议等待自然恢复。",
             "周额度与五小时窗口可能分别恢复。",
             t.ok,
         ),
@@ -253,31 +278,61 @@ pub fn advice_tab<'a>(
     }
     cfg_col = cfg_col.push(sub_row);
     if state.sub_end_editing {
-        cfg_col = cfg_col.push(
-            row![
-                iced::widget::text_input("YYYY-MM-DD", &state.sub_end_draft)
-                    .on_input(|v| Msg::Detail(DetailMsg::SubEndDraft(v)))
-                    .width(Length::Fill)
-                    .style(theme::input_style(t)),
-                button(text("保存").size(body_px(10.5, u)).color(t.btn_text))
-                    .on_press(Msg::Detail(DetailMsg::SaveSubEnd(
-                        state.sub_end_draft.clone()
-                    )))
-                    .style(theme::accent_btn(t))
-                    .padding([3, 8]),
+        let (plus_30, month_end) = sub_end_presets(now);
+        let mut edit_btns = row![
+            button(text("保存").size(body_px(10.5, u)).color(t.btn_text))
+                .on_press(Msg::Detail(DetailMsg::SaveSubEnd(
+                    state.sub_end_draft.clone()
+                )))
+                .style(theme::accent_btn(t))
+                .padding([3, 8]),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        if sub_end.is_some() {
+            edit_btns = edit_btns.push(
                 button(text("清空").size(body_px(10.5, u)).color(t.tx2))
-                    .on_press_maybe(
-                        sub_end.map(|_| Msg::Detail(DetailMsg::ClearSubEnd(String::new())))
-                    )
+                    .on_press(Msg::Detail(DetailMsg::ClearSubEnd(String::new())))
                     .style(theme::btn_style(t, false))
                     .padding([3, 8]),
-                button(text("取消").size(body_px(10.5, u)).color(t.tx2))
-                    .on_press(Msg::Detail(DetailMsg::CancelSubEndEdit))
-                    .style(text_btn(t))
-                    .padding([3, 6]),
+            );
+        }
+        edit_btns = edit_btns.push(
+            button(text("取消").size(body_px(10.5, u)).color(t.tx2))
+                .on_press(Msg::Detail(DetailMsg::CancelSubEndEdit))
+                .style(text_btn(t))
+                .padding([3, 6]),
+        );
+        cfg_col = cfg_col.push(
+            column![
+                row![
+                    iced::widget::text_input("YYYY-MM-DD", &state.sub_end_draft)
+                        .on_input(|v| Msg::Detail(DetailMsg::SubEndDraft(v)))
+                        .on_submit(Msg::Detail(DetailMsg::SaveSubEnd(
+                            state.sub_end_draft.clone(),
+                        )))
+                        .width(Length::Fill)
+                        .style(theme::input_style(t)),
+                    chip(
+                        t,
+                        u,
+                        "+30天".into(),
+                        state.sub_end_draft == plus_30,
+                        Msg::Detail(DetailMsg::SubEndDraft(plus_30)),
+                    ),
+                    chip(
+                        t,
+                        u,
+                        "月底".into(),
+                        state.sub_end_draft == month_end,
+                        Msg::Detail(DetailMsg::SubEndDraft(month_end)),
+                    ),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+                edit_btns,
             ]
-            .spacing(4)
-            .align_y(Alignment::Center),
+            .spacing(4),
         );
     }
     col = col.push(
@@ -290,24 +345,15 @@ pub fn advice_tab<'a>(
     if let Some(a) = advice {
         col = col.push(action_note(t, u, a));
         let m = &a.metrics;
-        let remain_color = if m.weekly_remain_percent <= 0.0 { t.bad } else { t.tx };
         let gain_color = if m.card_gain_percent.is_some_and(|g| g > 20.0) {
             t.ok
         } else {
             t.tx
         };
-        let five_val = m
-            .five_hour_remain_percent
-            .map(|v| format!("{v:.1}%"))
-            .unwrap_or_else(|| "—".into());
         let gain_val = m
             .card_gain_percent
             .map(|v| format!("{v:.1}%"))
             .unwrap_or_else(|| "—".into());
-        let cards_val = m
-            .cards_available
-            .map(|n| format!("{n} 张"))
-            .unwrap_or_else(|| "未知".into());
         let sub_sub = m
             .days_to_sub_end
             .map(|d| format!("还剩 {d:.1} 天"))
@@ -317,31 +363,19 @@ pub fn advice_tab<'a>(
             .map(|v| format!("{v:.1}%/天"))
             .unwrap_or_else(|| "—".into());
 
+        // 仅保留窗口与卡摘要之外的 4 项增量决策指标，避免重复展示周窗/5h/卡数。
         col = col.push(
             column![
                 row![
-                    cell(t, u, "周额度剩余", format!("{:.1}%", m.weekly_remain_percent), String::new(), remain_color),
+                    cell(t, u, "现在用卡净收益", gain_val, "同范围对比等待，按周额度估".into(), gain_color),
+                    cell(t, u, "本周期平均速度", burn_val, if m.burn_estimated { "按本周期估算" } else { "样本不足" }.into(), t.tx),
+                ]
+                .spacing(5),
+                row![
                     cell(t, u, "下次自然重置", fmt_time(m.next_reset_at), fmt_gap(m.gap_hours), t.tx),
-                ]
-                .spacing(5),
-                row![
-                    cell(t, u, "五小时额度剩余", five_val, format!("恢复 {}", fmt_time(m.five_hour_reset_at)), t.tx),
-                    cell(t, u, "现在用卡净收益", gain_val, "同范围对比等待，按周额度估算".into(), gain_color),
-                ]
-                .spacing(5),
-                row![
-                    cell(t, u, "可用重置卡", cards_val, if m.cards_unknown { "不能劝用" } else { "来自当前详情" }.into(), t.tx),
                     cell(t, u, "订阅到期", fmt_time(m.sub_end_at), sub_sub, t.tx),
                 ]
                 .spacing(5),
-                cell(
-                    t,
-                    u,
-                    "本周期平均速度",
-                    burn_val,
-                    if m.burn_estimated { "按本周期估算" } else { "样本不足" }.into(),
-                    t.tx,
-                ),
             ]
             .spacing(5),
         );

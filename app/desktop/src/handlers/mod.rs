@@ -18,11 +18,15 @@ mod channels_claim;
 pub(crate) mod checkin_center;
 mod detail;
 mod detail_codex;
-mod detail_plan;
+pub(crate) mod detail_plan;
 mod gateway_admin;
 pub(crate) mod gateway_helpers;
 pub(crate) mod hotkey_admin;
+mod manage_ui;
+mod navigation;
 mod remote_links;
+
+pub use navigation::ManageReturn;
 mod run_admin;
 pub(crate) mod sync_admin;
 pub(crate) mod vault_admin;
@@ -36,6 +40,13 @@ mod update_part4;
 mod update_sync;
 mod update_settings;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SaveMode {
+    Normal,
+    Refresh,
+    LocalReproject,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FocusTarget {
     Channel(String),
@@ -48,20 +59,28 @@ impl DesktopApp {
         &mut self,
         mutate: impl FnOnce(&mut Config) + Send + 'static,
     ) -> Task<Msg> {
-        self.save_cfg_opts(mutate, false)
+        self.save_cfg_opts(mutate, SaveMode::Normal)
     }
 
     pub fn save_cfg_and_refresh(
         &mut self,
         mutate: impl FnOnce(&mut Config) + Send + 'static,
     ) -> Task<Msg> {
-        self.save_cfg_opts(mutate, true)
+        self.save_cfg_opts(mutate, SaveMode::Refresh)
+    }
+
+    /// 纯本地配置改动（如排序、备注）：落盘后仅重算内存视图，不发网络请求。
+    pub fn save_cfg_local(
+        &mut self,
+        mutate: impl FnOnce(&mut Config) + Send + 'static,
+    ) -> Task<Msg> {
+        self.save_cfg_opts(mutate, SaveMode::LocalReproject)
     }
 
     fn save_cfg_opts(
         &mut self,
         mutate: impl FnOnce(&mut Config) + Send + 'static,
-        refresh: bool,
+        mode: SaveMode,
     ) -> Task<Msg> {
         let prev = Arc::new(self.cfg.clone());
         let mut next = self.cfg.clone();
@@ -72,12 +91,20 @@ impl DesktopApp {
         let rt = Arc::clone(&self.runtime);
         Task::perform(
             async move {
-                let res = rt.set_config(next).await.map(|_| ());
-                if res.is_ok() && refresh {
-                    rt.fetcher.invalidate();
-                    let _ = rt.refresh_now(APP_VERSION).await;
+                match mode {
+                    SaveMode::LocalReproject => {
+                        rt.set_config_local(next, APP_VERSION).await.map(|_| ())
+                    }
+                    SaveMode::Normal => rt.set_config(next).await.map(|_| ()),
+                    SaveMode::Refresh => {
+                        let res = rt.set_config(next).await.map(|_| ());
+                        if res.is_ok() {
+                            rt.fetcher.invalidate();
+                            let _ = rt.refresh_now(APP_VERSION).await;
+                        }
+                        res
+                    }
                 }
-                res
             },
             move |result| Msg::CfgSaved {
                 result,
@@ -151,35 +178,10 @@ impl DesktopApp {
         self.vault_reveal_gen += 1;
     }
 
-    /// 切页、关设置或 Esc 退栈时统一收回渠道/密钥箱/模型/网关/同步明文与临时确认态（对齐原版 `app-manage.js`）。
-    pub(super) fn conceal_manage_secrets_and_drafts(&mut self) {
-        self.conceal_vault_secret();
-        self.conceal_channel_key();
-        self.channel_form.delete_confirm = None;
-        self.channel_form.custom_delete_confirm = None;
-        self.channel_form.ref_picker = None;
-        self.vault_delete_pending = None;
-        self.vault_clear_editor();
-        self.run.clear_confirm = false;
-        self.run.hotkey_recording = false;
-        self.vault_models.detail = None;
-        self.gateway.conceal_secret();
-        self.gateway.rotate_confirm = false;
-        self.gateway.unpublish_confirm = None;
-        self.gateway.clear_usage_confirm = false;
-        self.sync.code_hidden = true;
-        self.sync.join_code.clear();
-        self.sync.compare_code.clear();
-        self.sync.compare_result.clear();
-        self.sync.restore_code.clear();
-        self.sync.restore_confirm = None;
-        self.sync.disconnect_confirm = false;
-        self.sync.forget_confirm = None;
-        self.sync.rotate_confirm = false;
-        self.sync.create_confirm = false;
-    }
-
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
+        if let Msg::Manage(um) = msg {
+            return self.handle_manage_ui(um);
+        }
         let msg = match self.update_dock(msg) {
             Ok(t) => return t,
             Err(m) => m,
@@ -324,63 +326,6 @@ impl DesktopApp {
             }
         }
         Task::none()
-    }
-
-    /// 与原版一致的 Esc 逐层退栈：优惠 → 详情 → 模型弹层 → 更新卡 → 设置子页 →
-    /// 设置索引 → 关闭设置 → 吸附收回 → 形态退回。
-    fn escape(&mut self) -> Task<Msg> {
-        if self.show_remote {
-            if self.remote.renaming.is_some() {
-                self.remote.renaming = None;
-            } else {
-                self.show_remote = false;
-            }
-            return Task::none();
-        }
-        if self.show_promo {
-            self.show_promo = false;
-            return Task::none();
-        }
-        if self.show_update_card {
-            self.show_update_card = false;
-            return Task::none();
-        }
-        if self.detail_id.is_some() {
-            self.detail_id = None;
-            return Task::none();
-        }
-        if self.win.manage_open
-            && self.manage_tab == ManageTab::Vault
-            && self.vault_models.detail.is_some()
-        {
-            self.vault_models.detail = None;
-            return Task::none();
-        }
-        if self.win.manage_open && self.manage_tab != ManageTab::Index {
-            self.conceal_manage_secrets_and_drafts();
-            self.manage_tab = ManageTab::Index;
-            return Task::none();
-        }
-        if self.win.manage_open {
-            self.conceal_manage_secrets_and_drafts();
-            self.win.manage_open = false;
-            return Task::none();
-        }
-        if self.win.docked.is_some() && self.win.dock_open {
-            self.win.dock_open = false;
-            self.dock_collapse_pending = false;
-            self.dock_collapse_gen += 1;
-            return self.sync_window_size();
-        }
-        match self.win.form {
-            WindowForm::Compact => self.update(Msg::SwitchForm(WindowForm::Panel)),
-            WindowForm::Pill => self.update(Msg::SwitchForm(if self.cfg.compact_enabled {
-                WindowForm::Compact
-            } else {
-                WindowForm::Panel
-            })),
-            WindowForm::Panel => self.update(Msg::SwitchForm(WindowForm::Pill)),
-        }
     }
 
     fn reapply_window_state(&mut self) -> Task<Msg> {

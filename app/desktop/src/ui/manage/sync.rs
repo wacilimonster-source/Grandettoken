@@ -120,6 +120,10 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: SyncCtx<'a>) -> Element<'a, Msg> {
     ]
     .spacing(8);
 
+    if !st.note.is_empty() {
+        col = col.push(text(&st.note).size(body_px(11.0, u)).color(t.warn));
+    }
+
     // 1.5 状态加载失败卡（带重试）
     if let Some(err) = st.load_error.as_deref() {
         if st.preview.is_none() {
@@ -441,7 +445,14 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: SyncCtx<'a>) -> Element<'a, Msg> {
                                 .on_press(Msg::CopyText(st.diag_output.clone()))
                                 .style(theme::btn_tone(t, theme::BtnTone::Quiet))
                                 .padding([2, 7]),
+                            button(text("收起").size(body_px(10.0, u)))
+                                .on_press(Msg::Manage(
+                                    crate::ui::manage::ManageUiMsg::SyncClearDiagOutput,
+                                ))
+                                .style(theme::text_btn(t))
+                                .padding([2, 6]),
                         ]
+                        .spacing(4)
                         .align_y(Alignment::Center),
                         text(st.diag_output.as_str())
                             .size(body_px(10.0, u))
@@ -463,25 +474,22 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: SyncCtx<'a>) -> Element<'a, Msg> {
             );
         }
         col = col.push(card(t, pub_col));
+        // 4. GitHub OAuth 授权卡（已建组时置于发布控制下方）
+        col = col.push(github_auth_card(t, u, st, p));
     } else {
+        // 未建组首次上手：按步骤顺序先连 GitHub（第 1 步），再建组/加入（第 2 步）
+        col = col.push(github_auth_card(t, u, st, p));
         col = col.push(setup_card(t, u, st, has_github));
         if st.recovery_open {
             col = col.push(recovery_card(t, u, st, has_github));
         }
     }
 
-    // 4. GitHub OAuth 授权卡（未建组/已建组均可见）
-    col = col.push(github_auth_card(t, u, st, p));
-
     // 5–6. 仅在已建组时展示参与同步渠道与自定义渠道标签（过滤 !hidden && !auto_hidden）
     if configured {
         for elem in channels_and_labels_cards(t, u, st, ctx.cfg, ctx.channels) {
             col = col.push(elem);
         }
-    }
-
-    if !st.note.is_empty() {
-        col = col.push(text(&st.note).size(body_px(11.0, u)).color(t.warn));
     }
     col.into()
 }

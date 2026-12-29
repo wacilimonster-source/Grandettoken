@@ -68,6 +68,7 @@ pub struct DetailState {
     pub ledger_all: bool,
     pub grants: Vec<Grant>,
     pub grants_state: LoadState,
+    pub grants_all: bool,
     pub probe: Option<ProbeReport>,
     pub probing: bool,
     pub expiry_all: bool,
@@ -87,6 +88,8 @@ pub struct DetailState {
     pub plan_draft: PlanDraft,
     pub plan_saved: Option<PlanDraft>,
     pub plan_dirty: bool,
+    pub plan_discard_armed: bool,
+    pub plan_rev: u64,
     /// 已落盘的整套计划（含采样历史），保存时在这个基础上改。
     pub plan_settings: crate::ui::detail::quota_plan_data::PlanSettings,
     /// 保存前的整套计划，写盘失败时回滚。
@@ -105,6 +108,7 @@ impl DetailState {
         self.ledger_all = false;
         self.grants.clear();
         self.grants_state = LoadState::Idle;
+        self.grants_all = false;
         self.probe = None;
         self.probing = false;
         self.expiry_all = false;
@@ -120,6 +124,8 @@ impl DetailState {
         self.codex_advice_min = 0;
         self.plan_open = false;
         self.plan_dirty = false;
+        self.plan_discard_armed = false;
+        self.plan_rev = 0;
         self.qoder_logging = false;
         self.ag_open_groups.clear();
         self.ag_models_open = false;
@@ -142,9 +148,11 @@ pub enum DetailMsg {
     ToggleLedgerAll,
     LoadGrants(String),
     GrantsLoaded(String, Result<Vec<Grant>, String>),
+    ToggleGrantsAll,
     ToggleExpiryAll,
     RunProbe(String),
     ProbeDone(String, Result<ProbeReport, String>),
+    DismissProbe,
     SetCodexTab(CodexTab),
     SetCodexSpeed(Option<usize>),
     BeginSubEndEdit,
@@ -168,7 +176,7 @@ pub enum DetailMsg {
     GcLoginDone(Result<(), String>),
     GcDisconnect,
     GcBusyDone(Result<(), String>),
-    PlanSaved(Result<(), String>),
+    PlanSaved(u64, PlanDraft, Result<(), String>),
     RevertPlan,
     ProfileLoaded(Result<tokenscope_core::codex_reset::Profile, String>),
     QoderLogin(String),

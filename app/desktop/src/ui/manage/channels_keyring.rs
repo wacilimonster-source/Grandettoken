@@ -97,6 +97,14 @@ pub(super) fn web_auth_controls<'a>(
                 .style(theme::btn_tone(t, theme::BtnTone::Danger))
                 .padding([4, 9]),
         );
+        if confirm {
+            rescue = rescue.push(
+                button(text("取消").size(body_px(10.5, u)))
+                    .on_press(Msg::CancelDeleteChannelKey)
+                    .style(text_btn(t))
+                    .padding([4, 6]),
+            );
+        }
     }
     column![
         row![
@@ -120,6 +128,7 @@ pub(super) fn keyring_controls<'a>(
     c: &'a ChannelView,
     form: &'a ChannelFormState,
     vault_items: &'a [VaultItem],
+    vault_default_channels: &'a std::collections::HashMap<String, String>,
     hint: Option<&'a Result<Option<String>, String>>,
     link: Option<&'a str>,
     link_label: Option<String>,
@@ -132,49 +141,66 @@ pub(super) fn keyring_controls<'a>(
     if let Some(lbl) = link_label {
         let dangling = lbl.contains("已删除");
         col = col.push(
+            container(
+                row![
+                    text(format!("当前引用：{lbl}"))
+                        .size(body_px(11.0, u))
+                        .color(if dangling { t.bad } else { t.tx2 })
+                        .width(Length::Fill),
+                    button(text("更换引用").size(body_px(10.5, u)))
+                        .on_press(Msg::ToggleChannelRefPicker(c.id.clone()))
+                        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                        .padding([2, 8]),
+                    button(text("解除引用").size(body_px(10.5, u)))
+                        .on_press(Msg::ClearChannelKeyRef(c.id.clone()))
+                        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                        .padding([2, 8]),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 8])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(t.bg3.into()),
+                border: Border {
+                    color: if dangling { t.bad } else { t.line },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    } else {
+        let draft_val = form.key_drafts.get(&c.id).map(String::as_str).unwrap_or("");
+        let cid = c.id.clone();
+        col = col.push(
             row![
-                text(format!("密钥来源：{lbl}"))
-                    .size(body_px(11.0, u))
-                    .color(if dangling { t.bad } else { t.tx2 })
-                    .width(Length::Fill),
-                button(text("改回手填").size(body_px(10.5, u)))
-                    .on_press(Msg::ClearChannelKeyRef(c.id.clone()))
-                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                    .padding([2, 8]),
+                text_input(
+                    if c.has_key {
+                        "已保存 · 留空则不修改"
+                    } else {
+                        "粘贴新密钥（写入 Windows 凭据管理器）"
+                    },
+                    draft_val,
+                )
+                .on_input(move |v| Msg::ChannelKeyDraft(cid.clone(), v))
+                .on_submit(Msg::SaveChannelKey(c.id.clone()))
+                .secure(true)
+                .width(Length::Fill)
+                .style(theme::input_style(t)),
+                button(text("保存").size(body_px(11.0, u)))
+                    .on_press(Msg::SaveChannelKey(c.id.clone()))
+                    .style(theme::btn_tone(t, theme::BtnTone::Accent))
+                    .padding([4, 10]),
             ]
-            .spacing(6)
+            .spacing(5)
             .align_y(Alignment::Center),
         );
     }
 
-    let draft_val = form.key_drafts.get(&c.id).map(String::as_str).unwrap_or("");
-    let cid = c.id.clone();
-    col = col.push(
-        row![
-            text_input(
-                if c.has_key {
-                    "已保存 · 留空则不修改"
-                } else {
-                    "粘贴新密钥（写入 Windows 凭据管理器）"
-                },
-                draft_val,
-            )
-            .on_input(move |v| Msg::ChannelKeyDraft(cid.clone(), v))
-            .on_submit(Msg::SaveChannelKey(c.id.clone()))
-            .secure(true)
-            .width(Length::Fill)
-            .style(theme::input_style(t)),
-            button(text("保存").size(body_px(11.0, u)))
-                .on_press(Msg::SaveChannelKey(c.id.clone()))
-                .style(theme::btn_tone(t, theme::BtnTone::Accent))
-                .padding([4, 10]),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center),
-    );
-
     let mut ops = row![].spacing(5).align_y(Alignment::Center);
-    if has_saved {
+    if has_saved && link.is_none() {
         ops = ops
             .push(
                 button(
@@ -222,8 +248,8 @@ pub(super) fn keyring_controls<'a>(
                 .style(text_btn(t))
                 .padding([3, 6]),
         );
+        col = col.push(ops);
     }
-    col = col.push(ops);
 
     if let Some((_, key)) = revealed {
         col = col.push(
@@ -251,15 +277,24 @@ pub(super) fn keyring_controls<'a>(
     }
 
     if form.ref_picker.as_deref() == Some(c.id.as_str()) {
+        // 过滤渠道只读默认投影条目，避免引用到自身或只读镜像。
+        let eligible: Vec<&VaultItem> = vault_items
+            .iter()
+            .filter(|v| !vault_default_channels.contains_key(&v.id))
+            .collect();
         let mut picks = column![text("选择密钥箱条目：").size(body_px(10.5, u)).color(t.tx3)]
             .spacing(4);
-        if vault_items.is_empty() {
-            picks = picks.push(text("密钥箱还是空的").size(body_px(10.5, u)).color(t.tx4));
+        if eligible.is_empty() {
+            picks = picks.push(
+                text("密钥箱里还没有可引用的自建密钥")
+                    .size(body_px(10.5, u))
+                    .color(t.tx4),
+            );
         } else {
-            picks = picks.push(super::helpers::pick_grid_2(t, u, vault_items, |item| {
+            picks = picks.push(super::helpers::pick_grid_2(t, u, &eligible, |item| {
                 (
                     format!("{} / {}", item.platform, item.label),
-                    false,
+                    link == Some(item.id.as_str()),
                     Msg::SetChannelKeyRef {
                         channel: c.id.clone(),
                         vault: item.id.clone(),

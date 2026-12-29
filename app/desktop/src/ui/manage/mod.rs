@@ -14,14 +14,17 @@ pub mod display;
 pub mod gateway;
 mod gateway_access;
 pub(crate) mod gateway_channels;
-#[cfg(test)]
-#[allow(dead_code)]
 pub(crate) mod gateway_diag;
+mod gateway_model_drawer;
 mod gateway_publish_form;
 pub(crate) mod gateway_usage;
 pub mod helpers;
 mod index_icons;
+mod index_subtitles;
+mod manage_msg;
 pub mod run;
+
+pub use manage_msg::ManageUiMsg;
 #[cfg(test)]
 mod scroll_tests;
 pub mod sync;
@@ -31,6 +34,7 @@ pub(crate) mod sync_recovery;
 pub mod vault;
 pub(crate) mod vault_form;
 pub(crate) mod vault_models_ui;
+mod vault_search_preview;
 
 use iced::widget::{button, column, container, row, stack, Space};
 use iced::{Alignment, Border, Element, Length};
@@ -45,7 +49,8 @@ use tokenscope_runtime::updater::UpdateState;
 use crate::theme::{self, body_px, px, semibold, text_btn, txt as text, Tokens};
 use crate::ui::widgets::dot;
 use crate::Msg;
-use helpers::{index_service_dot, index_subtitle, index_title, INDEX_GROUPS};
+use helpers::{index_service_dot, index_title, INDEX_GROUPS};
+use index_subtitles::index_subtitle_ctx;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManageTab {
@@ -58,7 +63,6 @@ pub enum ManageTab {
     Gateway,
     Commander,
     Sync,
-    Promo,
     About,
 }
 
@@ -78,8 +82,6 @@ pub struct ManageCtx<'a> {
     pub services: &'a tokenscope_runtime::ServiceRuntimeStatus,
     pub commander: &'a CommanderSnapshot,
     pub sync_brief: &'a SyncBrief,
-    pub promo_text: &'a str,
-    pub promo_items: &'a [tokenscope_runtime::promo::PromoItem],
     pub checkin_days: &'a [(String, Vec<tokenscope_core::store::CheckinDayAgg>)],
     pub checkin_history: &'a [(String, tokenscope_core::store::CheckinRow)],
     pub checkin_first_ts: &'a std::collections::HashMap<String, i64>,
@@ -100,20 +102,19 @@ pub struct ManageCtx<'a> {
     pub sync_state: &'a crate::sync_state::SyncUiState,
     pub run_state: &'a crate::run_state::RunState,
     pub manage_focus: Option<usize>,
-    pub return_home: bool,
+    pub return_target: &'a crate::handlers::ManageReturn,
 }
 
 pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Element<'a, Msg> {
     let title = index_title(tab);
-    let back_msg = if tab == ManageTab::Index || ctx.return_home {
-        Msg::CloseManage
-    } else {
-        Msg::SelectManageTab(ManageTab::Index)
+    let back_label = match ctx.return_target {
+        crate::handlers::ManageReturn::Detail(_) if tab != ManageTab::Index => "← 返回详情",
+        _ => "←",
     };
     // 原版 `.mhead`：全宽 `bg2` 顶条 + 底部分割线 + `←` 返回按钮 + 粗体标题。
     let header = row![
-        button(text("←").size(body_px(14.5, u)).color(t.tx2))
-            .on_press(back_msg)
+        button(text(back_label).size(body_px(13.5, u)).color(t.tx2))
+            .on_press(Msg::ManageBack)
             .style(text_btn(t))
             .padding([3, 7]),
         semibold(title, body_px(14.0, u)).color(t.tx),
@@ -133,6 +134,7 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
                 channels: ctx.channels,
                 form: ctx.channel_form,
                 vault_items: ctx.vault_items,
+                vault_default_channels: &ctx.vault_form.default_channels,
                 ag_names: ctx.ag_names,
                 ag_path: ctx.ag_path,
                 gc_busy: ctx.gc_busy,
@@ -156,6 +158,7 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
                 act_open: ctx.run_state.ck_act_open,
                 hist_open: ctx.run_state.ck_hist_open,
                 cfg_open: ctx.run_state.ck_cfg_open,
+                hist_limit: ctx.run_state.ck_hist_limit.max(20),
             },
         ),
         ManageTab::Display => display::view(t, u, ctx.cfg, ctx.channels, ctx.folded),
@@ -206,7 +209,6 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
                 channels: ctx.channels,
             },
         ),
-        ManageTab::Promo => advanced::promo_view(t, u, ctx.promo_text, ctx.promo_items),
         ManageTab::About => about::view(
             t,
             u,
@@ -223,7 +225,8 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
     };
 
     // 滚动区从 y=0 起始（header 叠在上方、内容顶部留出 header 高度），规避 Iced 0.13 命中偏移。
-    let body_scroll = manage_scroll(t, tab, column![
+    let scroll_key = manage_scroll_key(tab, ctx.gateway.tab);
+    let body_scroll = manage_scroll(t, scroll_key, column![
         Space::with_height(Length::Fixed(px(46.0, u))),
         container(body).padding(iced::Padding {
             top: px(8.0, u),
@@ -261,8 +264,21 @@ pub fn view<'a>(t: Tokens, u: f32, tab: ManageTab, ctx: ManageCtx<'a>) -> Elemen
         .into()
 }
 
-fn manage_scroll<'a>(t: Tokens, tab: ManageTab, body: Element<'a, Msg>) -> Element<'a, Msg> {
-    crate::ui::smooth_scroll::vscroll_page(t, tab as u8, body)
+pub(super) fn manage_scroll_key(tab: ManageTab, gateway_subtab: u8) -> u16 {
+    let sub = if tab == ManageTab::Gateway {
+        (gateway_subtab as u16) & 0x0f
+    } else {
+        0
+    };
+    ((tab as u16) << 4) | sub
+}
+
+pub fn manage_scroll_id() -> iced::widget::scrollable::Id {
+    iced::widget::scrollable::Id::new("gt-manage-scroll")
+}
+
+fn manage_scroll<'a>(t: Tokens, key: u16, body: Element<'a, Msg>) -> Element<'a, Msg> {
+    crate::ui::smooth_scroll::vscroll_page_id(t, manage_scroll_id(), key, body)
 }
 
 fn index_view<'a>(t: Tokens, u: f32, ctx: &ManageCtx<'a>) -> Element<'a, Msg> {
@@ -281,7 +297,7 @@ fn index_view<'a>(t: Tokens, u: f32, ctx: &ManageCtx<'a>) -> Element<'a, Msg> {
         );
         for &target in tabs {
             let name = index_title(target);
-            let sub = index_subtitle(target, ctx.cfg, ctx.channels, ctx.home, ctx.sync_brief);
+            let sub = index_subtitle_ctx(target, ctx);
             let focused = ctx.manage_focus == Some(idx);
             let icon_tile = container(index_icons::entry(u, target))
                 .center_x(Length::Fixed(px(30.0, u)))
@@ -294,11 +310,18 @@ fn index_view<'a>(t: Tokens, u: f32, ctx: &ManageCtx<'a>) -> Element<'a, Msg> {
                     },
                     ..Default::default()
                 });
+            let sub_color = if sub.contains("失败") {
+                t.bad
+            } else if sub.contains("需处理") {
+                t.warn
+            } else {
+                t.tx3
+            };
             let mut row_body = row![
                 icon_tile,
                 column![
                     semibold(name, body_px(13.0, u)).color(t.tx),
-                    text(sub).size(body_px(11.0, u)).color(t.tx3),
+                    text(sub).size(body_px(11.0, u)).color(sub_color),
                 ]
                 .spacing(2)
                 .width(Length::Fill),

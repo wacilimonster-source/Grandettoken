@@ -53,13 +53,33 @@ impl DesktopApp {
     }
 
     pub(super) fn open_manage_channel(&mut self, id: String) -> Task<Msg> {
+        let prev_detail = self.detail_id.clone();
         let cid = if id.starts_with("antigravity:") {
             "antigravity".to_string()
         } else {
             id
         };
-        self.channel_form.open_cards.insert(cid);
-        self.update(Msg::OpenManageTab(crate::ui::manage::ManageTab::Channels))
+        self.channel_form.open_cards.insert(cid.clone());
+        let task = self.update(Msg::OpenManageTab(crate::ui::manage::ManageTab::Channels));
+        if let Some(did) = prev_detail {
+            self.manage_return = crate::handlers::ManageReturn::Detail(did);
+        }
+        // 深链到具体渠道时同步定位设置页滚动区，避免目标卡片落在视口下方。
+        let slots = crate::ui::manage::channels_order::management_order_ids(
+            &self.cfg,
+            &self.snapshot.channels,
+        );
+        if let Some(pos) = slots.iter().position(|s| s == &cid) {
+            if pos > 0 && slots.len() > 1 {
+                let y = (pos as f32 / (slots.len() - 1) as f32).clamp(0.0, 1.0);
+                let scroll = iced::widget::scrollable::snap_to(
+                    crate::ui::manage::manage_scroll_id(),
+                    iced::widget::scrollable::RelativeOffset { x: 0.0, y },
+                );
+                return Task::batch([task, scroll]);
+            }
+        }
+        task
     }
 
     pub(crate) fn refresh_need_freshness(&mut self, now: i64) {

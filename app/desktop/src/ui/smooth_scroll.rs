@@ -43,7 +43,7 @@ pub fn vscroll<'a, M: 'a>(t: Tokens, content: impl Into<Element<'a, M>>) -> Elem
 
 pub fn vscroll_page<'a, M: 'a>(
     t: Tokens,
-    page: u8,
+    page: u16,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
     wrap(vertical(t, content).height(Length::Fill), Some(page))
@@ -58,12 +58,22 @@ pub fn vscroll_id<'a, M: 'a>(
     wrap(vertical(t, content).id(id).height(Length::Fill), None)
 }
 
+/// 同时带页键复位与固定 `Id` 的全高平滑垂直滚动区（供设置页跨页复位 + 深链定位使用）。
+pub fn vscroll_page_id<'a, M: 'a>(
+    t: Tokens,
+    id: scrollable::Id,
+    page: u16,
+    content: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    wrap(vertical(t, content).id(id).height(Length::Fill), Some(page))
+}
+
 /// 自适应高度的平滑垂直滚动区（限高弹窗说明用）。
 pub fn vscroll_shrink<'a, M: 'a>(t: Tokens, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     wrap(vertical(t, content), None)
 }
 
-fn wrap<'a, M: 'a>(inner: Scrollable<'a, M>, page: Option<u8>) -> Element<'a, M> {
+fn wrap<'a, M: 'a>(inner: Scrollable<'a, M>, page: Option<u16>) -> Element<'a, M> {
     Element::new(SmoothScroll {
         inner: inner.into(),
         page,
@@ -107,7 +117,7 @@ fn advance_step(pending: &mut f32, dt_secs: f32) -> f32 {
 
 #[derive(Debug, Default)]
 struct SmoothState {
-    page: Option<u8>,
+    page: Option<u16>,
     pending_y: f32,
     last_frame: Option<Instant>,
     last_cursor: Option<Point>,
@@ -115,7 +125,7 @@ struct SmoothState {
 
 struct SmoothScroll<'a, Message> {
     inner: Element<'a, Message>,
-    page: Option<u8>,
+    page: Option<u16>,
 }
 
 impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for SmoothScroll<'a, Message> {

@@ -54,6 +54,7 @@ pub(super) fn setup_card<'a>(
             row![
                 text_input("粘贴 GT1.… 同步码加入", &st.join_code)
                     .on_input(Msg::SyncJoinCode)
+                    .on_submit_maybe((has_github && !st.busy).then_some(Msg::SyncJoin))
                     .width(Length::Fill)
                     .style(theme::input_style(t)),
                 button(text("加入").size(body_px(11.0, u)))
@@ -118,6 +119,7 @@ pub(super) fn channels_and_labels_cards<'a>(
                         .width(Length::Fixed(104.0)),
                     text_input("如 my-relay", draft)
                         .on_input(move |v| Msg::SyncLabelDraft(id.clone(), v))
+                        .on_submit(Msg::SyncSaveLabel(c.id.clone()))
                         .width(Length::Fill)
                         .style(theme::input_style(t)),
                     button(text("保存").size(body_px(10.0, u)))

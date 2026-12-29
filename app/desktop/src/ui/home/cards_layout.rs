@@ -4,7 +4,7 @@
 //! `max(12px, 12u)`，大数字 30u。名称、副标题与状态轨文案在原版都是单行、超出裁掉
 //! （`.nm .n` / `.nm .s` / `.r2 .rt`），这里同样只给一行的高度并裁掉放不下的部分。
 
-use iced::widget::{column, container, row, Space};
+use iced::widget::{column, container, row, tooltip, Space};
 use iced::{Alignment, Color, Element, Length};
 use tokenscope_core::fetch::ChannelView;
 use tokenscope_core::providers::Kind;
@@ -14,7 +14,7 @@ use super::cards::{
     binding, dot_kind, main_text, name_badges, open_button, rail_of, secondary_of, sub_value_of,
     tone_color, CardCtx,
 };
-use super::cards_rail::{main_window, window_reset_ts};
+use super::cards_rail::{main_window, reset_window, window_reset_ts};
 use crate::icons::{png_icon, PngIcon};
 use crate::logos;
 use crate::theme::{self, body_px, line_height, num, px, semibold, txt as text, Tokens};
@@ -35,9 +35,57 @@ fn single_line<'a>(
         .clip(true)
 }
 
+pub(super) fn hint_tip<'a>(
+    t: Tokens,
+    u: f32,
+    content: impl Into<Element<'a, Msg>>,
+    tip: Option<String>,
+) -> Element<'a, Msg> {
+    let Some(tip) = tip else {
+        return content.into();
+    };
+    let box_tip = container(text(tip).size(body_px(10.5, u)).color(t.tx))
+        .padding([4, 7])
+        .style(move |_| theme::card_style(t));
+    tooltip(content, box_tip, tooltip::Position::Top)
+        .gap(4.0)
+        .into()
+}
+
+/// 卡片状态轨右侧的精确时间悬浮提示（周重置 / 积分最近到期）。
+pub(super) fn rail_right_tip(c: &ChannelView, now: i64) -> Option<String> {
+    if let Some(at) = reset_window(c).and_then(window_reset_ts) {
+        return Some(format!("精确重置：{}", crate::ui::fmt::exact_local_time(at)));
+    }
+    if c.kind == Kind::Points {
+        let next_pt = if c.stale || c.expiry_stale {
+            None
+        } else {
+            c.expiring
+                .iter()
+                .filter(|e| e.amount > 0.0 && e.at > now)
+                .min_by_key(|e| e.at)
+                .map(|e| e.at)
+        };
+        let next_acc = c
+            .account_expiry
+            .as_ref()
+            .filter(|a| a.state == tokenscope_core::providers::AccountExpiryState::Dated)
+            .and_then(|a| a.at)
+            .filter(|at| *at > now);
+        let earliest = match (next_pt, next_acc) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let Some(at) = earliest {
+            return Some(format!("精确到期：{}", crate::ui::fmt::exact_local_time(at)));
+        }
+    }
+    None
+}
+
 /// 名称行（原版 `.nm .n`）：名称、状态圆点、徽章。名称只占一行、不撑满名称列，
-/// 圆点与徽章紧跟其后；名称超过名称列的剩余宽度时被截断，后面的圆点与徽章同原版一样
-/// 被挤出可视范围。
+/// 圆点与徽章紧跟其后；名称超过名称列的剩余宽度时被截断，悬浮可看全称。
 fn name_line<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: &FormRow) -> Element<'a, Msg> {
     let t = ctx.t;
     let u = ctx.u;
@@ -46,17 +94,20 @@ fn name_line<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: &FormRow) -> Element<
         crate::window_form::PanelLayout::Double => 24,
         _ => 22,
     };
+    let truncated = crate::ui::fmt::display_width(&c.name) > max_cols;
     let name = crate::ui::fmt::ellipsis_cols(&c.name, max_cols);
-    row![
+    let title = hint_tip(
+        t,
+        u,
         container(semibold(name, font).color(t.tx))
             .height(Length::Fixed(line_height(font)))
             .clip(true),
-        dot(t, dot_kind(c, r), u),
-        name_badges(ctx, c, r),
-    ]
-    .spacing(px(5.0, u))
-    .align_y(Alignment::Center)
-    .into()
+        truncated.then(|| c.name.clone()),
+    );
+    row![title, dot(t, dot_kind(c, r), u), name_badges(ctx, c, r)]
+        .spacing(px(5.0, u))
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// 名称列：名称行 + 副标题（单行省略）。
@@ -112,15 +163,14 @@ fn rail_line<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: &FormRow) -> Element<
             ));
         }
         if !right.is_empty() {
-            line = line.push(
-                container(
-                    text(right)
-                        .size(font)
-                        .color(if warn { t.warn } else { t.tx3 }),
-                )
-                .height(Length::Fixed(line_height(font)))
-                .clip(true),
-            );
+            let right_node = container(
+                text(right)
+                    .size(font)
+                    .color(if warn { t.warn } else { t.tx3 }),
+            )
+            .height(Length::Fixed(line_height(font)))
+            .clip(true);
+            line = line.push(hint_tip(t, u, right_node, rail_right_tip(c, ctx.now)));
         }
     }
     line.into()

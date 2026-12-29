@@ -44,6 +44,8 @@ pub struct ChannelFormState {
     pub grant_open: HashSet<String>,
     pub grant_logs: HashMap<String, Vec<Grant>>,
     pub grant_loading: HashSet<String>,
+    pub custom_editing_id: Option<String>,
+    pub custom_adv_open: bool,
     pub custom_name: String,
     pub custom_short: String,
     pub custom_color: String,
@@ -84,6 +86,7 @@ pub struct ChannelsCtx<'a> {
     pub channels: &'a [ChannelView],
     pub form: &'a ChannelFormState,
     pub vault_items: &'a [VaultItem],
+    pub vault_default_channels: &'a HashMap<String, String>,
     pub ag_names: &'a HashMap<String, String>,
     pub ag_path: &'a str,
     pub gc_busy: bool,
@@ -177,7 +180,8 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: ChannelsCtx<'a>) -> Element<'a, Msg> {
                 u,
                 ctx.cfg,
                 &ag_accounts,
-                &full_order,
+                idx,
+                total_slots,
                 ctx.ag_names,
                 ctx.ag_path,
                 ctx.form.open_cards.contains("__antigravity__"),
@@ -267,13 +271,16 @@ fn channel_card<'a>(
     .align_y(Alignment::Center);
 
     let mut card = column![head].spacing(7);
-    if matches!(c.id.as_str(), "qoder" | "qoder-cn") {
+    let is_qoder = matches!(c.id.as_str(), "qoder" | "qoder-cn");
+    let qoder_healthy = is_qoder && crate::ui::detail::expiry_qoder::qoder_notice(c).fresh;
+    // Qoder 仅在会话待处理/未登录时在折叠态外露快捷登录条，健康态收进展开区降噪。
+    if is_qoder && !qoder_healthy {
         let logging = ctx.form.web_logging.contains(&c.id);
         card = card.push(qoder_quick_bar(t, u, c, logging));
     }
     if open {
         card = card.push(expanded_body(
-            t, u, ctx, c, hidden, idx, total_slots, now, hint, link, link_label,
+            t, u, ctx, c, hidden, idx, total_slots, now, hint, link, link_label, qoder_healthy,
         ));
     }
     container(card)
@@ -296,6 +303,7 @@ fn expanded_body<'a>(
     hint: Option<&'a Result<Option<String>, String>>,
     link: Option<&'a str>,
     link_label: Option<String>,
+    qoder_healthy: bool,
 ) -> Element<'a, Msg> {
     let form = ctx.form;
     let is_custom = c.id.starts_with("custom-");
@@ -328,6 +336,16 @@ fn expanded_body<'a>(
 
     if is_custom {
         let confirm = form.custom_delete_confirm.as_deref() == Some(c.id.as_str());
+        if !confirm {
+            top_acts = top_acts.push(
+                button(text("编辑").size(body_px(10.5, u)))
+                    .on_press(Msg::Manage(
+                        crate::ui::manage::ManageUiMsg::CustomEdit(c.id.clone()),
+                    ))
+                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                    .padding([3, 8]),
+            );
+        }
         top_acts = top_acts.push(
             button(
                 text(if confirm { "确认删除渠道" } else { "删除渠道" }).size(body_px(10.5, u)),
@@ -336,6 +354,14 @@ fn expanded_body<'a>(
             .style(theme::btn_tone(t, theme::BtnTone::Danger))
             .padding([3, 8]),
         );
+        if confirm {
+            top_acts = top_acts.push(
+                button(text("取消").size(body_px(10.5, u)))
+                    .on_press(Msg::CancelDeleteCustom)
+                    .style(text_btn(t))
+                    .padding([3, 6]),
+            );
+        }
     }
 
     let mut body = column![
@@ -349,6 +375,11 @@ fn expanded_body<'a>(
         top_acts,
     ]
     .spacing(7);
+
+    if qoder_healthy {
+        let logging = ctx.form.web_logging.contains(&c.id);
+        body = body.push(qoder_quick_bar(t, u, c, logging));
+    }
 
     if c.id == "google-cloud" {
         body = body.push(crate::ui::detail::google_cloud::view(
@@ -374,6 +405,7 @@ fn expanded_body<'a>(
             c,
             form,
             ctx.vault_items,
+            ctx.vault_default_channels,
             hint,
             link,
             link_label,

@@ -1,10 +1,11 @@
 //! 网关「接入设置」页签（服务监听/局域网 IPv4 选择/鉴权密钥与各协议接入地址）。
 
-use iced::widget::{button, column, row, text_input, Space};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, row, text_input, Space};
+use iced::{Alignment, Border, Element, Length};
 
 use crate::gateway_state::GatewayState;
 use crate::theme::{self, body_px, semibold, txt as text, Tokens};
+use crate::ui::manage::ManageUiMsg;
 use crate::ui::widgets::switch;
 use crate::Msg;
 
@@ -21,12 +22,46 @@ pub(super) fn access_tab<'a>(t: Tokens, u: f32, g: &'a GatewayState) -> Element<
 
     // 1. 服务与安全
     let apply_label = if running { "保存并重启" } else { "保存并启动" };
+    if g.dirty_network {
+        col = col.push(
+            container(
+                row![
+                    text("网络配置有未保存修改")
+                        .size(body_px(11.0, u))
+                        .color(t.warn)
+                        .width(Length::Fill),
+                    button(text(apply_label).size(body_px(10.5, u)))
+                        .on_press(Msg::GatewayApplyNetwork)
+                        .style(theme::btn_tone(t, theme::BtnTone::Accent))
+                        .padding([3, 9]),
+                    button(text("撤销").size(body_px(10.5, u)))
+                        .on_press(Msg::Manage(ManageUiMsg::GatewayDiscardNetwork))
+                        .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                        .padding([3, 8]),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([7, 10])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(t.warn_bg.into()),
+                border: Border {
+                    color: t.warn,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
     let mut sec = column![
         semibold("服务与安全", body_px(12.5, u)).color(t.tx),
         row![
             text("监听端口").size(body_px(11.0, u)).color(t.tx2),
             text_input("18771", &g.port)
                 .on_input(Msg::GatewayPort)
+                .on_submit(Msg::GatewayApplyNetwork)
                 .width(Length::Fixed(82.0))
                 .style(theme::input_style(t)),
             button(text(apply_label).size(body_px(10.5, u)))
@@ -74,11 +109,15 @@ pub(super) fn access_tab<'a>(t: Tokens, u: f32, g: &'a GatewayState) -> Element<
                 text(if g.secret.is_empty() {
                     "显示密钥（8秒）"
                 } else {
-                    "刷新显示"
+                    "隐藏密钥"
                 })
                 .size(body_px(10.5, u)),
             )
-            .on_press(Msg::GatewaySecret(false))
+            .on_press(if g.secret.is_empty() {
+                Msg::GatewaySecret(false)
+            } else {
+                Msg::Manage(ManageUiMsg::GatewayHideSecret)
+            })
             .style(theme::btn_tone(t, theme::BtnTone::Quiet))
             .padding([3, 8]),
             if g.rotate_confirm {

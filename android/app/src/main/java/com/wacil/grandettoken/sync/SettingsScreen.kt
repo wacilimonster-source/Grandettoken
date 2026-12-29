@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,8 +67,10 @@ internal fun SettingsScreen(
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmClearCache by remember { mutableStateOf(false) }
+    var confirmDisconnectGh by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var updateRevision by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val version = remember(context) { versionLabel(context) }
     val prefs = remember(context) {
@@ -74,6 +78,7 @@ internal fun SettingsScreen(
     }
     var autoCheck by remember { mutableStateOf(prefs.getBoolean("autoCheck", true)) }
     var notifyMaster by remember { mutableStateOf(NotificationHelper.enabled(context)) }
+    var notifyPermissionDenied by remember { mutableStateOf(false) }
     var notifyBalance by remember { mutableStateOf(NotificationHelper.typeEnabled(context, "balance")) }
     var notifyStale by remember { mutableStateOf(NotificationHelper.typeEnabled(context, "stale")) }
     var notifyFailure by remember { mutableStateOf(NotificationHelper.typeEnabled(context, "failure")) }
@@ -81,6 +86,7 @@ internal fun SettingsScreen(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         notifyMaster = granted
+        notifyPermissionDenied = !granted
         NotificationHelper.setEnabled(context, granted)
         if (granted) NotificationHelper.ensureChannel(context)
     }
@@ -93,11 +99,15 @@ internal fun SettingsScreen(
         widgetLifecycle.lifecycle.addObserver(observer)
         onDispose { widgetLifecycle.lifecycle.removeObserver(observer) }
     }
+    val hasNotifyPermission = remember(widgetRevision, notifyMaster) {
+        NotificationHelper.permissionGranted(context)
+    }
     val widgets = remember(widgetRevision) { WidgetStore.list(context) }
     val info = state.group
     Scaffold(
         modifier = modifier,
         containerColor = Canvas,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("设置", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
@@ -143,12 +153,18 @@ internal fun SettingsScreen(
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(
-                                if (state.loggedIn) "已登录 GitHub" else "登录 GitHub 提速",
+                                if (state.loggedIn) {
+                                    viewModel.githubLogin()?.let { "GitHub · @$it" } ?: "已登录 GitHub"
+                                } else {
+                                    "登录 GitHub 提速"
+                                },
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         if (state.loggedIn) {
-                            TextButton(onClick = { viewModel.disconnectGitHub() }) {
+                            TextButton(onClick = { confirmDisconnectGh = true }) {
                                 Text("断开", color = Bad)
                             }
                         }
@@ -253,14 +269,15 @@ internal fun SettingsScreen(
                             notifyFailure = it
                             NotificationHelper.setTypeEnabled(context, "failure", it)
                         }
-                        if (!NotificationHelper.permissionGranted(context)) {
-                            Text("系统通知权限未开启,提醒不会送达。", color = Warn, fontSize = 10.sp)
-                            TextButton(
-                                onClick = { NotificationHelper.openSettings(context) },
-                                contentPadding = PaddingValues(0.dp),
-                            ) {
-                                Text("打开系统通知设置", color = Accent, fontSize = 11.sp)
-                            }
+                    }
+                    if (!hasNotifyPermission && (notifyMaster || notifyPermissionDenied)) {
+                        HorizontalDivider(color = Line)
+                        Text("系统通知权限未开启，提醒不会送达。", color = Warn, fontSize = 11.sp)
+                        TextButton(
+                            onClick = { NotificationHelper.openSettings(context) },
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Text("打开系统通知设置", color = Accent, fontSize = 12.sp)
                         }
                     }
                 }
@@ -326,7 +343,8 @@ internal fun SettingsScreen(
                         autoCheck = it
                         prefs.edit().putBoolean("autoCheck", it).apply()
                     }
-                    DetailRow("最近检查", formatUpdateCheck(prefs.getLong("lastSuccessfulCheck", 0L)))
+                    val lastCheckTs = remember(updateRevision) { prefs.getLong("lastSuccessfulCheck", 0L) }
+                    DetailRow("最近检查", formatUpdateCheck(lastCheckTs))
                     if (updateAvailable) {
                         Text("发现新版本,点「检查更新」查看。", color = Accent, fontSize = 11.sp)
                     }
@@ -386,10 +404,29 @@ internal fun SettingsScreen(
                     confirmClearCache = false
                     viewModel.clearCache()
                     viewModel.refresh(true)
+                    Toast.makeText(context, "已清除本地缓存，正在重新拉取", Toast.LENGTH_SHORT).show()
                 }) { Text("清除", color = Warn) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearCache = false }) { Text("取消") }
+            },
+        )
+    }
+    if (confirmDisconnectGh) {
+        AlertDialog(
+            onDismissRequest = { confirmDisconnectGh = false },
+            containerColor = Surface1,
+            title = { Text("断开 GitHub 登录？", color = Tx) },
+            text = { Text("断开后前台刷新会恢复为匿名 5 分钟间隔，不影响同步组与电脑端数据。", color = Tx2) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDisconnectGh = false
+                    viewModel.disconnectGitHub()
+                    Toast.makeText(context, "已断开 GitHub 登录", Toast.LENGTH_SHORT).show()
+                }) { Text("断开", color = Bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDisconnectGh = false }) { Text("取消") }
             },
         )
     }
@@ -413,7 +450,16 @@ internal fun SettingsScreen(
     if (showLogin) {
         GitHubLoginDialog(viewModel, state) { showLogin = false }
     }
-    if (showAbout) UpdateDialog(version, { showAbout = false }, onUpdateSkipped)
+    if (showAbout) {
+        UpdateDialog(
+            version = version,
+            onDismiss = {
+                showAbout = false
+                updateRevision++
+            },
+            onSkipped = onUpdateSkipped,
+        )
+    }
 }
 
 @Composable

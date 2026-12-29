@@ -9,10 +9,17 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -28,7 +35,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -54,7 +63,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        pendingChannelId = intent?.getStringExtra(WidgetUpdater.EXTRA_CHANNEL_ID)
+        pendingChannelId = consumeChannelExtra(intent)
         // 上次把 APK 交给系统安装器后，只有真的装上新版才清理旧包与跳过记录。
         AndroidUpdateRepository.confirmInstalled(this)
         NotificationHelper.ensureChannel(this)
@@ -71,7 +80,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingChannelId = intent.getStringExtra(WidgetUpdater.EXTRA_CHANNEL_ID)
+        pendingChannelId = consumeChannelExtra(intent)
+    }
+
+    /** 一次性消费渠道深链 extra 并从 Intent 移除，防止配置重建（旋屏/主题变更）重复打开旧详情。 */
+    private fun consumeChannelExtra(source: Intent?): String? {
+        val channelId = source?.getStringExtra(WidgetUpdater.EXTRA_CHANNEL_ID)
+        if (channelId != null) {
+            source.removeExtra(WidgetUpdater.EXTRA_CHANNEL_ID)
+        }
+        return channelId
     }
 }
 
@@ -131,7 +149,22 @@ private fun SyncApp(
     }
 
     when {
-        !state.initialized -> Box(Modifier.fillMaxSize().background(Canvas))
+        !state.initialized -> Box(
+            modifier = Modifier.fillMaxSize().background(Canvas),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = Accent,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(28.dp),
+                )
+                Text("正在加载…", color = Tx3, fontSize = 12.sp)
+            }
+        }
         state.group == null -> PairScreen(state, viewModel::join, updateAvailable.value) {
             updateAvailable.value = false
         }
@@ -156,8 +189,15 @@ private fun MainScaffold(
     onUpdateSkipped: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(initialChannelId) {
-        if (initialChannelId != null) tab = 0
+    var selectedChannelId by rememberSaveable { mutableStateOf<String?>(null) }
+    val stateHolder = rememberSaveableStateHolder()
+    LaunchedEffect(initialChannelId, state.merged) {
+        val pending = initialChannelId ?: return@LaunchedEffect
+        tab = 0
+        if (state.merged != null) {
+            selectedChannelId = pending
+            onChannelConsumed()
+        }
     }
     val navColors = NavigationBarItemDefaults.colors(
         selectedIconColor = Accent,
@@ -166,44 +206,64 @@ private fun MainScaffold(
         unselectedTextColor = Tx3,
         indicatorColor = Accent.copy(alpha = 0.14f),
     )
+    val inDetail = tab == 0 && selectedChannelId != null
     Scaffold(
         containerColor = Canvas,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            NavigationBar(containerColor = Surface1, tonalElevation = 0.dp) {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    colors = navColors,
-                    icon = { Icon(NavIcons.Panel, contentDescription = "面板", modifier = Modifier.size(21.dp)) },
-                    label = { Text("面板", fontSize = 11.sp) },
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    colors = navColors,
-                    icon = { Icon(NavIcons.Remote, contentDescription = "远程", modifier = Modifier.size(21.dp)) },
-                    label = { Text("远程", fontSize = 11.sp) },
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    colors = navColors,
-                    icon = { Icon(NavIcons.Settings, contentDescription = "设置", modifier = Modifier.size(21.dp)) },
-                    label = { Text("设置", fontSize = 11.sp) },
-                )
+            if (!inDetail) {
+                NavigationBar(containerColor = Surface1, tonalElevation = 0.dp) {
+                    NavigationBarItem(
+                        selected = tab == 0,
+                        onClick = {
+                            tab = 0
+                            selectedChannelId = null
+                        },
+                        colors = navColors,
+                        icon = { Icon(NavIcons.Panel, contentDescription = "面板", modifier = Modifier.size(21.dp)) },
+                        label = { Text("面板", fontSize = 11.sp) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1,
+                        onClick = { tab = 1 },
+                        colors = navColors,
+                        icon = { Icon(NavIcons.Remote, contentDescription = "远程", modifier = Modifier.size(21.dp)) },
+                        label = { Text("远程", fontSize = 11.sp) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == 2,
+                        onClick = { tab = 2 },
+                        colors = navColors,
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (updateAvailable) {
+                                        Badge(containerColor = Accent)
+                                    }
+                                },
+                            ) {
+                                Icon(NavIcons.Settings, contentDescription = "设置", modifier = Modifier.size(21.dp))
+                            }
+                        },
+                        label = { Text("设置", fontSize = 11.sp) },
+                    )
+                }
             }
         },
     ) { padding ->
-        when (tab) {
-            0 -> DashboardScreen(
-                state = state,
-                viewModel = viewModel,
-                initialChannelId = initialChannelId,
-                onChannelConsumed = onChannelConsumed,
-                modifier = Modifier.padding(padding),
-            )
-            1 -> RemoteScreen(state, viewModel, Modifier.padding(padding))
-            else -> SettingsScreen(state, viewModel, Modifier.padding(padding), updateAvailable, onUpdateSkipped)
+        val contentMod = Modifier.padding(padding).consumeWindowInsets(padding)
+        stateHolder.SaveableStateProvider(key = tab) {
+            when (tab) {
+                0 -> DashboardScreen(
+                    state = state,
+                    viewModel = viewModel,
+                    selectedId = selectedChannelId,
+                    onSelectChannel = { selectedChannelId = it },
+                    modifier = contentMod,
+                )
+                1 -> RemoteScreen(state, viewModel, contentMod)
+                else -> SettingsScreen(state, viewModel, contentMod, updateAvailable, onUpdateSkipped)
+            }
         }
     }
 }

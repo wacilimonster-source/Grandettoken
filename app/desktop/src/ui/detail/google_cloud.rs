@@ -261,21 +261,6 @@ pub fn view<'a>(
         );
         col = col.push(card(t, sec.into()));
     }
-
-    if c.updated_at > 0 {
-        col = col.push(
-            text(format!(
-                "余额查询于 {}{}",
-                fmt::exact_local_time(c.updated_at),
-                if c.stale { " · 上次快照" } else { "" }
-            ))
-            .size(body_px(10.0, u))
-            .color(t.tx4),
-        );
-    }
-    if let Some(err) = &c.error {
-        col = col.push(text(err).size(body_px(10.5, u)).color(t.bad));
-    }
     col.into()
 }
 

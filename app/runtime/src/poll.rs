@@ -100,6 +100,55 @@ impl AppRuntime {
         self.push_views(&views, app_version);
     }
 
+    /// 仅变更纯本地展示配置（如渠道排序、Antigravity 账号备注）时落盘并就地重算视图，
+    /// 不清空 `Fetcher` 缓存、不触发任何网络请求。
+    pub async fn set_config_local(
+        &self,
+        incoming: Config,
+        app_version: &str,
+    ) -> Result<Config, String> {
+        let saved = self
+            .save_config_off_main(|cur| {
+                let mut merged = crate::config::merge_backend_fields(cur, incoming);
+                merged.hotkey.clone_from(&cur.hotkey);
+                *cur = merged;
+            })
+            .await?;
+        let store = Arc::clone(&self.store);
+        let fetcher = Arc::clone(&self.fetcher);
+        let cfg_clone = saved.clone();
+        let refreshed = tokio::task::spawn_blocking(move || {
+            let guard = lock_rw(&store);
+            fetcher.refresh_antigravity_views(&guard, &cfg_clone)
+        })
+        .await
+        .ok()
+        .flatten();
+        let mut views = refreshed
+            .or_else(|| self.fetcher.last_views())
+            .unwrap_or_else(|| self.subscribe_snapshot().borrow().channels.to_vec());
+        // 无缓存（如冷启动或单测）时同步把最新的 Antigravity 账号备注直接投影到内存快照。
+        let mut ag_idx = 0usize;
+        for v in &mut views {
+            if v.id.starts_with("antigravity:") {
+                let alias = saved
+                    .antigravity_account_names
+                    .get(&v.id)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty());
+                v.name = format!(
+                    "Antigravity · {}",
+                    alias
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("账号 {}", ag_idx + 1))
+                );
+                ag_idx += 1;
+            }
+        }
+        self.push_views(&views, app_version);
+        Ok(saved)
+    }
+
     pub async fn refresh_now(&self, app_version: &str) -> Vec<ChannelView> {
         let views = self.get_channels(true).await;
         self.last_refresh.store(now_ts(), Ordering::Relaxed);
@@ -226,5 +275,63 @@ impl AppRuntime {
                 rt.settle_arrivals().await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn set_config_local_updates_order_and_ag_alias_without_network() {
+        let dir = std::env::temp_dir().join(format!(
+            "gt-runtime-local-cfg-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let rt = AppRuntime::open(&dir.join("tokenscope.db")).expect("open runtime");
+
+        let ag_id = "antigravity:0123456789abcdef01234567".to_string();
+        let initial_views = vec![
+            ChannelView {
+                id: "codex".into(),
+                name: "Codex".into(),
+                has_key: true,
+                valid: true,
+                ..Default::default()
+            },
+            ChannelView {
+                id: ag_id.clone(),
+                name: "Antigravity · 账号 1".into(),
+                has_key: true,
+                valid: true,
+                ..Default::default()
+            },
+        ];
+        rt.push_views(&initial_views, "0.4.17");
+
+        let mut next = rt.get_config();
+        next.channel_order = vec![ag_id.clone(), "codex".into()];
+        next.antigravity_account_names
+            .insert(ag_id.clone(), "工作号".into());
+        let saved = rt
+            .set_config_local(next, "0.4.17")
+            .await
+            .expect("local config save");
+        assert_eq!(saved.channel_order, vec![ag_id.clone(), "codex".into()]);
+
+        let snap = rt.subscribe_snapshot().borrow().clone();
+        let ag = snap
+            .channels
+            .iter()
+            .find(|c| c.id == ag_id)
+            .expect("ag channel in snapshot");
+        assert_eq!(ag.name, "Antigravity · 工作号");
+        let home = snap.home.as_ref().expect("recomputed home view");
+        let ids: Vec<&str> = home.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![ag_id.as_str(), "codex"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

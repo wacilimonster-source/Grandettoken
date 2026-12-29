@@ -43,14 +43,15 @@ fn ag_account_status_line(c: &ChannelView, now: i64) -> String {
     format!("{status} · {at}{err}")
 }
 
-/// Antigravity 多账号分组卡（对齐原版 `antigravity.js` 在渠道管理页中的展示）。
+/// Antigravity 多账号分组卡（含分组级上移/下移与组内账号互换）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn antigravity_card<'a>(
     t: Tokens,
     u: f32,
     cfg: &'a Config,
     accounts: &[&'a ChannelView],
-    full_order: &[String],
+    slot_idx: usize,
+    total_slots: usize,
     ag_names: &'a HashMap<String, String>,
     ag_path: &'a str,
     open: bool,
@@ -126,17 +127,34 @@ pub(super) fn antigravity_card<'a>(
     let mut card = column![head].spacing(8);
     if open {
         card = card.push(
+            row![
+                button(text("分组上移 ↑").size(body_px(10.5, u)))
+                    .on_press_maybe((slot_idx > 0).then(|| Msg::MoveChannel("antigravity".into(), -1)))
+                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                    .padding([3, 7]),
+                button(text("分组下移 ↓").size(body_px(10.5, u)))
+                    .on_press_maybe(
+                        (slot_idx + 1 < total_slots)
+                            .then(|| Msg::MoveChannel("antigravity".into(), 1)),
+                    )
+                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                    .padding([3, 7]),
+                Space::with_width(Length::Fill),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        );
+        card = card.push(
             text("账号名最多 24 字、只影响本机显示；隐藏整个分组后停止 CLI 采集。")
                 .size(body_px(10.5, u))
                 .color(t.tx3),
         );
-        for &c in accounts {
+        for (acc_idx, &c) in accounts.iter().enumerate() {
             let draft = ag_names.get(&c.id).map(String::as_str).unwrap_or("");
             let hidden = c.hidden || cfg.hidden_channels.iter().any(|h| h == &c.id);
             let tag = c.id.strip_prefix("antigravity:").unwrap_or(c.name.as_str());
-            let pos = full_order.iter().position(|x| x == &c.id);
-            let can_up = pos.is_some_and(|p| p > 0);
-            let can_down = pos.is_some_and(|p| p + 1 < full_order.len());
+            let can_up = acc_idx > 0;
+            let can_down = acc_idx + 1 < accounts.len();
             card = card.push(
                 container(
                     column![
@@ -284,6 +302,7 @@ pub(super) fn claim_section<'a>(
                     .map(crate::ui::fmt::local_ymd)
                     .unwrap_or_default()
             });
+        let has_manual_date = claim.and_then(|x| x.manual_last_at).is_some();
         let id_amt = c.id.clone();
         let id_days = c.id.clone();
         let id_date = c.id.clone();
@@ -292,45 +311,47 @@ pub(super) fn claim_section<'a>(
                 text("单次额度").size(body_px(10.5, u)).color(t.tx3),
                 text_input("200", &amt_val)
                     .on_input(move |v| Msg::ClaimAmountDraft(id_amt.clone(), v))
-                    .width(Length::Fixed(68.0))
+                    .on_submit(Msg::SaveClaimConfig(c.id.clone()))
+                    .width(Length::Fixed(64.0))
                     .style(theme::input_style(t)),
                 text("间隔(天)").size(body_px(10.5, u)).color(t.tx3),
                 text_input("14", &days_val)
                     .on_input(move |v| Msg::ClaimDaysDraft(id_days.clone(), v))
-                    .width(Length::Fixed(52.0))
+                    .on_submit(Msg::SaveClaimConfig(c.id.clone()))
+                    .width(Length::Fixed(48.0))
                     .style(theme::input_style(t)),
+                Space::with_width(Length::Fill),
                 button(text("保存").size(body_px(10.5, u)))
                     .on_press(Msg::SaveClaimConfig(c.id.clone()))
-                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                    .padding([3, 8]),
-                button(text("记今天申请").size(body_px(10.5, u)))
-                    .on_press(Msg::ClaimMarkToday(c.id.clone()))
-                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                    .padding([3, 8]),
+                    .style(theme::btn_tone(t, theme::BtnTone::Accent))
+                    .padding([3, 9]),
             ]
             .spacing(5)
             .align_y(Alignment::Center),
         );
-        col = col.push(
-            row![
-                text("上次申请").size(body_px(10.5, u)).color(t.tx3),
-                text_input("YYYY-MM-DD", &date_val)
-                    .on_input(move |v| Msg::ClaimDateDraft(id_date.clone(), v))
-                    .on_submit(Msg::ClaimSetDate(c.id.clone()))
-                    .width(Length::Fixed(104.0))
-                    .style(theme::input_style(t)),
-                button(text("保存日期").size(body_px(10.5, u)))
-                    .on_press(Msg::ClaimSetDate(c.id.clone()))
-                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                    .padding([3, 8]),
+        let mut date_row = row![
+            text("上次申请").size(body_px(10.5, u)).color(t.tx3),
+            text_input("YYYY-MM-DD", &date_val)
+                .on_input(move |v| Msg::ClaimDateDraft(id_date.clone(), v))
+                .on_submit(Msg::SaveClaimConfig(c.id.clone()))
+                .width(Length::Fixed(104.0))
+                .style(theme::input_style(t)),
+            button(text("今天申请").size(body_px(10.5, u)))
+                .on_press(Msg::ClaimMarkToday(c.id.clone()))
+                .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                .padding([3, 8]),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center);
+        if has_manual_date {
+            date_row = date_row.push(
                 button(text("清除手动值").size(body_px(10.5, u)))
                     .on_press(Msg::ClaimClearManual(c.id.clone()))
-                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                    .padding([3, 8]),
-            ]
-            .spacing(5)
-            .align_y(Alignment::Center),
-        );
+                    .style(text_btn(t))
+                    .padding([3, 6]),
+            );
+        }
+        col = col.push(date_row);
     }
     container(col)
         .padding([6, 8])

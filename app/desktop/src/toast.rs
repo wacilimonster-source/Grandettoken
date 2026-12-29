@@ -1,20 +1,30 @@
-//! 全局底部 Toast 浮层（对应原版 `#toast`：2.6 秒自动消失，错误态红框）。
+//! 全局底部 Toast 浮层（普通提示 2.4 秒、错误提示 3.8 秒自动消失，点击可提前关闭）。
 
 use std::time::{Duration, Instant};
 
-use iced::widget::container;
+use iced::widget::{container, mouse_area};
 use iced::{Border, Element, Length};
 
 use crate::theme::{body_px, txt as label, Tokens};
 
-/// 与 `app-core.js::toast` 同一展示时长。
-pub const TOAST_MS: u64 = 2600;
+pub const TOAST_MS: u64 = 2400;
+pub const TOAST_ERR_MS: u64 = 3800;
 
 #[derive(Debug, Clone)]
 pub struct Toast {
     pub id: u64,
     pub message: String,
     pub is_error: bool,
+}
+
+impl Toast {
+    pub fn duration_ms(&self) -> u64 {
+        if self.is_error {
+            TOAST_ERR_MS
+        } else {
+            TOAST_MS
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -44,13 +54,13 @@ impl ToastQueue {
     pub fn deadline(&self) -> Option<(u64, Instant)> {
         self.current
             .as_ref()
-            .map(|t| (t.id, Instant::now() + Duration::from_millis(TOAST_MS)))
+            .map(|t| (t.id, Instant::now() + Duration::from_millis(t.duration_ms())))
     }
 }
 
 pub fn view<'a>(t: Tokens, u: f32, toast: &'a Toast) -> Element<'a, crate::Msg> {
     let border = if toast.is_error { t.bad } else { t.line2 };
-    container(
+    let body = container(
         label(&toast.message)
             .size(body_px(12.0, u))
             .color(if toast.is_error { t.bad } else { t.tx }),
@@ -66,8 +76,10 @@ pub fn view<'a>(t: Tokens, u: f32, toast: &'a Toast) -> Element<'a, crate::Msg> 
         },
         ..Default::default()
     })
-    .width(Length::Shrink)
-    .into()
+    .width(Length::Shrink);
+    mouse_area(body)
+        .on_press(crate::Msg::ToastExpired(toast.id))
+        .into()
 }
 
 #[cfg(test)]

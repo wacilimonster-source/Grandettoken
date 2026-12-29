@@ -126,10 +126,12 @@ impl DesktopApp {
             }
             Msg::VaultToggleRow(id) => {
                 self.conceal_vault_secret();
-                if !self.vault_form.open_ids.remove(&id) {
-                    self.vault_form.open_ids.insert(id);
+                if self.vault_form.open_ids.remove(&id) {
+                    Task::none()
+                } else {
+                    self.vault_form.open_ids.insert(id.clone());
+                    self.auto_load_vault_models_if_ready(&id)
                 }
-                Task::none()
             }
             Msg::VaultOpenUrl(url) => {
                 let _ = open::that(url);
@@ -353,7 +355,7 @@ impl DesktopApp {
             Msg::ClearDiagLog => {
                 if !self.run.clear_confirm {
                     self.run.clear_confirm = true;
-                    self.toast("再点一次「清空日志」才会删除", true);
+                    self.toast("再点一次「确认清空」才会清空诊断日志", true);
                     return Ok(Task::none());
                 }
                 self.run.clear_confirm = false;
@@ -408,7 +410,10 @@ impl DesktopApp {
                     Err(e) => self.gateway.note = format!("网关状态读取失败：{e}"),
                 }
                 if self.gateway.tab == 2 {
-                    return Ok(self.load_gateway_usage());
+                    return Ok(Task::batch([
+                        self.load_gateway_usage(),
+                        self.load_gateway_diag(),
+                    ]));
                 }
                 Task::none()
             }
@@ -416,7 +421,7 @@ impl DesktopApp {
                 self.gateway.tab = tab.min(2);
                 match self.gateway.tab {
                     0 => self.load_gateway(),
-                    2 => self.load_gateway_usage(),
+                    2 => Task::batch([self.load_gateway_usage(), self.load_gateway_diag()]),
                     _ => Task::none(),
                 }
             }

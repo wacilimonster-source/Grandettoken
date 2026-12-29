@@ -207,43 +207,46 @@ pub fn view<'a>(
     profile_sub_end: Option<i64>,
     _scope: Option<&'a str>,
 ) -> Element<'a, Msg> {
-    let mut col = column![
-        entry_card(t, u, c, advice, status),
-        codex_cards::compact_cards_section(t, u, c, profile_sub_end, now),
-    ]
-    .spacing(7);
-    if advice.is_some() || !status.is_empty() {
-        col = col.push(tab_bar(t, u, state.codex_tab));
-        match state.codex_tab {
-            CodexTab::Advice => {
-                col = col.push(codex_tabs::advice_tab(
-                    t,
-                    u,
-                    advice,
-                    status,
-                    state,
-                    now,
-                    profile_sub_end,
-                ));
-            }
-            CodexTab::Plan => {
-                col = col.push(codex_tabs::plan_tab(
-                    t,
-                    u,
-                    c,
-                    advice,
-                    state,
-                    profile_sub_end,
-                    now,
-                ));
-            }
-            CodexTab::Basis => {
-                col = col.push(codex_tabs::basis_tab(t, u, advice, status, state));
-            }
+    let mut col = column![entry_card(t, u, c, advice, status)].spacing(7);
+    if state.codex_tab != CodexTab::Plan {
+        col = col.push(codex_cards::compact_cards_section(
+            t,
+            u,
+            c,
+            profile_sub_end,
+            now,
+        ));
+    }
+    col = col.push(tab_bar(t, u, state.codex_tab));
+    match state.codex_tab {
+        CodexTab::Advice => {
+            col = col.push(codex_tabs::advice_tab(
+                t,
+                u,
+                advice,
+                status,
+                state,
+                now,
+                profile_sub_end,
+            ));
+        }
+        CodexTab::Plan => {
+            col = col.push(codex_tabs::plan_tab(
+                t,
+                u,
+                c,
+                advice,
+                state,
+                profile_sub_end,
+                now,
+            ));
+        }
+        CodexTab::Basis => {
+            col = col.push(codex_tabs::basis_tab(t, u, advice, status, state));
         }
     }
     col = col.push(
-        text("本工具只给建议。兑换前请在 Codex 用量页面核对卡涵盖的额度和有效期。")
+        text("本工具仅提供建议，不自动兑换；操作前请在 Codex 用量页面核对涵盖范围与有效期。")
             .size(body_px(10.0, u))
             .color(t.tx4),
     );

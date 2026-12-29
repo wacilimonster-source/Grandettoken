@@ -103,6 +103,7 @@ impl DesktopApp {
     }
 
     pub(super) fn mark_plan_dirty(&mut self) {
+        self.detail.plan_rev = self.detail.plan_rev.wrapping_add(1);
         self.detail.plan_dirty = self
             .detail
             .plan_saved
@@ -150,7 +151,10 @@ impl DesktopApp {
             match parse_local_datetime_input(&draft.deadline) {
                 Some(ts) => end = Some(ts),
                 None => {
-                    self.toast("订阅截止时间无效", true);
+                    self.toast(
+                        "订阅截止时间格式无效，支持 YYYY-MM-DD 或 YYYY-MM-DD HH:MM",
+                        true,
+                    );
                     return Task::none();
                 }
             }
@@ -177,10 +181,12 @@ impl DesktopApp {
         self.detail.plan_prev_settings = Some(self.detail.plan_settings.clone());
         self.detail.plan_settings = settings;
         self.set_plan_settings(self.detail.plan_settings.clone());
+        let rev = self.detail.plan_rev;
+        let saved_draft = draft;
         let rt = Arc::clone(&self.runtime);
         Task::perform(
             async move { rt.set_ui_setting(PLAN_KEY.into(), raw).await },
-            |res| Msg::Detail(DetailMsg::PlanSaved(res)),
+            move |res| Msg::Detail(DetailMsg::PlanSaved(rev, saved_draft.clone(), res)),
         )
     }
 }
@@ -202,16 +208,26 @@ fn local_datetime_input(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
         .map(|d| {
             d.with_timezone(&chrono::Local)
-                .format("%Y-%m-%dT%H:%M")
+                .format("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .unwrap_or_default()
 }
 
-fn parse_local_datetime_input(raw: &str) -> Option<i64> {
-    let naive = chrono::NaiveDateTime::parse_from_str(raw.trim(), "%Y-%m-%dT%H:%M").ok()?;
+/// 兼容 `YYYY-MM-DD`（默认当日 23:59:59）、`YYYY-MM-DD HH:MM` 与 `YYYY-MM-DDTHH:MM`。
+pub(crate) fn parse_local_datetime_input(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        let naive = date.and_hms_opt(23, 59, 59)?;
+        return chrono::TimeZone::from_local_datetime(&chrono::Local, &naive)
+            .earliest()
+            .map(|d| d.timestamp());
+    }
+    let naive = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
+        .ok()?;
     chrono::TimeZone::from_local_datetime(&chrono::Local, &naive)
-        .single()
+        .earliest()
         .map(|d| d.timestamp())
 }
 

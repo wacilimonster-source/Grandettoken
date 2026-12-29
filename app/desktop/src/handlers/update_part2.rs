@@ -77,7 +77,7 @@ impl DesktopApp {
                     .map(|s| s.trim().chars().take(24).collect())
                     .unwrap_or_default();
                 let key = id.clone();
-                self.save_cfg_and_refresh(move |c| {
+                self.save_cfg_local(move |c| {
                     if name.is_empty() {
                         c.antigravity_account_names.remove(&key);
                     } else {
@@ -111,11 +111,13 @@ impl DesktopApp {
             Msg::HotkeyRecordToggle => {
                 if !self.run.hotkey_pending {
                     self.run.hotkey_recording = !self.run.hotkey_recording;
+                    self.run.hotkey_reject_hint.clear();
                 }
                 Task::none()
             }
             Msg::HotkeyRecordCancel => {
                 self.run.hotkey_recording = false;
+                self.run.hotkey_reject_hint.clear();
                 Task::none()
             }
             Msg::HotkeyRecorded(accel) => {
@@ -123,6 +125,7 @@ impl DesktopApp {
                     return Ok(Task::none());
                 }
                 self.run.hotkey_recording = false;
+                self.run.hotkey_reject_hint.clear();
                 self.update(Msg::SetHotkey(accel))
             }
 
@@ -250,17 +253,23 @@ impl DesktopApp {
             Msg::DeleteChannelKey(id) => self.delete_channel_key(id),
             Msg::CustomName(v) => {
                 self.channel_form.custom_name = v;
-                self.invalidate_custom_test();
+                if self.channel_form.custom_saving_rev.is_some() {
+                    self.invalidate_custom_test();
+                }
                 Task::none()
             }
             Msg::CustomShort(v) => {
                 self.channel_form.custom_short = v;
-                self.invalidate_custom_test();
+                if self.channel_form.custom_saving_rev.is_some() {
+                    self.invalidate_custom_test();
+                }
                 Task::none()
             }
             Msg::CustomColor(v) => {
                 self.channel_form.custom_color = v;
-                self.invalidate_custom_test();
+                if self.channel_form.custom_saving_rev.is_some() {
+                    self.invalidate_custom_test();
+                }
                 Task::none()
             }
             Msg::CustomUrl(v) => {
@@ -318,6 +327,7 @@ impl DesktopApp {
             }
             Msg::SetCheckinFilter(id) => {
                 self.checkin_filter = id;
+                self.run.ck_hist_limit = 20;
                 Task::none()
             }
             Msg::SetCheckinActFilter(v) => {

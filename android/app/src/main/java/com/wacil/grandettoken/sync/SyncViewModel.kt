@@ -23,7 +23,8 @@ data class SyncUiState(
     val initialized: Boolean = false,
     val group: GroupInfo? = null,
     val merged: MergedSnapshot? = null,
-    val loading: Boolean = false,
+    val manualRefreshing: Boolean = false,
+    val backgroundSyncing: Boolean = false,
     val error: String? = null,
     val lastRefresh: Long = 0,
     val loggedIn: Boolean = false,
@@ -32,7 +33,9 @@ data class SyncUiState(
     val remoteDeviceAliases: Map<String, String> = emptyMap(),
     val pinnedRemoteDevices: Set<String> = emptySet(),
     val remotePreferChooser: Boolean = false,
-)
+) {
+    val loading: Boolean get() = manualRefreshing || backgroundSyncing
+}
 
 class SyncViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = GroupRepository(app)
@@ -78,7 +81,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null) }
+            _state.update { it.copy(manualRefreshing = true, error = null) }
             when (val r = repo.join(code)) {
                 is JoinResult.Success -> {
                     val info = withContext(Dispatchers.IO) { repo.info() }
@@ -87,7 +90,8 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                             initialized = true,
                             group = info,
                             merged = r.merged,
-                            loading = false,
+                            manualRefreshing = false,
+                            backgroundSyncing = false,
                             error = null,
                             lastRefresh = System.currentTimeMillis() / 1000,
                             loggedIn = info?.hasToken == true,
@@ -101,7 +105,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                     onSuccess()
                 }
                 is JoinResult.Error -> _state.update {
-                    it.copy(loading = false, error = r.message)
+                    it.copy(manualRefreshing = false, error = r.message)
                 }
             }
         }
@@ -114,14 +118,18 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (_state.value.group == null) return
         viewModelScope.launch {
-            _state.update { it.copy(loading = true) }
+            _state.update {
+                if (manual) it.copy(manualRefreshing = true)
+                else it.copy(backgroundSyncing = true)
+            }
+            fun SyncUiState.finishRefresh(): SyncUiState =
+                if (manual) copy(manualRefreshing = false) else copy(backgroundSyncing = false)
             when (val r = repo.refresh(force = manual)) {
                 is RefreshResult.Loaded -> {
                     val hasTok = withContext(Dispatchers.IO) { repo.hasToken() }
                     _state.update {
-                        it.copy(
+                        it.finishRefresh().copy(
                             merged = r.merged,
-                            loading = false,
                             error = null,
                             lastRefresh = System.currentTimeMillis() / 1000,
                             loggedIn = hasTok,
@@ -133,9 +141,8 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                 is RefreshResult.NotModified -> {
                     val hasTok = withContext(Dispatchers.IO) { repo.hasToken() }
                     _state.update {
-                        it.copy(
+                        it.finishRefresh().copy(
                             merged = r.merged ?: it.merged,
-                            loading = false,
                             error = null,
                             lastRefresh = System.currentTimeMillis() / 1000,
                             loggedIn = hasTok,
@@ -150,13 +157,19 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 is RefreshResult.RateLimited -> {
                     _state.update {
-                        it.copy(loading = false, error = "请求太频繁,稍后再试")
+                        it.finishRefresh().copy(error = "请求太频繁,稍后再试")
                     }
                     WidgetSyncBridge.onRefreshResult(getApplication(), r)
                 }
                 is RefreshResult.NoGroup -> {
                     _state.update {
-                        it.copy(group = null, merged = null, loading = false, loggedIn = false)
+                        it.copy(
+                            group = null,
+                            merged = null,
+                            manualRefreshing = false,
+                            backgroundSyncing = false,
+                            loggedIn = false,
+                        )
                     }
                     NotificationHelper.onRefreshResult(getApplication(), r, null)
                     WidgetSyncBridge.onRefreshResult(getApplication(), r)
@@ -164,8 +177,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                 is RefreshResult.Error -> {
                     val hasTok = if (r.code == "SYNC_AUTH") false else withContext(Dispatchers.IO) { repo.hasToken() }
                     _state.update {
-                        it.copy(
-                            loading = false,
+                        it.finishRefresh().copy(
                             error = r.message,
                             loggedIn = hasTok,
                         )

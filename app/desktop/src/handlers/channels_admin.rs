@@ -31,7 +31,7 @@ impl DesktopApp {
         ) else {
             return Task::none();
         };
-        self.save_cfg_and_refresh(move |c| {
+        self.save_cfg_local(move |c| {
             c.channel_order = order;
             // 手动排序后必须切到自定义顺序，否则刷新会按原排序覆盖回去。
             c.sort = "custom".into();
@@ -247,7 +247,7 @@ impl DesktopApp {
             }
         };
         let ch = CustomChannel {
-            id: String::new(),
+            id: f.custom_editing_id.clone().unwrap_or_default(),
             name: f.custom_name.trim().to_string(),
             short,
             color: if f.custom_color.trim().is_empty() {
@@ -271,6 +271,48 @@ impl DesktopApp {
         Ok(ch)
     }
 
+    pub fn custom_edit(&mut self, id: String) {
+        let Some(existing) = self
+            .cfg
+            .custom_channels
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+        else {
+            self.toast("该自定义渠道不存在，先刷新", true);
+            return;
+        };
+        let f = &mut self.channel_form;
+        f.custom_editing_id = Some(existing.id);
+        f.custom_box_open = true;
+        f.custom_adv_open = existing.method.eq_ignore_ascii_case("POST")
+            || existing.probe_only
+            || existing.probe_url.is_some()
+            || (existing.scale - 1.0).abs() > 1e-6;
+        f.custom_name = existing.name;
+        f.custom_short = existing.short;
+        f.custom_color = existing.color;
+        f.custom_url = existing.url;
+        f.custom_method = existing.method;
+        f.custom_body = existing.body.unwrap_or_default();
+        f.custom_path = existing.path;
+        f.custom_scale = if (existing.scale - 1.0).abs() < 1e-6 {
+            String::new()
+        } else {
+            format!("{}", existing.scale)
+        };
+        f.custom_unit = existing.unit;
+        f.custom_probe_url = existing.probe_url.unwrap_or_default();
+        f.custom_probe_only = existing.probe_only;
+        f.custom_key.clear();
+        f.custom_rev += 1;
+        // 既有渠道直接允许仅改外观字段保存；修改取数参数时再要求重新测试。
+        f.custom_tested_rev = Some(f.custom_rev);
+        f.custom_testing_rev = None;
+        f.custom_test_report = None;
+        f.feedback.clear();
+    }
+
     pub fn test_custom_channel(&mut self) -> Task<Msg> {
         let rev = self.channel_form.custom_rev;
         if self.channel_form.custom_saving_rev.is_some()
@@ -286,7 +328,8 @@ impl DesktopApp {
             }
         };
         let key = self.channel_form.custom_key.trim().to_string();
-        if key.is_empty() {
+        let editing_id = self.channel_form.custom_editing_id.clone();
+        if key.is_empty() && editing_id.is_none() {
             self.toast("先填密钥再测试", true);
             return Task::none();
         }
@@ -297,7 +340,16 @@ impl DesktopApp {
         form.feedback = "正在测试连接…".into();
         let rt = Arc::clone(&self.runtime);
         Task::perform(
-            async move { rt.custom_test(ch, key).await },
+            async move {
+                let effective_key = if !key.is_empty() {
+                    key
+                } else if let Some(eid) = editing_id {
+                    rt.reveal_channel_key(eid).await?
+                } else {
+                    return Err("先填密钥再测试".into());
+                };
+                rt.custom_test(ch, effective_key).await
+            },
             move |res| Msg::CustomTestDone(rev, res),
         )
     }
@@ -318,7 +370,8 @@ impl DesktopApp {
             }
         };
         let key = self.channel_form.custom_key.trim().to_string();
-        if key.is_empty() {
+        let editing = self.channel_form.custom_editing_id.is_some();
+        if !editing && key.is_empty() {
             self.toast("密钥不能为空", true);
             return Task::none();
         }
@@ -327,12 +380,23 @@ impl DesktopApp {
         let rt = Arc::clone(&self.runtime);
         Task::perform(
             async move {
-                match rt.custom_add(ch, key).await {
-                    Ok(id) => {
-                        let _ = rt.refresh_now(APP_VERSION).await;
-                        Ok(format!("已新增自定义渠道 {id}"))
+                if editing {
+                    let opt_key = (!key.is_empty()).then_some(key);
+                    match rt.custom_update(ch, opt_key).await {
+                        Ok(id) => {
+                            let _ = rt.refresh_now(APP_VERSION).await;
+                            Ok(format!("已更新自定义渠道 {id}"))
+                        }
+                        Err(e) => Err(e),
                     }
-                    Err(e) => Err(e),
+                } else {
+                    match rt.custom_add(ch, key).await {
+                        Ok(id) => {
+                            let _ = rt.refresh_now(APP_VERSION).await;
+                            Ok(format!("已新增自定义渠道 {id}"))
+                        }
+                        Err(e) => Err(e),
+                    }
                 }
             },
             Msg::CustomSubmitDone,
@@ -392,6 +456,8 @@ impl DesktopApp {
 
     pub(super) fn reset_custom_form(&mut self) {
         let f = &mut self.channel_form;
+        f.custom_editing_id = None;
+        f.custom_adv_open = false;
         f.custom_name.clear();
         f.custom_short.clear();
         f.custom_color.clear();

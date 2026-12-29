@@ -32,6 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -140,12 +143,13 @@ internal fun DeviceGroupCard(
                 Box {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { menuOpen = true },
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) { menuOpen = true }
+                            .semantics { contentDescription = "更多操作" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("⋯", color = Tx2, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("⋯", color = Tx2, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                     DropdownMenu(
                         expanded = menuOpen,
@@ -243,7 +247,13 @@ private fun RemoteEntryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            .clickable(
+                enabled = canUse,
+                role = Role.Button,
+                onClickLabel = "打开远程控制",
+                onClick = onPrimaryOpen,
+            )
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -313,12 +323,13 @@ private fun RemoteEntryRow(
         Box {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { menuOpen = true },
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { menuOpen = true }
+                    .semantics { contentDescription = "更多操作" },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("⋯", color = Tx2, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("⋯", color = Tx2, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
             DropdownMenu(
                 expanded = menuOpen,

@@ -29,7 +29,7 @@ use crate::theme;
 use crate::ui::manage::ManageTab;
 use crate::window_form::{PanelLayout, WindowForm};
 
-const TABS: [ManageTab; 11] = [
+const TABS: [ManageTab; 10] = [
     ManageTab::Index,
     ManageTab::Channels,
     ManageTab::Checkin,
@@ -39,11 +39,10 @@ const TABS: [ManageTab; 11] = [
     ManageTab::Gateway,
     ManageTab::Commander,
     ManageTab::Sync,
-    ManageTab::Promo,
     ManageTab::About,
 ];
 
-const TAB_NAMES: [&str; 11] = [
+const TAB_NAMES: [&str; 10] = [
     "索引",
     "渠道",
     "签到",
@@ -53,7 +52,6 @@ const TAB_NAMES: [&str; 11] = [
     "网关",
     "代理",
     "同步",
-    "优惠",
     "关于",
 ];
 

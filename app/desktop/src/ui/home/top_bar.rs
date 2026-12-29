@@ -100,26 +100,23 @@ pub fn view<'a>(t: Tokens, u: f32, bar: TopBar<'a>) -> Element<'a, Msg> {
         )
     };
     refresh_inner = refresh_inner.push(glyph);
-    // 原版 `.tbi.refresh`：最小 26u 宽；没有状态文字时用内边距补足。
+    // 原版 `.tbi.refresh`：最小 26u 宽；刷新中置不可点避免误以为重复触发。
     let refresh = tall_button(refresh_inner, px(26.0, u))
-        .on_press(Msg::RefreshNow)
+        .on_press_maybe((!bar.refreshing).then_some(Msg::RefreshNow))
         .style(icon_btn(t, u))
         .padding([0.0, px(if has_live { 5.0 } else { 5.5 }, u)]);
 
     // 原版 `.tb` 是 `max(12px, 11.5u)`；这里取 `max(12px, 12.5u)`，见文件头的理由。
+    // 置顶按钮固定两字「置顶」，仅靠强调色填充区分激活态，避免切置顶时整行横跳。
     let tb_font = body_px(12.5, u);
     let pin = button(
-        text(if bar.cfg.always_on_top {
-            "已置顶"
-        } else {
-            "置顶"
-        })
-        .size(tb_font)
-        .color(if bar.cfg.always_on_top {
-            t.btn_text
-        } else {
-            t.tx2
-        }),
+        text("置顶")
+            .size(tb_font)
+            .color(if bar.cfg.always_on_top {
+                t.btn_text
+            } else {
+                t.tx2
+            }),
     )
     .on_press(Msg::TogglePin)
     .style(text_btn_on(t, bar.cfg.always_on_top))

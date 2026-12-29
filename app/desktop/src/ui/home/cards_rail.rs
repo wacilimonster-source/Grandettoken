@@ -111,24 +111,32 @@ pub fn ag_account_status(c: &ChannelView, now: i64, compact: bool) -> String {
     }
 }
 
-/// Antigravity 常规卡片状态轨：Gemini 5 小时窗口（对齐 `antigravity.js:156-164`）。
+/// Antigravity 常规卡片状态轨：左侧 Gemini 5h 窗与倒计时，右侧 Gemini 周重置日期。
 pub fn ag_rail(c: &ChannelView, cfg: &Config, now: i64) -> (String, String, bool) {
     let Some(w) = c.windows.iter().find(|w| w.key == "gemini-5h") else {
-        return ("Gemini 5 小时窗口未提供".into(), String::new(), false);
+        return (
+            "Gemini 5 小时窗口未提供".into(),
+            absolute_reset(c, now).unwrap_or_default(),
+            false,
+        );
     };
     let exhausted = w.remain_percent <= 0.0 || w.status == "rate-limited";
     let val = format!("{:.1}%", fmt::pct(w.remain_percent.clamp(0.0, 100.0), cfg.show_used));
     let mode = if cfg.show_used { "已用" } else { "剩余" };
-    let left = format!("Gemini 5 小时{mode} {val}{}", if exhausted { " · 已耗尽" } else { "" });
-    let right = if c.id != "antigravity" && c.stale {
-        absolute_reset(c, now).unwrap_or_default()
-    } else {
-        match window_reset_ts(w) {
-            Some(at) if at <= now => "重置已到，待刷新".into(),
-            Some(at) => fmt::reset_long(at - now),
-            None => "重置时间未知".into(),
-        }
+    let short_cd = match window_reset_ts(w) {
+        Some(at) if at <= now => "重置待刷新".into(),
+        Some(at) => fmt::reset_long(at - now),
+        None => String::new(),
     };
+    let mut left = format!("Gemini 5h {mode} {val}");
+    if exhausted {
+        left.push_str(" · 已耗尽");
+    }
+    if !short_cd.is_empty() {
+        left.push_str(" · ");
+        left.push_str(&short_cd);
+    }
+    let right = absolute_reset(c, now).unwrap_or_default();
     (left, right, exhausted || c.limited)
 }
 

@@ -211,13 +211,30 @@ impl DesktopApp {
             }
             Msg::KeyEscape => self.escape(),
             Msg::KeyFocus(delta) => {
-                if self.detail_id.is_some() || self.show_promo || self.show_update_card {
+                if self.detail_id.is_some()
+                    || self.show_promo
+                    || self.show_remote
+                    || self.show_update_card
+                {
                     return Ok(Task::none());
                 }
                 if self.win.form == WindowForm::Panel
                     && (!self.win.manage_open || self.manage_tab == ManageTab::Index)
                 {
                     self.move_focus(delta);
+                    if self.win.manage_open && self.manage_tab == ManageTab::Index {
+                        if let Some(idx) = self.manage_focus {
+                            let denom = crate::ui::manage::helpers::INDEX_TABS
+                                .len()
+                                .saturating_sub(1)
+                                .max(1) as f32;
+                            let y = (idx as f32 / denom).clamp(0.0, 1.0);
+                            return Ok(iced::widget::scrollable::snap_to(
+                                crate::ui::manage::manage_scroll_id(),
+                                iced::widget::scrollable::RelativeOffset { x: 0.0, y },
+                            ));
+                        }
+                    }
                 }
                 Task::none()
             }
@@ -259,6 +276,9 @@ impl DesktopApp {
                 Task::none()
             }
             Msg::Quit => {
+                if self.quitting {
+                    return Ok(Task::none());
+                }
                 let maintenance = match self.runtime.begin_maintenance() {
                     Ok(maintenance) => maintenance,
                     Err(e) => {
@@ -266,6 +286,7 @@ impl DesktopApp {
                         return Ok(Task::none());
                     }
                 };
+                self.quitting = true;
                 Task::perform(
                     async move {
                         tokio::time::timeout(Duration::from_secs(20), maintenance.prepare_exit())
@@ -280,6 +301,7 @@ impl DesktopApp {
                 iced::exit()
             }
             Msg::QuitReady(Err(e)) => {
+                self.quitting = false;
                 self.toast(e, true);
                 if self.win.visible {
                     Task::none()
@@ -304,11 +326,14 @@ impl DesktopApp {
                 ])
             }
             Msg::SwitchForm(form) => {
+                self.conceal_manage_secrets_and_drafts();
                 self.win.switch_form(form, self.cfg.compact_enabled);
                 let form_str = self.win.form.as_str().to_string();
                 self.detail_id = None;
                 self.show_promo = false;
                 self.show_remote = false;
+                self.show_update_card = false;
+                self.manage_return = ManageReturn::Index;
                 Task::batch([
                     self.sync_window_size(),
                     self.save_cfg(move |c| c.form = form_str),
@@ -371,14 +396,18 @@ impl DesktopApp {
                         c.win_x = Some(x);
                         c.win_y = Some(y);
                     });
-                    // 停稳点可能已换屏：按新显示器工作区重算逻辑尺寸，再走 iced resize。
-                    Task::batch([save, self.fit_current_size()])
+                    // 停稳点可能已换屏：仅在当前尺寸与新工作区目标尺寸不一致时才 resize，
+                    // 避免同屏连续拖动被 1500ms self_move_until 吞掉最后一次落点。
+                    Task::batch([save, self.fit_if_needed()])
                 } else {
                     Task::none()
                 }
             }
             Msg::OpenDetail(id) => self.open_detail(id),
             Msg::CloseDetail => {
+                if self.guard_dirty_plan("有未保存的计划修改，再点一次放弃或先保存") {
+                    return Ok(Task::none());
+                }
                 self.detail_id = None;
                 Task::none()
             }
@@ -387,66 +416,17 @@ impl DesktopApp {
                 self.manage_focus = None;
                 self.update(Msg::OpenManageTab(ManageTab::Index))
             }
-            Msg::OpenManageTab(tab) => {
-                let return_home = !self.win.manage_open && tab == ManageTab::Checkin;
-                self.detail_id = None;
-                self.show_promo = false;
-                self.show_update_card = false;
-                let was_non_panel = self.win.form != WindowForm::Panel;
-                if was_non_panel {
-                    self.win.switch_form(WindowForm::Panel, self.cfg.compact_enabled);
-                }
-                self.show_remote = false;
-                self.win.manage_open = true;
-                let sel = self.update(Msg::SelectManageTab(tab));
-                self.manage_return_home = return_home;
-                if self.win.docked.is_some() && !self.win.dock_open {
-                    Task::batch([self.update(Msg::DockExpand(self.dock_hover_gen)), sel])
-                } else if was_non_panel {
-                    Task::batch([self.sync_window_size(), sel])
-                } else {
-                    sel
-                }
-            }
+            Msg::OpenManageTab(tab) => self.open_manage_tab(tab),
             Msg::OpenManageChannel(id) => self.open_manage_channel(id),
             Msg::OpenVaultForChannel(id) => self.open_vault_for_channel(id),
+            Msg::ManageBack => self.back_from_manage(),
             Msg::CloseManage => {
                 self.conceal_manage_secrets_and_drafts();
                 self.win.manage_open = false;
-                self.manage_return_home = false;
+                self.manage_return = ManageReturn::Index;
                 Task::none()
             }
-            Msg::SelectManageTab(tab) => {
-                self.conceal_manage_secrets_and_drafts();
-                self.manage_tab = tab;
-                self.manage_return_home = false;
-                if tab == ManageTab::Index {
-                    self.load_sync_brief()
-                } else if tab == ManageTab::Vault {
-                    Task::batch([
-                        self.update(Msg::LoadVault),
-                        self.load_cached_vault_models(),
-                        self.load_gateway(),
-                    ])
-                } else if tab == ManageTab::Channels {
-                    Task::batch([self.update(Msg::LoadVault), self.load_key_meta()])
-                } else if tab == ManageTab::Checkin {
-                    self.load_checkin_center()
-                } else if tab == ManageTab::Gateway {
-                    Task::batch([self.update(Msg::LoadVault), self.load_gateway()])
-                } else if tab == ManageTab::About {
-                    self.load_diag_info()
-                } else if tab == ManageTab::Sync {
-                    // 默认保持同步码遮罩（P2-0），仅在用户点击「显示同步码」时展开。
-                    self.sync.code_hidden = true;
-                    self.load_sync()
-                } else if tab == ManageTab::Commander {
-                    self.commander_snap = self.commander.status();
-                    Task::none()
-                } else {
-                    Task::none()
-                }
-            }
+            Msg::SelectManageTab(tab) => self.select_manage_tab(tab),
             Msg::ToggleExpiryFilter => {
                 self.expiry_only = !self.expiry_only;
                 Task::none()

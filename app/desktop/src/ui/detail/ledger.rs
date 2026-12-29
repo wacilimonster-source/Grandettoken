@@ -171,8 +171,23 @@ pub fn ledger_section<'a>(
         LoadState::Loading => {
             col = col.push(text("读取中…").size(body_px(11.0, u)).color(t.tx3));
         }
-        LoadState::Failed(_) => {
-            col = col.push(text("读不到变动记录").size(body_px(11.0, u)).color(t.tx3));
+        LoadState::Failed(err) => {
+            col = col.push(
+                row![
+                    text(format!("读不到变动记录：{err}"))
+                        .size(body_px(10.5, u))
+                        .color(t.bad)
+                        .width(Length::Fill),
+                    iced::widget::button(text("重试").size(body_px(10.5, u)).color(t.tx2))
+                        .on_press(Msg::Detail(crate::detail_state::DetailMsg::LoadLedger(
+                            c.id.clone(),
+                        )))
+                        .style(theme::btn_style(t, false))
+                        .padding([2, 8]),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
         }
         _ if ledger.is_empty() => {
             col = col.push(text("7 天无变动记录").size(body_px(11.0, u)).color(t.tx3));
@@ -218,7 +233,7 @@ pub fn ledger_section<'a>(
                     .width(Length::Fixed(px(92.0, u))),
                 text(format!("{}{amount}", if g.delta < 0.0 { "−" } else { "+" }))
                     .size(body_px(11.0, u))
-                    .color(if g.delta < 0.0 { t.bad } else { t.ok })
+                    .color(if g.delta < 0.0 { t.tx2 } else { t.ok })
                     .width(Length::Fixed(px(78.0, u))),
                 text(tail).size(body_px(10.5, u)).color(t.tx3),
             ]
@@ -236,7 +251,18 @@ pub fn probe_section<'a>(t: Tokens, u: f32, probe: &'a ProbeReport) -> Element<'
     } else {
         format!("测试连接失败 · {}ms", probe.elapsed_ms)
     };
-    let mut col = column![text(head).size(body_px(11.0, u)).color(color)].spacing(2);
+    let mut col = column![row![
+        text(head)
+            .size(body_px(11.0, u))
+            .color(color)
+            .width(Length::Fill),
+        iced::widget::button(text("×").size(body_px(13.0, u)).color(t.tx3))
+            .on_press(Msg::Detail(crate::detail_state::DetailMsg::DismissProbe))
+            .style(theme::text_btn(t))
+            .padding([0, 5]),
+    ]
+    .align_y(Alignment::Center)]
+    .spacing(2);
     if let Some(url) = &probe.url_used {
         col = col.push(
             text(format!("实际地址：{url}"))

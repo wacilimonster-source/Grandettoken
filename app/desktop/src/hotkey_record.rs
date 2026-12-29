@@ -73,7 +73,7 @@ pub fn recorded_accel(key: &Key, modifiers: Modifiers) -> Option<String> {
     Some(format!("{}+{code}", mods.join("+")))
 }
 
-/// 录制期间的按键：Esc 取消录制，其余交给 `recorded_accel`；普通全局快捷键此时不响应。
+/// 录制期间的按键：Esc 取消录制，单按修饰键继续等待，无效单键/保留键提示原因。
 pub fn recording_subscription() -> Subscription<Msg> {
     iced::event::listen_with(|event, status, _id| {
         if status != iced::event::Status::Ignored {
@@ -90,7 +90,30 @@ pub fn recording_subscription() -> Subscription<Msg> {
         if matches!(key, Key::Named(Named::Escape)) {
             return Some(Msg::HotkeyRecordCancel);
         }
-        recorded_accel(&key, modifiers).map(Msg::HotkeyRecorded)
+        if matches!(
+            key,
+            Key::Named(
+                Named::Control
+                    | Named::Shift
+                    | Named::Alt
+                    | Named::AltGraph
+                    | Named::Super
+                    | Named::Meta
+            )
+        ) {
+            return None;
+        }
+        if let Some(accel) = recorded_accel(&key, modifiers) {
+            return Some(Msg::HotkeyRecorded(accel));
+        }
+        let reason = if modifiers.is_empty() {
+            "请搭配 Ctrl / Alt / Shift 等修饰键一起按下"
+        } else {
+            "该按键不支持绑定，请改用字母、数字、方向键或 F1–F12"
+        };
+        Some(Msg::Manage(
+            crate::ui::manage::ManageUiMsg::HotkeyRecordRejected(reason.into()),
+        ))
     })
 }
 

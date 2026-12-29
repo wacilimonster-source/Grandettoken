@@ -1,6 +1,6 @@
 //! 每日签到中心折叠分区：活动详情、30 天日历带 + 90 天流水表、签到设置。
 
-use iced::widget::{button, column, container, row, Space};
+use iced::widget::{button, column, container, row, tooltip, Space};
 use iced::{Alignment, Border, Element, Length};
 use tokenscope_core::checkin::{CheckinCfg, CheckinDef, CHECKINS};
 use tokenscope_core::store::CheckinRow;
@@ -324,21 +324,27 @@ pub(super) fn history_section<'a>(
         let first_ts = ctx.first_ts.get(def.id).copied();
         let (cells, done30, miss30) = calendar_stats(entry, def, rows, first_ts, now);
         let mut band = row![].spacing(2);
-        for (_, status) in cells {
+        for (day, status) in cells {
             let (bg, bd) = day_cell_style(t, status);
-            band = band.push(
-                container(Space::with_width(Length::Fixed(8.0)))
-                    .height(Length::Fixed(14.0))
-                    .style(move |_| container::Style {
-                        background: Some(bg.into()),
-                        border: Border {
-                            color: bd,
-                            width: 1.0,
-                            radius: 2.0.into(),
-                        },
-                        ..Default::default()
-                    }),
-            );
+            let cell = container(Space::with_width(Length::Fixed(8.0)))
+                .height(Length::Fixed(14.0))
+                .style(move |_| container::Style {
+                    background: Some(bg.into()),
+                    border: Border {
+                        color: bd,
+                        width: 1.0,
+                        radius: 2.0.into(),
+                    },
+                    ..Default::default()
+                });
+            let tip = container(
+                text(format!("{day} · {}", outcome_word(status)))
+                    .size(body_px(10.0, u))
+                    .color(t.tx),
+            )
+            .padding([3, 6])
+            .style(move |_| card_style(t));
+            band = band.push(tooltip(cell, tip, tooltip::Position::Top).gap(3.0));
         }
         let sum = if miss30 > 0 {
             format!("完成 {done30} · 漏 {miss30}")
@@ -359,34 +365,30 @@ pub(super) fn history_section<'a>(
     }
 
     let filter = if ctx.filter.is_empty() { "all" } else { ctx.filter };
-    let mut chips = row![
-        button(text(format!("全部 {}", ctx.history.len())).size(body_px(10.5, u)))
-            .on_press(Msg::SetCheckinFilter("all".into()))
-            .style(theme::btn_tone(
-                t,
-                if filter == "all" {
-                    theme::BtnTone::Chip(true)
-                } else {
-                    theme::BtnTone::Quiet
-                },
-            ))
-            .padding([2, 7]),
-    ]
-    .spacing(4);
+    let mut all_chips: Vec<(String, String)> =
+        vec![("all".into(), format!("全部 {}", ctx.history.len()))];
     for def in CHECKINS {
-        chips = chips.push(
-            button(text(def.name).size(body_px(10.5, u)))
-                .on_press(Msg::SetCheckinFilter(def.id.to_string()))
-                .style(theme::btn_tone(
-                    t,
-                    if filter == def.id {
-                        theme::BtnTone::Chip(true)
-                    } else {
-                        theme::BtnTone::Quiet
-                    },
-                ))
-                .padding([2, 7]),
-        );
+        all_chips.push((def.id.to_string(), def.name.to_string()));
+    }
+    let mut chip_rows = column![].spacing(4);
+    for chunk in all_chips.chunks(4) {
+        let mut r = row![].spacing(4);
+        for (id, label) in chunk {
+            r = r.push(
+                button(text(label.clone()).size(body_px(10.5, u)))
+                    .on_press(Msg::SetCheckinFilter(id.clone()))
+                    .style(theme::btn_tone(
+                        t,
+                        if filter == id.as_str() {
+                            theme::BtnTone::Chip(true)
+                        } else {
+                            theme::BtnTone::Quiet
+                        },
+                    ))
+                    .padding([2, 7]),
+            );
+        }
+        chip_rows = chip_rows.push(r);
     }
 
     let filtered: Vec<&(String, CheckinRow)> = ctx
@@ -394,12 +396,36 @@ pub(super) fn history_section<'a>(
         .iter()
         .filter(|(ch, _)| filter == "all" || ch == filter)
         .collect();
-    let mut table = column![chips].spacing(4);
+    let limit = ctx.hist_limit.max(20).min(120);
+    let mut table = column![chip_rows].spacing(4);
     if filtered.is_empty() {
         table = table.push(text("当前筛选下没有流水").size(body_px(11.0, u)).color(t.tx3));
     }
-    for (ch, r) in filtered.iter().take(120) {
+    for (ch, r) in filtered.iter().take(limit) {
         let detail_txt = r.detail.as_deref().unwrap_or("").trim();
+        let truncated = detail_txt.chars().count() > 24;
+        let detail_node: Element<'a, Msg> = if truncated {
+            let tip = container(text(detail_txt).size(body_px(10.0, u)).color(t.tx))
+                .padding([4, 7])
+                .max_width(320.0)
+                .style(move |_| card_style(t));
+            tooltip(
+                text(crate::ui::fmt::ellipsis(detail_txt, 24))
+                    .size(body_px(10.0, u))
+                    .color(t.tx4)
+                    .width(Length::Fill),
+                tip,
+                tooltip::Position::Top,
+            )
+            .gap(4.0)
+            .into()
+        } else {
+            text(detail_txt)
+                .size(body_px(10.0, u))
+                .color(t.tx4)
+                .width(Length::Fill)
+                .into()
+        };
         table = table.push(
             row![
                 text(format!("{} {}", r.day, crate::ui::fmt::local_hhmm(r.ts)))
@@ -422,20 +448,25 @@ pub(super) fn history_section<'a>(
                 .size(body_px(10.0, u))
                 .color(t.tx2)
                 .width(Length::Fixed(38.0)),
-                text(crate::ui::fmt::ellipsis(detail_txt, 24))
-                    .size(body_px(10.0, u))
-                    .color(t.tx4)
-                    .width(Length::Fill),
+                detail_node,
             ]
             .spacing(4)
             .align_y(Alignment::Center),
         );
     }
-    if filtered.len() > 120 {
+    if filtered.len() > limit {
+        let remain = filtered.len() - limit;
         table = table.push(
-            text(format!("只显示最近 120 条（共 {} 条）", filtered.len()))
-                .size(body_px(10.0, u))
-                .color(t.tx4),
+            row![
+                button(text(format!("加载更多（剩余 {remain} 条）")).size(body_px(10.5, u)))
+                    .on_press(Msg::Manage(
+                        crate::ui::manage::ManageUiMsg::CheckinLoadMoreHistory,
+                    ))
+                    .style(theme::btn_tone(t, theme::BtnTone::Quiet))
+                    .padding([3, 9]),
+                Space::with_width(Length::Fill),
+            ]
+            .align_y(Alignment::Center),
         );
     }
 

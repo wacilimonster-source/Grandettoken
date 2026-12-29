@@ -257,11 +257,6 @@ pub fn notes_section<'a>(
             t.tx3,
         ));
     }
-    if !c.valid && !c.stale && c.has_key {
-        if let Some(err) = &c.error {
-            notes.push((format!("取数失败：{err}"), t.bad));
-        }
-    }
     let _ = now;
     if notes.is_empty() {
         return Space::with_height(0).into();

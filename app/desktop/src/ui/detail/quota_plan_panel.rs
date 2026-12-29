@@ -118,9 +118,18 @@ pub fn panel<'a>(ctx: &DetailCtx<'a>) -> Element<'a, Msg> {
 
     if is_codex {
         col = col.push(
-            text("在重置顾问中填写或清除订阅到期日")
-                .size(body_px(10.0, u))
-                .color(t.tx4),
+            row![
+                text("订阅到期日同步自重置顾问")
+                    .size(body_px(10.0, u))
+                    .color(t.tx4)
+                    .width(Length::Fill),
+                button(text("去编辑 ↗").size(body_px(10.0, u)).color(t.ac))
+                    .on_press(Msg::Detail(DetailMsg::BeginSubEndEdit))
+                    .style(text_btn(t))
+                    .padding([1, 5]),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
         );
     }
 
@@ -145,7 +154,21 @@ pub fn panel<'a>(ctx: &DetailCtx<'a>) -> Element<'a, Msg> {
     }
 
     if state.plan_open {
-        col = col.push(form_section(ctx, is_gemini, show_short_input));
+        let (auto_rate, auto_short) = super::quota_pace::pace(
+            &account
+                .observation
+                .as_ref()
+                .map(|o| o.history.clone())
+                .unwrap_or_default(),
+            ctx.now,
+        );
+        col = col.push(form_section(
+            ctx,
+            is_gemini,
+            show_short_input,
+            auto_rate,
+            auto_short,
+        ));
     }
 
     container(col)
@@ -159,21 +182,31 @@ fn form_section<'a>(
     ctx: &DetailCtx<'a>,
     is_gemini: bool,
     show_short_input: bool,
+    auto_rate: Option<f64>,
+    auto_short: Option<f64>,
 ) -> Element<'a, Msg> {
     let t = ctx.t;
     let u = ctx.u;
     let draft = &ctx.state.plan_draft;
+    let rate_hint = auto_rate
+        .map(|v| format!("自动约 {v:.1}"))
+        .unwrap_or_else(|| "自动估算".into());
+    let short_hint = auto_short
+        .map(|v| format!("自动约 {v:.0}"))
+        .unwrap_or_else(|| "自动估算".into());
     let mut col = column![].spacing(4);
     col = col.push(
         row![
             label(ctx, "每天开始"),
             iced::widget::text_input("09:00", &draft.start)
                 .on_input(|v| Msg::Detail(DetailMsg::PlanStart(v)))
+                .on_submit(Msg::Detail(DetailMsg::SavePlan))
                 .width(Length::Fixed(px(64.0, u)))
                 .style(theme::input_style(t)),
             label(ctx, "结束"),
             iced::widget::text_input("19:00", &draft.end)
                 .on_input(|v| Msg::Detail(DetailMsg::PlanEnd(v)))
+                .on_submit(Msg::Detail(DetailMsg::SavePlan))
                 .width(Length::Fixed(px(64.0, u)))
                 .style(theme::input_style(t)),
         ]
@@ -183,9 +216,10 @@ fn form_section<'a>(
     col = col.push(
         row![
             label(ctx, "每在线小时用量（主窗百分点）"),
-            iced::widget::text_input("自动估算", &draft.rate)
+            iced::widget::text_input(&rate_hint, &draft.rate)
                 .on_input(|v| Msg::Detail(DetailMsg::PlanRate(v)))
-                .width(Length::Fixed(px(72.0, u)))
+                .on_submit(Msg::Detail(DetailMsg::SavePlan))
+                .width(Length::Fixed(px(86.0, u)))
                 .style(theme::input_style(t)),
         ]
         .spacing(4)
@@ -194,10 +228,11 @@ fn form_section<'a>(
     if show_short_input {
         col = col.push(
             row![
-                label(ctx, "满 5 小时窗相当于主窗多少百分点"),
-                iced::widget::text_input("自动估算", &draft.short_capacity)
+                label(ctx, "满 5 小时窗相当于主窗百分点"),
+                iced::widget::text_input(&short_hint, &draft.short_capacity)
                     .on_input(|v| Msg::Detail(DetailMsg::PlanShortCapacity(v)))
-                    .width(Length::Fixed(px(68.0, u)))
+                    .on_submit(Msg::Detail(DetailMsg::SavePlan))
+                    .width(Length::Fixed(px(82.0, u)))
                     .style(theme::input_style(t)),
             ]
             .spacing(4)
@@ -208,16 +243,26 @@ fn form_section<'a>(
         col = col.push(
             row![
                 label(ctx, "订阅截止"),
-                iced::widget::text_input("YYYY-MM-DDTHH:MM", &draft.deadline)
+                iced::widget::text_input("YYYY-MM-DD 或 YYYY-MM-DD HH:MM", &draft.deadline)
                     .on_input(|v| Msg::Detail(DetailMsg::PlanDeadline(v)))
-                    .width(Length::Fixed(px(150.0, u)))
+                    .on_submit(Msg::Detail(DetailMsg::SavePlan))
+                    .width(Length::Fill)
                     .style(theme::input_style(t)),
-                button(text("已确认此账号只有周窗").size(body_px(10.0, u)).color(t.tx2))
-                    .on_press(Msg::Detail(DetailMsg::TogglePlanWeeklyOnly))
-                    .style(theme::chip_btn_style(t, draft.weekly_only))
-                    .padding([2, 7]),
             ]
             .spacing(4)
+            .align_y(Alignment::Center),
+        );
+        col = col.push(
+            row![
+                button(
+                    text("已确认此账号只有周窗")
+                        .size(body_px(10.0, u))
+                        .color(if draft.weekly_only { t.ac } else { t.tx2 }),
+                )
+                .on_press(Msg::Detail(DetailMsg::TogglePlanWeeklyOnly))
+                .style(theme::chip_btn_style(t, draft.weekly_only))
+                .padding([2, 8]),
+            ]
             .align_y(Alignment::Center),
         );
     }
@@ -232,7 +277,9 @@ fn form_section<'a>(
                 .style(theme::btn_style(t, false))
                 .padding([3, 8]),
             Space::with_width(Length::Fill),
-            text("按账号隔离").size(body_px(9.5, u)).color(t.tx4),
+            text("在线时段全局生效，其余按账号隔离")
+                .size(body_px(9.5, u))
+                .color(t.tx4),
         ]
         .spacing(4)
         .align_y(Alignment::Center),

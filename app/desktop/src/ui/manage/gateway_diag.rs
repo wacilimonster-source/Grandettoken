@@ -60,6 +60,7 @@ pub(crate) fn format_diag_meta(d: &GatewayDiagEntry) -> String {
     parts.join(" · ")
 }
 
+#[allow(dead_code)]
 pub(super) fn diag_card<'a>(t: Tokens, u: f32, entries: &'a [GatewayDiagEntry]) -> Element<'a, Msg> {
     let mut diag = column![
         row![

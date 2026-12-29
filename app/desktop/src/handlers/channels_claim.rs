@@ -91,12 +91,39 @@ impl DesktopApp {
             },
             None => if cur.min_interval_days > 0 { cur.min_interval_days } else { 14 },
         };
+        let date_update: Option<Option<i64>> = match self.channel_form.claim_date.get(&id) {
+            None => None,
+            Some(raw) => {
+                let s = raw.trim();
+                if s.is_empty() {
+                    Some(None)
+                } else {
+                    let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") else {
+                        self.toast("日期格式须为 YYYY-MM-DD", true);
+                        return Task::none();
+                    };
+                    let Some(dt) = date
+                        .and_hms_opt(0, 0, 0)
+                        .and_then(|ndt| Local.from_local_datetime(&ndt).earliest())
+                    else {
+                        self.toast("日期无效", true);
+                        return Task::none();
+                    };
+                    Some(Some(dt.timestamp()))
+                }
+            }
+        };
+        let now = tokenscope_core::fetch::now_ts();
         self.toast("申请制配置已保存", false);
         self.save_cfg_and_refresh(move |c| {
             let entry = c.claim_channels.entry(id).or_default();
             entry.enabled = true;
             entry.amount = amt;
             entry.min_interval_days = days;
+            if let Some(opt_ts) = date_update {
+                entry.manual_last_at = opt_ts;
+                entry.manual_set_at = opt_ts.map(|_| now);
+            }
         })
     }
 

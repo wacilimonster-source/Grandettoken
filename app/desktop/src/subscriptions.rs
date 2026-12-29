@@ -10,7 +10,6 @@ use tokenscope_runtime::AppRuntime;
 
 use crate::msg::{key_message, window_message, Msg};
 use crate::overlay_state::{PROMO_REFRESH_SEC, UPDATE_POLL_SEC};
-use crate::toast::TOAST_MS;
 use crate::tray::TrayAction;
 use crate::window_form::WindowForm;
 use crate::DesktopApp;
@@ -143,10 +142,11 @@ impl DesktopApp {
         }
         if let Some(toast) = &self.toast.current {
             let id = toast.id;
+            let wait_ms = toast.duration_ms();
             subs.push(Subscription::run_with_id(
                 ("gt-toast", id),
                 futures::stream::once(async move {
-                    tokio::time::sleep(Duration::from_millis(TOAST_MS)).await;
+                    tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                     Msg::ToastExpired(id)
                 }),
             ));
@@ -181,6 +181,16 @@ impl DesktopApp {
                 futures::stream::once(async move {
                     tokio::time::sleep(wait).await;
                     Msg::HideGatewaySecret(gen)
+                }),
+            ));
+        }
+        if self.gateway.whitelist_debounce_pending {
+            let gen = self.gateway.whitelist_debounce_gen;
+            subs.push(Subscription::run_with_id(
+                ("gt-gw-wl", gen),
+                futures::stream::once(async move {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    Msg::Manage(crate::ui::manage::ManageUiMsg::GatewayWhitelistFlush(gen))
                 }),
             ));
         }

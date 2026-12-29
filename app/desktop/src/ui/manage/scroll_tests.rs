@@ -3,7 +3,7 @@ use iced::widget::{scrollable::AbsoluteOffset, Space};
 use iced::{Length, Rectangle, Size, Vector};
 use iced_runtime::user_interface::{Cache, UserInterface};
 
-use super::{manage_scroll, ManageTab};
+use super::{manage_scroll, manage_scroll_key, ManageTab};
 use crate::theme::DARK;
 
 #[derive(Default)]
@@ -41,15 +41,57 @@ impl Operation for ScrollProbe {
 fn switching_pages_resets_scroll_immediately_but_same_page_refresh_does_not() {
     let mut renderer = crate::theme::test_renderer();
     let bounds = Size::new(480.0, 640.0);
-    let page = |tab| manage_scroll(DARK, tab, Space::with_height(Length::Fixed(1500.0)).into());
-    let mut ui = UserInterface::build(page(ManageTab::Channels), bounds, Cache::default(), &mut renderer);
-    let mut do_scroll = ScrollProbe { set_y: Some(260.0), ..ScrollProbe::default() };
+    let page = |tab, sub| {
+        manage_scroll(
+            DARK,
+            manage_scroll_key(tab, sub),
+            Space::with_height(Length::Fixed(1500.0)).into(),
+        )
+    };
+    let mut ui = UserInterface::build(
+        page(ManageTab::Channels, 0),
+        bounds,
+        Cache::default(),
+        &mut renderer,
+    );
+    let mut do_scroll = ScrollProbe {
+        set_y: Some(260.0),
+        ..ScrollProbe::default()
+    };
     ui.operate(&renderer, &mut do_scroll);
 
-    for (tab, expected) in [(ManageTab::Channels, 260.0), (ManageTab::Display, 0.0), (ManageTab::Channels, 0.0)] {
-        ui = UserInterface::build(page(tab), bounds, ui.into_cache(), &mut renderer);
+    for (tab, sub, expected) in [
+        (ManageTab::Channels, 0, 260.0),
+        (ManageTab::Display, 0, 0.0),
+        (ManageTab::Channels, 0, 0.0),
+    ] {
+        ui = UserInterface::build(page(tab, sub), bounds, ui.into_cache(), &mut renderer);
         let mut offset = ScrollProbe::default();
         ui.operate(&renderer, &mut offset);
-        assert_eq!(offset.observed_y, Some(expected), "{tab:?}");
+        assert_eq!(offset.observed_y, Some(expected), "{tab:?}/{sub}");
     }
+
+    // 网关 3 个子页切换也须立即归零，不串偏移。
+    ui = UserInterface::build(
+        page(ManageTab::Gateway, 0),
+        bounds,
+        ui.into_cache(),
+        &mut renderer,
+    );
+    ui.operate(
+        &renderer,
+        &mut ScrollProbe {
+            set_y: Some(180.0),
+            ..ScrollProbe::default()
+        },
+    );
+    ui = UserInterface::build(
+        page(ManageTab::Gateway, 1),
+        bounds,
+        ui.into_cache(),
+        &mut renderer,
+    );
+    let mut offset = ScrollProbe::default();
+    ui.operate(&renderer, &mut offset);
+    assert_eq!(offset.observed_y, Some(0.0), "网关子页切换须归顶");
 }

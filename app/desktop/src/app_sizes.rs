@@ -56,6 +56,41 @@ impl DesktopApp {
             peek_h,
         )
     }
+
+    /// 拖动停稳后仅在工作区变化（例如跨屏/DPI 变动）导致尺寸需要调整时才发 `ResizeTo`，
+    /// 同屏连续拖动不触发无谓 resize 与 1500ms `self_move_until` 屏蔽期。
+    pub fn fit_if_needed(&self) -> iced::Task<crate::Msg> {
+        if self.win.docked.is_some() && !self.win.dock_open {
+            return iced::Task::none();
+        }
+        let size = self.form_logical_size();
+        let min_height = self.win.min_logical_height();
+        iced::window::get_latest().and_then(move |id| {
+            iced::window::run_with_handle(id, move |handle| {
+                if let raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw() {
+                    let hwnd = w.hwnd.get();
+                    let (tw, th) =
+                        crate::win32::clamp_logical_size(hwnd, size.width, size.height, min_height);
+                    if let (Some((_, _, cw, ch)), Some(area)) =
+                        (crate::win32::window_rect(hwnd), crate::win32::work_area(hwnd))
+                    {
+                        let ew = (tw * area.scale).round() as i32;
+                        let eh = (th * area.scale).round() as i32;
+                        if (cw - ew).abs() <= 1 && (ch - eh).abs() <= 1 {
+                            return None;
+                        }
+                    }
+                    Some((tw, th))
+                } else {
+                    None
+                }
+            })
+            .map(|res| match res {
+                Some((w, h)) => crate::Msg::ResizeTo(w, h),
+                None => crate::Msg::Noop,
+            })
+        })
+    }
 }
 
 /// 视图刷新节拍（毫秒）：只给真正有时效元素的形态用短周期，静置态不重建整棵树。

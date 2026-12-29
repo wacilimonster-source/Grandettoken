@@ -7,35 +7,19 @@ use std::sync::Arc;
 use iced::Task;
 
 use super::gateway_helpers::{apply_field_prefill, form_allowed_models, format_probe_result};
-use crate::gateway_state::GatewayField;
 use crate::{DesktopApp, Msg};
 
 impl DesktopApp {
     pub(super) fn update_part4(&mut self, msg: Msg) -> Result<Task<Msg>, Msg> {
         Ok(match msg {
             Msg::GatewayField(field, value) => {
-                let to_test = field == GatewayField::TestChannel;
                 self.gateway.set_field(field, value);
                 apply_field_prefill(&mut self.gateway, field, &self.vault_items);
-                if to_test {
-                    self.gateway.tab = 2;
-                    self.gateway.test_model = self
-                        .gateway
-                        .channel_models()
-                        .first()
-                        .cloned()
-                        .unwrap_or_default();
-                    return Ok(Task::batch([self.load_gateway(), self.load_gateway_diag()]));
-                }
                 Task::none()
             }
             Msg::GatewayPickModel(cid, model) => {
                 self.gateway.test_channel = cid;
                 self.gateway.test_model = model;
-                if self.gateway.tab == 0 {
-                    self.gateway.tab = 2;
-                    return Ok(Task::batch([self.load_gateway(), self.load_gateway_diag()]));
-                }
                 Task::none()
             }
             Msg::GatewayPort(v) => {
@@ -215,10 +199,8 @@ impl DesktopApp {
                         .iter()
                         .find(|c| c.channel_id == cid)
                         .map(|c| {
-                            (
-                                tokenscope_core::gateway::all_channel_models(c),
-                                c.allowed_models.clone(),
-                            )
+                            let eff = self.gateway.effective_allowed(c).map(|v| v.to_vec());
+                            (tokenscope_core::gateway::all_channel_models(c), eff)
                         })
                 }) else {
                     return Ok(Task::none());
@@ -234,11 +216,13 @@ impl DesktopApp {
                 } else {
                     Some(next)
                 };
-                self.gateway_channel_whitelist_save(cid, allowed)
+                self.gateway_queue_whitelist(cid, allowed);
+                Task::none()
             }
             Msg::GatewayChannelWhitelistAll(cid, select_all) => {
                 let allowed = if select_all { None } else { Some(Vec::new()) };
-                self.gateway_channel_whitelist_save(cid, allowed)
+                self.gateway_queue_whitelist(cid, allowed);
+                Task::none()
             }
             Msg::GatewayAskUnpublish(id) => {
                 self.gateway.unpublish_confirm = Some(id);
@@ -340,10 +324,10 @@ impl DesktopApp {
                 }
                 Task::none()
             }
-            Msg::GatewayUsage => self.load_gateway_usage(),
+            Msg::GatewayUsage => Task::batch([self.load_gateway_usage(), self.load_gateway_diag()]),
             Msg::GatewayUsageDays(days) => {
                 self.gateway.usage_days = days;
-                self.load_gateway_usage()
+                Task::batch([self.load_gateway_usage(), self.load_gateway_diag()])
             }
             Msg::GatewayUsageFilter(only_errors) => {
                 self.gateway.usage_only_errors = only_errors;

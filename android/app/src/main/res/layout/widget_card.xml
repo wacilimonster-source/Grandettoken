@@ -44,14 +44,14 @@
 
             <TextView
                 android:id="@+id/card_refresh"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="@drawable/widget_refresh_bg"
                 android:gravity="center"
                 android:includeFontPadding="false"
                 android:text="↻"
                 android:textColor="#AFB8BB"
-                android:textSize="17sp" />
+                android:textSize="18sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -119,7 +119,7 @@
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#B4C1BB"
+                            android:textColor="#AFB8BB"
                             android:textSize="13sp" />
 
                         <TextView
@@ -128,13 +128,13 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="3dp"
                             android:includeFontPadding="false"
-                            android:textColor="#EDBB77"
+                            android:textColor="#EDC185"
                             android:textSize="11sp"
                             android:visibility="gone" />
                     </LinearLayout>
 
                     <LinearLayout
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="horizontal"
                         android:gravity="center_vertical"
@@ -142,12 +142,16 @@
 
                         <TextView
                             android:id="@+id/card_value_0"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="13sp"
+                            android:autoSizeMaxTextSize="20sp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#F0F2F4"
+                            android:textColor="#F0F2ED"
                             android:textSize="20sp"
                             android:textStyle="bold" />
 
@@ -163,7 +167,7 @@
                             android:paddingTop="1dp"
                             android:paddingBottom="1dp"
                             android:maxLines="1"
-                            android:textColor="#AEBEFF"
+                            android:textColor="#D3E6A3"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
@@ -227,7 +231,7 @@
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#B4C1BB"
+                            android:textColor="#AFB8BB"
                             android:textSize="13sp" />
 
                         <TextView
@@ -236,13 +240,13 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="3dp"
                             android:includeFontPadding="false"
-                            android:textColor="#EDBB77"
+                            android:textColor="#EDC185"
                             android:textSize="11sp"
                             android:visibility="gone" />
                     </LinearLayout>
 
                     <LinearLayout
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="horizontal"
                         android:gravity="center_vertical"
@@ -250,12 +254,16 @@
 
                         <TextView
                             android:id="@+id/card_value_1"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="13sp"
+                            android:autoSizeMaxTextSize="20sp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#F0F2F4"
+                            android:textColor="#F0F2ED"
                             android:textSize="20sp"
                             android:textStyle="bold" />
 
@@ -271,7 +279,7 @@
                             android:paddingTop="1dp"
                             android:paddingBottom="1dp"
                             android:maxLines="1"
-                            android:textColor="#AEBEFF"
+                            android:textColor="#D3E6A3"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
@@ -345,7 +353,7 @@
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#B4C1BB"
+                            android:textColor="#AFB8BB"
                             android:textSize="13sp" />
 
                         <TextView
@@ -354,13 +362,13 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="3dp"
                             android:includeFontPadding="false"
-                            android:textColor="#EDBB77"
+                            android:textColor="#EDC185"
                             android:textSize="11sp"
                             android:visibility="gone" />
                     </LinearLayout>
 
                     <LinearLayout
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="horizontal"
                         android:gravity="center_vertical"
@@ -368,12 +376,16 @@
 
                         <TextView
                             android:id="@+id/card_value_2"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="13sp"
+                            android:autoSizeMaxTextSize="20sp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#F0F2F4"
+                            android:textColor="#F0F2ED"
                             android:textSize="20sp"
                             android:textStyle="bold" />
 
@@ -389,7 +401,7 @@
                             android:paddingTop="1dp"
                             android:paddingBottom="1dp"
                             android:maxLines="1"
-                            android:textColor="#AEBEFF"
+                            android:textColor="#D3E6A3"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
@@ -453,7 +465,7 @@
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#B4C1BB"
+                            android:textColor="#AFB8BB"
                             android:textSize="13sp" />
 
                         <TextView
@@ -462,13 +474,13 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="3dp"
                             android:includeFontPadding="false"
-                            android:textColor="#EDBB77"
+                            android:textColor="#EDC185"
                             android:textSize="11sp"
                             android:visibility="gone" />
                     </LinearLayout>
 
                     <LinearLayout
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="horizontal"
                         android:gravity="center_vertical"
@@ -476,12 +488,16 @@
 
                         <TextView
                             android:id="@+id/card_value_3"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="13sp"
+                            android:autoSizeMaxTextSize="20sp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:textColor="#F0F2F4"
+                            android:textColor="#F0F2ED"
                             android:textSize="20sp"
                             android:textStyle="bold" />
 
@@ -497,7 +513,7 @@
                             android:paddingTop="1dp"
                             android:paddingBottom="1dp"
                             android:maxLines="1"
-                            android:textColor="#AEBEFF"
+                            android:textColor="#D3E6A3"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
@@ -518,7 +534,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:includeFontPadding="false"
-                android:textColor="#A2B2AA"
+                android:textColor="#97A2A7"
                 android:textSize="12sp" />
 
             <TextView
@@ -526,7 +542,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
-                android:textColor="#A2B2AA"
+                android:textColor="#97A2A7"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>

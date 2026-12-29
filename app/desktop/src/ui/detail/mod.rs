@@ -54,6 +54,16 @@ pub(crate) fn model_source(id: &str) -> bool {
     matches!(id, "4sapi" | "opencode-go" | "hapi" | "deepseek") || id.starts_with("custom-")
 }
 
+/// 渠道 ID 折叠为 16 位页键，切换详情渠道时立即归顶。
+pub(crate) fn detail_scroll_key(id: &str) -> u16 {
+    let mut h: u32 = 2_166_136_261;
+    for b in id.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(16_777_619);
+    }
+    ((h >> 16) ^ (h & 0xffff)) as u16
+}
+
 pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
     let t = ctx.t;
     let u = ctx.u;
@@ -61,6 +71,10 @@ pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
     let mut body = column![].spacing(8);
     body = body.push(chrome::hero(t, u, c, ctx.cfg.show_used));
     body = body.push(chrome::caption(t, u, c));
+    body = body.push(chrome::error_banner(t, u, c));
+    if let Some(probe) = &ctx.state.probe {
+        body = body.push(ledger::probe_section(t, u, probe));
+    }
 
     if c.id == "google-cloud" {
         body = body.push(google_cloud::view(t, u, c, ctx.state.gc_busy, ctx.now));
@@ -74,19 +88,20 @@ pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
     } else {
         match c.kind {
             Kind::Points => {
-                body = body.push(expiry::points_section(t, u, c, ctx.state, ctx.now));
                 body = body.push(expiry::qoder_login_bar(
                     t,
                     u,
                     c,
                     ctx.state.qoder_logging,
                 ));
+                body = body.push(expiry::points_section(t, u, c, ctx.state, ctx.now));
                 body = body.push(grants::grants_section(
                     t,
                     u,
                     c,
                     &ctx.state.grants_state,
                     &ctx.state.grants,
+                    ctx.state.grants_all,
                     ctx.now,
                 ));
             }
@@ -143,38 +158,30 @@ pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
         ));
         body = body.push(usage::notes_section(t, u, c, ctx.now));
         body = body.push(antigravity::snapshot_notice(t, u, c, ctx.now));
-        if model_source(&c.id) {
-            let label = match ctx.model_counts.get(&c.id) {
-                Some(n) => format!("模型与端点 · {n} 个可用"),
-                None => "模型与端点".into(),
-            };
-            body = body.push(
-                row![
-                    Space::with_width(Length::Fill),
-                    button(text(label).size(body_px(11.0, u)).color(t.tx2))
-                        .on_press(Msg::OpenVaultForChannel(c.id.clone()))
-                        .style(theme::btn_style(t, false))
-                        .padding([4, 9]),
-                ]
-                .align_y(Alignment::Center),
-            );
-        }
-    }
-    if let Some(probe) = &ctx.state.probe {
-        body = body.push(ledger::probe_section(t, u, probe));
     }
 
+    let is_gc = c.id == "google-cloud";
+    let refresh_busy = if is_gc {
+        ctx.state.gc_busy || ctx.refreshing
+    } else {
+        ctx.refreshing
+    };
+    let refresh_msg = if is_gc {
+        Msg::GoogleCloudRefresh
+    } else {
+        Msg::RefreshNow
+    };
     let mut actions = row![button(
-        text(chrome::refresh_button_label(c, ctx.refreshing))
+        text(chrome::refresh_button_label(c, refresh_busy))
             .size(body_px(11.0, u))
-            .color(if ctx.refreshing { t.tx4 } else { t.tx2 }),
+            .color(if refresh_busy { t.tx4 } else { t.tx2 }),
     )
-    .on_press_maybe((!ctx.refreshing).then_some(Msg::RefreshNow))
+    .on_press_maybe((!refresh_busy).then_some(refresh_msg))
     .style(theme::btn_style(t, false))
     .padding([4, 9])]
     .spacing(5)
     .align_y(Alignment::Center);
-    if c.has_key && c.id != "google-cloud" && !antigravity::is_antigravity(&c.id) {
+    if c.has_key && !is_gc && !antigravity::is_antigravity(&c.id) {
         actions = actions.push(
             button(
                 text(if ctx.state.probing { "测试中…" } else { "测试连接" })
@@ -186,6 +193,18 @@ pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
             )
             .style(text_btn(t))
             .padding([4, 7]),
+        );
+    }
+    if c.has_key && model_source(&c.id) {
+        let label = match ctx.model_counts.get(&c.id) {
+            Some(n) => format!("模型 · {n}"),
+            None => "模型与端点".into(),
+        };
+        actions = actions.push(
+            button(text(label).size(body_px(10.5, u)).color(t.tx2))
+                .on_press(Msg::OpenVaultForChannel(c.id.clone()))
+                .style(text_btn(t))
+                .padding([4, 7]),
         );
     }
     actions = actions.push(Space::with_width(Length::Fill));
@@ -207,7 +226,7 @@ pub fn sheet<'a>(ctx: DetailCtx<'a>) -> Element<'a, Msg> {
     let sheet = container(
         column![
             chrome::header_layer(t, u, c),
-            crate::ui::smooth_scroll::vscroll(t, body),
+            crate::ui::smooth_scroll::vscroll_page(t, detail_scroll_key(&c.id), body),
             chrome::actions_layer(t, u, actions.into()),
         ]
         .width(Length::Fill)

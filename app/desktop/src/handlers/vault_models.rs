@@ -59,23 +59,22 @@ impl DesktopApp {
         }
     }
 
-    /// 点击卡片上的「模型」按钮：未展开时展开并加载可用模型，已展开时收起卡片。
+    /// 点击卡片上的「模型」按钮：未展开时展开并加载模型；已展开时收起并清理明文与内联详情。
     pub fn open_vault_card_models(&mut self, vault_id: String) -> Task<Msg> {
         let already_open = self.vault_form.open_ids.contains(&vault_id);
+        self.conceal_vault_secret();
+        if self
+            .vault_models
+            .detail
+            .as_ref()
+            .is_some_and(|(vid, _)| vid == &vault_id)
+        {
+            self.vault_models.detail = None;
+        }
         if already_open {
-            self.conceal_vault_secret();
             self.vault_form.open_ids.remove(&vault_id);
-            if self
-                .vault_models
-                .detail
-                .as_ref()
-                .is_some_and(|(vid, _)| vid == &vault_id)
-            {
-                self.vault_models.detail = None;
-            }
             return Task::none();
         }
-        self.conceal_vault_secret();
         self.vault_form.open_ids.clear();
         self.vault_form.open_ids.insert(vault_id.clone());
         if self.vault_models.catalog(&vault_id).is_some() {
@@ -85,10 +84,34 @@ impl DesktopApp {
         }
     }
 
+    /// 展开卡片时若该密钥有可用端点/手动模型且尚未缓存模型，自动拉取一次。
+    pub fn auto_load_vault_models_if_ready(&mut self, vault_id: &str) -> Task<Msg> {
+        if self.vault_models.catalog(vault_id).is_some()
+            || self.vault_form.unavailable_defaults.contains(vault_id)
+        {
+            return Task::none();
+        }
+        let ready = self.vault_items.iter().find(|i| i.id == vault_id).is_some_and(|i| {
+            tokenscope_core::vault_models::effective_base_url(i).is_some()
+                || !i.manual_models.trim().is_empty()
+        });
+        if ready {
+            self.load_vault_models(vault_id.to_string(), false)
+        } else {
+            Task::none()
+        }
+    }
+
     /// 首页渠道详情点击「模型与端点」：切到密钥箱，等快照就绪后自动展开该渠道对应的密钥卡。
     pub fn open_vault_for_channel(&mut self, channel_id: String) -> Task<Msg> {
+        let prev_detail = self.detail_id.clone();
+        let task = self.update(Msg::OpenManageTab(ManageTab::Vault));
+        // OpenManageTab 内部会清理离开旧页签时的 pending_channel，因此先切换页签再写入本次深链意图。
         self.vault_models.pending_channel = Some(channel_id);
-        self.update(Msg::OpenManageTab(ManageTab::Vault))
+        if let Some(did) = prev_detail {
+            self.manage_return = crate::handlers::ManageReturn::Detail(did);
+        }
+        task
     }
 
     /// 在 `VaultLoaded` 后尝试消费 `pending_channel`，定位渠道引用条目或默认只读条目并展开模型。
@@ -96,6 +119,9 @@ impl DesktopApp {
         let Some(channel_id) = self.vault_models.pending_channel.take() else {
             return Task::none();
         };
+        if !(self.win.manage_open && self.manage_tab == ManageTab::Vault) {
+            return Task::none();
+        }
         // 优先找渠道反向引用的自建密钥条目，其次找该渠道的默认只读投影条目。
         let linked = self
             .vault_form
@@ -117,7 +143,18 @@ impl DesktopApp {
         self.conceal_vault_secret();
         self.vault_form.open_ids.clear();
         self.vault_form.open_ids.insert(target.clone());
-        self.load_vault_models(target, false)
+        let load = self.load_vault_models(target.clone(), false);
+        if let Some(pos) = self.vault_items.iter().position(|i| i.id == target) {
+            if pos > 0 && self.vault_items.len() > 1 {
+                let y = (pos as f32 / (self.vault_items.len() - 1) as f32).clamp(0.0, 1.0);
+                let scroll = iced::widget::scrollable::snap_to(
+                    crate::ui::manage::manage_scroll_id(),
+                    iced::widget::scrollable::RelativeOffset { x: 0.0, y },
+                );
+                return Task::batch([load, scroll]);
+            }
+        }
+        load
     }
 
     /// 后端现读密文并复制「接入三件套」（协议 / 接入地址 / 完整端点 / 模型名 / API Key）。

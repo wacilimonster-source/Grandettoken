@@ -23,6 +23,7 @@ use crate::Msg;
 #[derive(Debug, Clone, Default)]
 pub struct VaultFormState {
     pub form_open: bool,
+    pub more_presets_open: bool,
     pub probe_open: bool,
     pub help_open: bool,
     pub editor_rev: u64,
@@ -164,20 +165,17 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: VaultCtx<'a>) -> Element<'a, Msg> {
         );
     }
 
-    if f.form_open || f.editing.is_some() {
+    // 顶部表单仅用于「+ 新增」；编辑已有密钥直接内嵌在目标卡片内。
+    if f.form_open && f.editing.is_none() {
         col = col.push(editor_form(t, u, f));
     }
 
     if let Some((id, referrers, gw_refs)) = ctx.delete_pending {
-        col = col.push(delete_confirm_bar(
-            t,
-            u,
-            id,
-            referrers,
-            gw_refs,
-            ctx.items,
-            ctx.channels,
-        ));
+        if !filtered.iter().any(|i| i.id == *id) {
+            col = col.push(delete_confirm_bar(
+                t, u, id, referrers, gw_refs, ctx.items, ctx.channels,
+            ));
+        }
     }
 
     if filtered.is_empty() && f.load_error.is_none() {
@@ -299,9 +297,11 @@ fn vault_card<'a>(
     let ep_str = effective_base_url(item).unwrap_or_else(|| item.api_endpoint.trim().to_string());
     let has_endpoint = !ep_str.is_empty();
     let can_models = !unavailable && (has_endpoint || !item.manual_models.trim().is_empty());
-    let model_btn_lbl = match ctx.vault_models.model_count(&item.id) {
-        Some(n) => format!("模型 ({n})"),
-        None => "模型".into(),
+    let (model_btn_lbl, model_btn_msg) = match (open, ctx.vault_models.model_count(&item.id)) {
+        (true, Some(n)) => (format!("刷新 ({n})"), Msg::VaultModelsLoad { vault_id: item.id.clone(), force: true }),
+        (true, None) => ("刷新模型".into(), Msg::VaultModelsLoad { vault_id: item.id.clone(), force: true }),
+        (false, Some(n)) => (format!("模型 ({n})"), Msg::VaultOpenModels(item.id.clone())),
+        (false, None) => ("模型".into(), Msg::VaultOpenModels(item.id.clone())),
     };
 
     let summary_row = row![
@@ -326,7 +326,7 @@ fn vault_card<'a>(
             .style(theme::btn_tone(t, theme::BtnTone::Quiet))
             .padding([3, 7]),
         button(text(model_btn_lbl).size(body_px(10.5, u)))
-            .on_press_maybe(can_models.then(|| Msg::VaultOpenModels(item.id.clone())))
+            .on_press_maybe(can_models.then_some(model_btn_msg))
             .style(theme::btn_tone(
                 t,
                 if open { theme::BtnTone::Chip(true) } else { theme::BtnTone::Quiet },
@@ -337,6 +337,23 @@ fn vault_card<'a>(
     .align_y(Alignment::Center);
 
     let mut card = column![head, summary_row].spacing(6);
+
+    if let Some((del_id, referrers, gw_refs)) = ctx.delete_pending {
+        if del_id == &item.id {
+            card = card.push(delete_confirm_bar(
+                t, u, del_id, referrers, gw_refs, ctx.items, ctx.channels,
+            ));
+        }
+    }
+    if f.editing.as_deref() == Some(item.id.as_str()) {
+        card = card.push(editor_form(t, u, f));
+    } else if !open {
+        if let Some(preview) =
+            super::vault_search_preview::search_model_previews(t, u, item, q_lower, ctx.vault_models)
+        {
+            card = card.push(preview);
+        }
+    }
 
     if open {
         if is_default {
@@ -395,13 +412,6 @@ fn vault_card<'a>(
             );
             card = card.push(gw_row);
         }
-        if !item.note.is_empty() {
-            card = card.push(
-                text(format!("备注：{}", item.note))
-                    .size(body_px(10.5, u))
-                    .color(t.tx3),
-            );
-        }
         card = card.push(
             text(format!(
                 "创建 {} · 更新 {}",
@@ -448,32 +458,19 @@ fn vault_card<'a>(
 
         if let Some(key) = plain {
             card = card.push(
-                container(
-                    text(format!("明文（8 秒后自动隐藏）：{key}"))
-                        .size(body_px(10.5, u))
-                        .color(t.warn),
-                )
-                .padding([5, 8])
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(t.warn_bg.into()),
-                    border: Border { color: t.warn, width: 1.0, radius: 6.0.into() },
-                    ..Default::default()
-                }),
+                container(text(format!("明文（8 秒后自动隐藏）：{key}")).size(body_px(10.5, u)).color(t.warn))
+                    .padding([5, 8])
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(t.warn_bg.into()),
+                        border: Border { color: t.warn, width: 1.0, radius: 6.0.into() },
+                        ..Default::default()
+                    }),
             );
         }
 
         // 下半段：当前密钥可用模型目录与一键复制
-        card = card.push(models_section(
-            t,
-            u,
-            item,
-            unavailable,
-            ctx.query,
-            ctx.vault_models,
-            ctx.gateway,
-            plain,
-        ));
+        card = card.push(models_section(t, u, item, unavailable, ctx.query, ctx.vault_models, ctx.gateway, plain));
     }
 
     container(card)

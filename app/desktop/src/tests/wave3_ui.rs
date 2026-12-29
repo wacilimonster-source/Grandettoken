@@ -342,6 +342,7 @@ fn channel_order_subtitle_probe_and_vault_sorting_render_cleanly() {
             channels: &channels_list,
             form: &ch_form,
             vault_items: &items,
+            vault_default_channels: &HashMap::new(),
             ag_names: &HashMap::new(),
             ag_path: "",
             gc_busy: false,
@@ -365,6 +366,7 @@ fn channel_order_subtitle_probe_and_vault_sorting_render_cleanly() {
             act_open: true,
             hist_open: true,
             cfg_open: true,
+            hist_limit: 20,
         },
     );
     let mut vform = VaultFormState::default();

@@ -9,9 +9,10 @@ use super::{hexa, mix, Tokens};
 pub fn text_btn(t: Tokens) -> impl Fn(&iced::Theme, Status) -> button::Style {
     move |_, status| {
         let (bg, color) = match status {
+            Status::Disabled => (None, mix(t.tx4, t.bg2, 0.30)),
             Status::Hovered => (Some(t.hover.into()), t.tx),
             Status::Pressed => (Some(t.press.into()), t.tx),
-            _ => (None, t.tx2),
+            Status::Active => (None, t.tx2),
         };
         button::Style {
             background: bg,
@@ -26,13 +27,23 @@ pub fn text_btn(t: Tokens) -> impl Fn(&iced::Theme, Status) -> button::Style {
     }
 }
 
-/// 同上但可标记选中态（原版 `.tb.on` / `.ib.on`：实心强调色）。
+/// 同上但可标记选中态（原版 `.tb.on` / `.ib.on`：实心强调色，含悬停/按压反馈）。
 pub fn text_btn_on(t: Tokens, on: bool) -> impl Fn(&iced::Theme, Status) -> button::Style {
     move |theme, status| {
         if on {
             let mut s = text_btn(t)(theme, status);
-            s.background = Some(t.ac.into());
-            s.text_color = t.btn_text;
+            let bg = match status {
+                Status::Disabled => t.bg2,
+                Status::Hovered => mix(t.ac, t.tx, 0.12),
+                Status::Pressed => mix(t.ac, t.bg, 0.18),
+                Status::Active => t.ac,
+            };
+            s.background = Some(bg.into());
+            s.text_color = if status == Status::Disabled {
+                mix(t.tx4, t.bg2, 0.30)
+            } else {
+                t.btn_text
+            };
             s
         } else {
             text_btn(t)(theme, status)
@@ -61,7 +72,7 @@ pub fn input_style(
             icon: t.tx3,
             placeholder: t.tx3,
             value: t.tx,
-            selection: t.ac_bg,
+            selection: hexa(0xd3e6a3, 0.24),
         }
     }
 }
@@ -142,6 +153,8 @@ pub fn danger_btn(t: Tokens) -> impl Fn(&iced::Theme, Status) -> button::Style {
 pub fn seg_btn_style(t: Tokens, on: bool) -> impl Fn(&iced::Theme, Status) -> button::Style {
     move |_, status| {
         let (bg, color) = match (on, status) {
+            (true, Status::Hovered) => (mix(t.ac, t.tx, 0.10), t.btn_text),
+            (true, Status::Pressed) => (mix(t.ac, t.bg, 0.15), t.btn_text),
             (true, _) => (t.ac, t.btn_text),
             (false, Status::Hovered) => (t.bg3, t.tx),
             (false, Status::Pressed) => (mix(t.bg3, t.tx, 0.08), t.tx),

@@ -11,6 +11,7 @@ pub struct RunState {
     pub hotkey: Option<String>,
     pub hotkey_pending: bool,
     pub hotkey_recording: bool,
+    pub hotkey_reject_hint: String,
     pub dwell: String,
     pub info: String,
     pub log_path: String,
@@ -33,6 +34,7 @@ pub struct RunState {
     pub ck_hist_open: bool,
     pub ck_cfg_open: bool,
     pub ck_act_filter: u8,
+    pub ck_hist_limit: usize,
 }
 
 impl RunState {
@@ -47,6 +49,7 @@ impl RunState {
             hotkey: Some(String::new()),
             hotkey_pending: !cfg.hotkey.is_empty(),
             hotkey_recording: false,
+            hotkey_reject_hint: String::new(),
             dwell: cfg.pill_dwell_sec.to_string(),
             info: String::new(),
             log_path: String::new(),
@@ -69,6 +72,7 @@ impl RunState {
             ck_hist_open: false,
             ck_cfg_open: false,
             ck_act_filter: 0,
+            ck_hist_limit: 20,
         }
     }
 }

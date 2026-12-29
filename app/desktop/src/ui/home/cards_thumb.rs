@@ -1,6 +1,6 @@
 //! 缩略布局渠道卡：1:1 对齐原版 `panel-layout.js` + `panel-layout.css` 实机。
 
-use iced::widget::{button, column, container, row, Space};
+use iced::widget::{button, column, container, row, tooltip, Space};
 use iced::{Alignment, Element, Length};
 use tokenscope_core::config::Config;
 use tokenscope_core::fetch::ChannelView;
@@ -9,7 +9,8 @@ use tokenscope_core::view::{self, FormRow, Tone, ViewInput, ViewState};
 
 use super::cards::{dot_kind, main_text, rail_of, secondary_of, sub_value_of, tone_color, CardCtx};
 use super::cards_rail::{
-    ag_account_status, gc_rail, is_antigravity, main_window, weekly_reset_thumb, window_reset_ts,
+    ag_account_status, gc_rail, is_antigravity, main_window, reset_window, weekly_reset_thumb,
+    window_reset_ts,
 };
 use crate::logos;
 use crate::theme::{self, body_px, card_btn_style, num, px, semibold, txt as text};
@@ -280,10 +281,33 @@ pub(super) fn thumbnail<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: FormRow) -
     } else {
         ""
     };
-    let short_name = if view_c.id == "google-cloud" {
-        "Gemini · GCP".to_string()
+    let (short_name, name_truncated) = if view_c.id == "google-cloud" {
+        ("Gemini · GCP".to_string(), false)
     } else {
-        fmt::ellipsis_cols(&view_c.name, 16)
+        (
+            fmt::ellipsis_cols(&view_c.name, 16),
+            fmt::display_width(&view_c.name) > 16,
+        )
+    };
+    let name_box = container(
+        semibold(short_name, px(12.0, u))
+            .color(t.tx)
+            .wrapping(iced::widget::text::Wrapping::None),
+    )
+    .width(Length::Fill)
+    .clip(true);
+    let name_el: Element<'a, Msg> = if name_truncated {
+        tooltip(
+            name_box,
+            container(text(&c.name).size(body_px(10.5, u)).color(t.tx))
+                .padding([4, 7])
+                .style(move |_| theme::card_style(t)),
+            tooltip::Position::Top,
+        )
+        .gap(4.0)
+        .into()
+    } else {
+        name_box.into()
     };
 
     let top_row = row![
@@ -296,13 +320,7 @@ pub(super) fn thumbnail<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: FormRow) -
             px(20.0, u),
             view_c.has_key && view_c.valid,
         ),
-        container(
-            semibold(short_name, px(12.0, u))
-                .color(t.tx)
-                .wrapping(iced::widget::text::Wrapping::None),
-        )
-        .width(Length::Fill)
-        .clip(true),
+        name_el,
         dot(t, dot_kind(view_c, view_r), u),
     ]
     .spacing(px(6.0, u))
@@ -362,12 +380,22 @@ pub(super) fn thumbnail<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: FormRow) -
         .wrapping(iced::widget::text::Wrapping::None)]
     .spacing(0);
     if let Some(wr) = weekly {
-        left_mid = left_mid.push(
-            text(wr)
-                .size(body_px(9.5, u))
-                .color(t.tx3)
-                .wrapping(iced::widget::text::Wrapping::None),
-        );
+        let wr_label = text(wr)
+            .size(body_px(9.5, u))
+            .color(t.tx3)
+            .wrapping(iced::widget::text::Wrapping::None);
+        if let Some(at) = reset_window(view_c).and_then(window_reset_ts) {
+            let tip = container(
+                text(format!("精确重置：{}", fmt::exact_local_time(at)))
+                    .size(body_px(10.0, u))
+                    .color(t.tx),
+            )
+            .padding([4, 7])
+            .style(move |_| theme::card_style(t));
+            left_mid = left_mid.push(tooltip(wr_label, tip, tooltip::Position::Top).gap(4.0));
+        } else {
+            left_mid = left_mid.push(wr_label);
+        }
     }
     let val_str = main_text(view_c, ctx.cfg);
     let val_size = if val_str.chars().count() >= 9 {
@@ -410,14 +438,18 @@ pub(super) fn thumbnail<'a>(ctx: &CardCtx<'a>, c: &'a ChannelView, r: FormRow) -
     .clip(true),]
     .spacing(px(4.0, u))
     .align_y(Alignment::Center);
-    // 右侧结尾为空时不生成文本节点。
+    // 右侧结尾为空时不生成文本节点；带周重置或积分到期时补充精确时间悬浮提示。
     if !st_right.is_empty() {
-        bottom_row = bottom_row.push(
+        let right_el = super::cards_layout::hint_tip(
+            t,
+            u,
             text(st_right)
                 .size(body_px(10.0, u))
                 .color(bottom_color)
                 .wrapping(iced::widget::text::Wrapping::None),
+            super::cards_layout::rail_right_tip(view_c, ctx.now),
         );
+        bottom_row = bottom_row.push(right_el);
     }
 
     let body = column![top_row, mid_row, bottom_row]

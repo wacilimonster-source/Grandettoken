@@ -203,6 +203,7 @@ pub fn windows_section<'a>(
             col = col.push(gcol);
         } else {
             let open = state.ag_open_groups.contains(&name);
+            let any_exhausted = wins.iter().any(|w| exhausted(w));
             let summary = wins
                 .iter()
                 .map(|w| {
@@ -220,9 +221,11 @@ pub fn windows_section<'a>(
                 row![
                     text(format!("{} {name}", if open { "▾" } else { "▸" }))
                         .size(body_px(11.0, u))
-                        .color(t.tx2),
+                        .color(if any_exhausted { t.bad } else { t.tx2 }),
                     Space::with_width(Length::Fill),
-                    text(summary).size(body_px(10.5, u)).color(t.tx3),
+                    text(summary)
+                        .size(body_px(10.5, u))
+                        .color(if any_exhausted { t.bad } else { t.tx3 }),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -281,10 +284,6 @@ pub(crate) fn snapshot_notice_text(c: &ChannelView, now: i64) -> Option<String> 
         "当前账号"
     };
     let mut out = format!("{status} · {at}");
-    if let Some(err) = c.error.as_deref().filter(|s| !s.is_empty()) {
-        out.push_str(" · ");
-        out.push_str(err);
-    }
     let overdue = c.stale
         && c.windows
             .iter()

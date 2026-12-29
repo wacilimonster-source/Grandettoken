@@ -11,7 +11,7 @@ use tokenscope_core::store::{CheckinDayAgg, CheckinRow};
 use crate::theme::{self, body_px, card_style, semibold, text_btn, txt as text, Tokens};
 use crate::ui::manage::checkin_sections::{activity_section, history_section};
 use crate::ui::manage::checkin_text::{activity_label, ck_row_status, is_done_today, CkBtn};
-use crate::ui::widgets::switch;
+use crate::ui::widgets::{switch, switch_maybe};
 use crate::Msg;
 
 pub struct CheckinCtx<'a> {
@@ -28,6 +28,7 @@ pub struct CheckinCtx<'a> {
     pub act_open: bool,
     pub hist_open: bool,
     pub cfg_open: bool,
+    pub hist_limit: usize,
 }
 
 fn fold_header<'a>(t: Tokens, u: f32, open: bool, title: &'a str, sec: u8) -> Element<'a, Msg> {
@@ -225,8 +226,9 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: CheckinCtx<'a>) -> Element<'a, Msg> {
         col = col.push(history_section(t, u, &ctx, &active_defs, now));
     }
 
-    col = col.push(fold_header(t, u, ctx.cfg_open, "签到设置", 2));
-    if ctx.cfg_open {
+    let cfg_open = ctx.cfg_open || active_defs.is_empty();
+    col = col.push(fold_header(t, u, cfg_open, "签到设置", 2));
+    if cfg_open {
         col = col.push(settings_section(t, u, &ctx));
     }
 
@@ -235,7 +237,7 @@ pub fn view<'a>(t: Tokens, u: f32, ctx: CheckinCtx<'a>) -> Element<'a, Msg> {
 
 fn settings_section<'a>(t: Tokens, u: f32, ctx: &CheckinCtx<'a>) -> Element<'a, Msg> {
     let mut cfg_col = column![
-        text("关闭后不参与今日签到；隐藏的渠道也会自动跳过。")
+        text("先开启「启用」才会参与今日签到与自动签到；隐藏的渠道也会自动跳过。")
             .size(body_px(10.5, u))
             .color(t.tx3),
     ]
@@ -255,12 +257,16 @@ fn settings_section<'a>(t: Tokens, u: f32, ctx: &CheckinCtx<'a>) -> Element<'a, 
                     entry.enabled,
                     Msg::ToggleCheckinEnabled(def.id.to_string()),
                 ),
-                text("自动").size(body_px(10.5, u)).color(t.tx3),
-                switch(
+                text("自动")
+                    .size(body_px(10.5, u))
+                    .color(if entry.enabled { t.tx3 } else { t.tx4 }),
+                switch_maybe(
                     t,
                     u,
-                    entry.auto,
-                    Msg::ToggleCheckinAuto(def.id.to_string()),
+                    entry.enabled && entry.auto,
+                    entry
+                        .enabled
+                        .then(|| Msg::ToggleCheckinAuto(def.id.to_string())),
                 ),
             ]
             .spacing(6)

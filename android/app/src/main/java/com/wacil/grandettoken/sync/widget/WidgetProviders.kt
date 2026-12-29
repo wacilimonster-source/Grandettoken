@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 
 abstract class BaseWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -34,8 +35,12 @@ abstract class BaseWidgetProvider : AppWidgetProvider() {
         if (intent.action == WidgetUpdater.ACTION_REFRESH) {
             val now = System.currentTimeMillis()
             if (now - WidgetStore.lastManualRefresh(context) < 30_000L) {
-                WidgetStore.setLastResult(context, "rate")
-                WidgetUpdater.updateAll(context)
+                val msg = if (WidgetStore.isRefreshing(context)) {
+                    "正在刷新中…"
+                } else {
+                    "刚刚已刷新，请稍后再试"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 return
             }
             WidgetStore.markManualRefresh(context, now)

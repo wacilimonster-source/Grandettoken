@@ -161,14 +161,20 @@ pub fn commander_view<'a>(
     let mut actions = row![].spacing(6).align_y(Alignment::Center);
     if phase == "pairing" {
         let verify_msg = if can_verify {
-            snap.verification_url
-                .clone()
-                .map(Msg::CommanderOpenUrl)
+            match (&snap.code, &snap.verification_url) {
+                (Some(code), Some(url)) => Some(Msg::Manage(
+                    crate::ui::manage::ManageUiMsg::CommanderCopyAndOpen(
+                        code.clone(),
+                        url.clone(),
+                    ),
+                )),
+                _ => None,
+            }
         } else {
             None
         };
         actions = actions.push(
-            button(text("打开验证页").size(body_px(11.5, u)))
+            button(text("复制配对码并打开验证页").size(body_px(11.5, u)))
                 .on_press_maybe(verify_msg)
                 .style(theme::btn_tone(
                     t,
@@ -308,111 +314,56 @@ pub fn commander_view<'a>(
         );
     }
 
-    // 常驻运行日志卡（去折叠，直接展示白名单状态行；不含配对码）
+    // 运行日志卡：仅在有日志时展开正文，空态只占一行轻量提示（减少无效占位）
     let log_count = snap.logs.len();
-    let log_meta = if log_count == 0 {
-        "暂无记录".to_string()
-    } else {
-        format!("最近 {log_count} 条")
-    };
-    let mut log_head = row![
-        semibold("运行日志", body_px(12.5, u)).color(t.tx),
-        text(log_meta).size(body_px(10.5, u)).color(t.tx4),
-        Space::with_width(Length::Fill),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
     if log_count > 0 {
-        log_head = log_head.push(
+        let log_head = row![
+            semibold("运行日志", body_px(12.5, u)).color(t.tx),
+            text(format!("最近 {log_count} 条"))
+                .size(body_px(10.5, u))
+                .color(t.tx4),
+            Space::with_width(Length::Fill),
             button(text("复制日志").size(body_px(10.5, u)))
                 .on_press(Msg::CopyText(snap.logs.join("\n")))
                 .style(theme::btn_tone(t, theme::BtnTone::Quiet))
                 .padding([2, 8]),
-        );
-    }
-    let log_body = if snap.logs.is_empty() {
-        "暂无运行记录".to_string()
-    } else {
-        snap.logs.join("\n")
-    };
-    let log_box = container(
-        text(log_body)
-            .size(body_px(10.5, u))
-            .color(if snap.logs.is_empty() { t.tx4 } else { t.tx2 }),
-    )
-    .padding([8, 10])
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(t.bg.into()),
-        border: Border {
-            color: t.line,
-            width: 1.0,
-            radius: 7.0.into(),
-        },
-        ..Default::default()
-    });
-    col = col.push(
-        container(column![log_head, log_box].spacing(8))
-            .padding([10, 14])
-            .width(Length::Fill)
-            .style(move |_| card_style(t)),
-    );
-    col.into()
-}
-
-pub fn promo_view<'a>(
-    t: Tokens,
-    u: f32,
-    promo_text: &'a str,
-    items: &'a [tokenscope_runtime::promo::PromoItem],
-) -> Element<'a, Msg> {
-    let mut body = column![
-        row![
-            text("AI 优惠").size(body_px(13.5, u)).color(t.tx),
-            Space::with_width(Length::Fill),
-            button(text("立即刷新").size(body_px(11.5, u)))
-                .on_press(Msg::FetchPromo)
-                .style(theme::btn_tone(t, theme::BtnTone::Accent))
-                .padding([4, 10]),
         ]
-        .align_y(Alignment::Center),
-        text(if promo_text.is_empty() {
-            "点击「立即刷新」获取最新优惠"
-        } else {
-            promo_text
-        })
-        .size(body_px(12.0, u))
-        .color(t.tx2),
-    ]
-    .spacing(6);
-    for item in items {
-        body = body.push(
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let log_box = container(text(snap.logs.join("\n")).size(body_px(10.5, u)).color(t.tx2))
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(t.bg.into()),
+                border: Border {
+                    color: t.line,
+                    width: 1.0,
+                    radius: 7.0.into(),
+                },
+                ..Default::default()
+            });
+        col = col.push(
+            container(column![log_head, log_box].spacing(8))
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(move |_| card_style(t)),
+        );
+    } else {
+        col = col.push(
             container(
-                column![
-                    text(&item.title).size(body_px(12.5, u)).color(t.tx),
-                    text(&item.summary).size(body_px(11.0, u)).color(t.tx3),
-                    row![
-                        button(text("查看详情").size(body_px(10.5, u)))
-                            .on_press(Msg::OpenUrl(item.url.clone()))
-                            .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                            .padding([2, 7]),
-                        button(text("复制链接").size(body_px(10.5, u)))
-                            .on_press(Msg::CopyText(item.url.clone()))
-                            .style(theme::btn_tone(t, theme::BtnTone::Quiet))
-                            .padding([2, 7]),
-                    ]
-                    .spacing(4),
+                row![
+                    text("运行日志").size(body_px(11.5, u)).color(t.tx3),
+                    Space::with_width(Length::Fill),
+                    text("启动代理后显示白名单状态行")
+                        .size(body_px(10.5, u))
+                        .color(t.tx4),
                 ]
-                .spacing(3),
+                .align_y(Alignment::Center),
             )
-            .padding([7, 9])
+            .padding([8, 12])
             .width(Length::Fill)
             .style(move |_| card_style(t)),
         );
     }
-    container(body)
-        .padding([12, 14])
-        .width(Length::Fill)
-        .style(move |_| card_style(t))
-        .into()
+    col.into()
 }

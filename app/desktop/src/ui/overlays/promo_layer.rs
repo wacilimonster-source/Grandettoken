@@ -87,7 +87,7 @@ impl Widget<Msg, Theme, Renderer> for PromoLayer<'_> {
         shell: &mut Shell<'_, Msg>,
         viewport: &Rectangle,
     ) -> event::Status {
-        // 搜索框聚焦时会消费 Esc；此处先关优惠，避免同一按键又触发全局退栈。
+        // 搜索框/备注框聚焦时会消费 Esc；此处统一转交全局 6 层退栈，避免误跳或漏退。
         if self.open
             && matches!(
                 &event,
@@ -97,7 +97,7 @@ impl Widget<Msg, Theme, Renderer> for PromoLayer<'_> {
                 })
             )
         {
-            shell.publish(Msg::ClosePromoOverlay);
+            shell.publish(Msg::KeyEscape);
             return event::Status::Captured;
         }
         let slot = self.slot();

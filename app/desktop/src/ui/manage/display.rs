@@ -190,12 +190,71 @@ pub fn view<'a>(
         ));
     }
 
+    let folded_count = visible_folded
+        .iter()
+        .filter(|c| folded.iter().any(|x| x == &c.id))
+        .count();
+    let pill_count = visible_pill
+        .iter()
+        .filter(|c| expanded_pill.iter().any(|x| x == &c.id))
+        .count();
+
+    let mut fold_head = row![
+        semibold("单列默认收起的渠道", body_px(12.0, u)).color(t.tx2),
+        Space::with_width(Length::Fill),
+        text(if folded_count > 0 {
+            format!("已选 {folded_count} 个")
+        } else {
+            "未选择".into()
+        })
+        .size(body_px(10.5, u))
+        .color(if folded_count > 0 { t.ac } else { t.tx4 }),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if !folded.is_empty() {
+        fold_head = fold_head.push(
+            button(text("清空").size(body_px(10.0, u)))
+                .on_press(Msg::Manage(
+                    crate::ui::manage::ManageUiMsg::DisplayClearFolded,
+                ))
+                .style(theme::text_btn(t))
+                .padding([1, 5]),
+        );
+    }
+
+    let mut pill_head = row![
+        text("不选 = 自动显示最紧张的一个。")
+            .size(body_px(10.5, u))
+            .color(t.tx3)
+            .width(Length::Fill),
+        text(if pill_count > 0 {
+            format!("已选 {pill_count} 个")
+        } else {
+            "自动".into()
+        })
+        .size(body_px(10.5, u))
+        .color(if pill_count > 0 { t.ac } else { t.tx4 }),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if !cfg.pill_channels.is_empty() {
+        pill_head = pill_head.push(
+            button(text("清空").size(body_px(10.0, u)))
+                .on_press(Msg::Manage(
+                    crate::ui::manage::ManageUiMsg::DisplayClearPill,
+                ))
+                .style(theme::text_btn(t))
+                .padding([1, 5]),
+        );
+    }
+
     column![
         section(t, u, "外观"),
         field_row(t, u, "字号", "文字与窗口随字号调整，并适配屏幕大小", font_seg),
         container(
             column![
-                semibold("单列默认收起的渠道", body_px(12.0, u)).color(t.tx2),
+                fold_head,
                 text("可多选，回到首页后可以整组展开。")
                     .size(body_px(10.5, u))
                     .color(t.tx3),
@@ -223,9 +282,7 @@ pub fn view<'a>(
             switch(t, u, cfg.checkin_notify, Msg::ToggleCheckinNotify),
         ),
         section(t, u, "胶囊轮播"),
-        text("不选 = 自动显示最紧张的一个。")
-            .size(body_px(10.5, u))
-            .color(t.tx3),
+        pill_head,
         container(pill_grid)
             .width(Length::Fill)
             .padding([px(4.0, u), 0.0]),

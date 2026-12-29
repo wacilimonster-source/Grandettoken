@@ -3,7 +3,7 @@
 use iced::widget::{button, container, progress_bar, row, Space};
 use iced::{Border, Color, Element, Length};
 
-use crate::theme::{body_px, px, text_btn, txt as text, Tokens};
+use crate::theme::{body_px, px, txt as text, Tokens};
 
 /// 钉高度的按钮：内容在按钮内竖直居中。
 ///
@@ -101,7 +101,7 @@ pub fn segments<'a, M: 'a>(t: Tokens, done: usize, total: usize, u: f32) -> Elem
     r.into()
 }
 
-/// 未来 N 天迷你柱图；全 0 时只留一条虚线基线。
+/// 未来 N 天迷你柱图；全 0 时保留 7 根 2px 轻基线刻痕，与柱图节奏对齐。
 pub fn spark_bars<'a, M: 'a>(
     t: Tokens,
     buckets: &[f64],
@@ -110,16 +110,29 @@ pub fn spark_bars<'a, M: 'a>(
 ) -> Element<'a, M> {
     let max = buckets.iter().copied().fold(0.0f64, f64::max);
     if max <= 0.0 {
-        return container(Space::with_width(Length::Fixed(px(34.0, u))))
-            .height(Length::Fixed(px(8.0, u)))
-            .style(move |_| container::Style {
-                border: Border {
-                    color: t.line2,
-                    width: 1.0,
-                    radius: 0.0.into(),
-                },
-                ..Default::default()
-            })
+        let count = buckets.len().clamp(1, 14);
+        let mut r = row![]
+            .spacing(px(1.5, u))
+            .height(Length::Fixed(max_height))
+            .align_y(iced::Alignment::End);
+        for _ in 0..count {
+            r = r.push(
+                container(Space::with_width(Length::Fixed(px(3.0, u))))
+                    .width(Length::Fixed(px(3.0, u)))
+                    .height(Length::Fixed(2.0))
+                    .style(move |_| container::Style {
+                        background: Some(t.line2.into()),
+                        border: Border {
+                            radius: 1.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
+        return container(r)
+            .height(Length::Fixed(max_height))
+            .align_y(iced::alignment::Vertical::Bottom)
             .into();
     }
     let mut r = row![]
@@ -151,16 +164,36 @@ pub fn spark_bars<'a, M: 'a>(
         .into()
 }
 
-/// 开关式按钮（原版 `.sw`）。
+/// 开关式按钮（原版 `.sw`）：高亮轨道 + 胶囊悬停反馈，支持禁用态。
 pub fn switch<'a, M: 'a>(t: Tokens, u: f32, on: bool, msg: M) -> Element<'a, M>
+where
+    M: Clone,
+{
+    switch_maybe(t, u, on, Some(msg))
+}
+
+/// 可禁用的开关按钮：`msg == None` 时置灰不可点。
+pub fn switch_maybe<'a, M: 'a>(t: Tokens, u: f32, on: bool, msg: Option<M>) -> Element<'a, M>
 where
     M: Clone,
 {
     let w = px(32.0, u);
     let h = px(17.0, u);
-    // 原版 `.sw`：关着时轨道 line2、圆钮 tx3；开着时轨道是 32% 强调色、圆钮换成页面底色。
-    let knob_color = if on { t.bg } else { t.tx3 };
-    let track_color = if on { t.ac_track } else { t.line2 };
+    let disabled = msg.is_none();
+    let knob_color = if disabled {
+        crate::theme::mix(t.tx4, t.bg2, 0.35)
+    } else if on {
+        t.bg
+    } else {
+        t.tx3
+    };
+    let track_base = if disabled {
+        t.line
+    } else if on {
+        t.ac_track
+    } else {
+        t.line2
+    };
     let knob = container(Space::with_width(Length::Fixed(h - 4.0)))
         .width(Length::Fixed(h - 4.0))
         .height(Length::Fixed(h - 4.0))
@@ -181,18 +214,27 @@ where
         container(inner)
             .width(Length::Fixed(w))
             .height(Length::Fixed(h))
-            .padding(2.0)
-            .style(move |_| container::Style {
-                background: Some(track_color.into()),
-                border: Border {
-                    radius: 999.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }),
+            .padding(2.0),
     )
-    .on_press(msg)
-    .style(text_btn(t))
+    .on_press_maybe(msg)
+    .style(move |_, status| {
+        let bg = match status {
+            button::Status::Disabled => t.line,
+            button::Status::Hovered => crate::theme::mix(track_base, t.tx, 0.14),
+            button::Status::Pressed => crate::theme::mix(track_base, t.bg, 0.14),
+            button::Status::Active => track_base,
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: t.tx,
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 999.0.into(),
+            },
+            ..Default::default()
+        }
+    })
     .padding(0)
     .into()
 }

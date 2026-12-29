@@ -36,12 +36,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="9sp"
+                    android:autoSizeMinTextSize="11sp"
                     android:autoSizeMaxTextSize="13sp"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:textColor="#A4B2AE"
+                    android:textColor="#97A2A7"
                     android:textSize="13sp" />
 
                 <LinearLayout
@@ -62,7 +62,7 @@
                         android:ellipsize="end"
                         android:includeFontPadding="false"
                         android:maxLines="1"
-                        android:textColor="#F0F2F4"
+                        android:textColor="#F0F2ED"
                         android:textSize="20sp"
                         android:textStyle="bold" />
 
@@ -78,7 +78,7 @@
                         android:paddingTop="1dp"
                         android:paddingBottom="1dp"
                         android:maxLines="1"
-                        android:textColor="#AEBEFF"
+                        android:textColor="#D3E6A3"
                         android:textSize="11sp"
                         android:textStyle="bold"
                         android:visibility="gone" />
@@ -106,12 +106,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="9sp"
+                    android:autoSizeMinTextSize="11sp"
                     android:autoSizeMaxTextSize="13sp"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:textColor="#A4B2AE"
+                    android:textColor="#97A2A7"
                     android:textSize="13sp" />
 
                 <LinearLayout
@@ -132,7 +132,7 @@
                         android:ellipsize="end"
                         android:includeFontPadding="false"
                         android:maxLines="1"
-                        android:textColor="#F0F2F4"
+                        android:textColor="#F0F2ED"
                         android:textSize="20sp"
                         android:textStyle="bold" />
 
@@ -148,7 +148,7 @@
                         android:paddingTop="1dp"
                         android:paddingBottom="1dp"
                         android:maxLines="1"
-                        android:textColor="#AEBEFF"
+                        android:textColor="#D3E6A3"
                         android:textSize="11sp"
                         android:textStyle="bold"
                         android:visibility="gone" />
@@ -175,12 +175,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="9sp"
+                    android:autoSizeMinTextSize="11sp"
                     android:autoSizeMaxTextSize="13sp"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:textColor="#A4B2AE"
+                    android:textColor="#97A2A7"
                     android:textSize="13sp" />
 
                 <LinearLayout
@@ -201,7 +201,7 @@
                         android:ellipsize="end"
                         android:includeFontPadding="false"
                         android:maxLines="1"
-                        android:textColor="#F0F2F4"
+                        android:textColor="#F0F2ED"
                         android:textSize="20sp"
                         android:textStyle="bold" />
 
@@ -217,7 +217,7 @@
                         android:paddingTop="1dp"
                         android:paddingBottom="1dp"
                         android:maxLines="1"
-                        android:textColor="#AEBEFF"
+                        android:textColor="#D3E6A3"
                         android:textSize="11sp"
                         android:textStyle="bold"
                         android:visibility="gone" />
@@ -235,7 +235,7 @@
 
         <LinearLayout
             android:id="@+id/strip_side"
-            android:layout_width="42dp"
+            android:layout_width="52dp"
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:gravity="center"
@@ -243,29 +243,27 @@
 
             <TextView
                 android:id="@+id/strip_refresh"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:background="@drawable/widget_refresh_bg"
                 android:gravity="center"
                 android:includeFontPadding="false"
                 android:text="↻"
                 android:textColor="#AFB8BB"
-                android:textSize="17sp" />
+                android:textSize="18sp" />
 
             <TextView
                 android:id="@+id/strip_time"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:autoSizeTextType="uniform"
-                android:autoSizeMinTextSize="7sp"
-                android:autoSizeMaxTextSize="11sp"
                 android:ellipsize="end"
                 android:gravity="center"
                 android:includeFontPadding="false"
                 android:lineSpacingExtra="0dp"
                 android:maxLines="2"
-                android:textColor="#A4B2AE" />
+                android:textColor="#97A2A7"
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
